@@ -1,0 +1,35 @@
+import java.nio.file.Files;
+import java.nio.file.Paths;
+import java.util.HashMap;
+import java.util.Map;
+
+public final class OfflineFixture {
+    public static void main(String[] args) throws Exception {
+        if ((args.length & 1) != 0) throw new IllegalArgumentException("Expected argument pairs");
+        Map<String, String> options = new HashMap<>();
+        for (int i = 0; i < args.length; i += 2) options.put(args[i], args[i + 1]);
+        String name = options.get("--username");
+        String expected = "069a79f444e94726a5befca90e38aaf5";
+        if (!expected.equals(options.get("--uuid"))) throw new AssertionError("UUID mismatch");
+        if (!"mc-jwt-token".equals(options.get("--accessToken"))) throw new AssertionError("Token mismatch");
+        if (!"msa".equals(options.get("--userType"))) throw new AssertionError("User type mismatch");
+        if (!Paths.get(System.getProperty("user.dir")).equals(Paths.get(options.get("--gameDir"))))
+            throw new AssertionError("Working directory mismatch");
+        if (!Files.isRegularFile(Paths.get(options.get("--nativesDir"), "offline-native.txt")))
+            throw new AssertionError("Native workspace was removed before launch");
+        if (!Files.isRegularFile(Paths.get(options.get("--assetsDir"), "indexes", "offline.json")))
+            throw new AssertionError("Asset index is missing");
+        System.out.println("AUTH_OK " + name + " " + expected);
+        System.out.println("version=" + options.get("--version"));
+        System.out.println("cwd=" + System.getProperty("user.dir"));
+        System.err.println("stderr-marker");
+        if ("wait".equals(options.get("--test-mode"))) {
+            System.out.println("READY");
+            try {
+                Thread.sleep(60000);
+            } catch (InterruptedException expectedInterrupt) {
+                System.out.println("INTERRUPTED");
+            }
+        }
+    }
+}

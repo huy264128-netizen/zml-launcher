@@ -1,0 +1,165 @@
+#include "GameInstance/instance.hpp"
+#include "AppContext/ConfigManager.hpp"
+#include "JvmArgManager/JvmArgParser.hpp"
+#include "Account/Profile.hpp"
+#include <QFileInfo>
+#include <stdexcept>
+
+QString Instance::name() const {
+  if (versionAsInstance) return versionDirectory.dirName();
+  if (instanceDirectory.path() != ".") return instanceDirectory.dirName();
+  return directory.path() == "." ? QString{} : directory.dirName();
+}
+
+void Instance::readConfig() {
+  KVConfigManager manager(config);
+  manager.bind("selectedJvm", selectedJvm, QString{});
+  manager.bind("selectedOfflineAccount", selectedOfflineAccount, QString{});
+  manager.bind("selectedOnlineAccount", selectedOnlineAccount, QString{});
+  manager.bind("selectedAccountType", selectedAccountType, QString{});
+  manager.bind("minecraftVersion", requiredVersion.minecraftVersion, QString{});
+  manager.bind("forgeVersion", requiredVersion.forgeVersion, QString{});
+  manager.bind("neoforgeVersion", requiredVersion.neoforgeVersion, QString{});
+  manager.bind("fabricVersion", requiredVersion.fabricVersion, QString{});
+  manager.bind("optifineVersion", requiredVersion.optifineVersion, QString{});
+  manager.bind("liteloaderVersion", requiredVersion.liteloaderVersion, QString{});
+  manager.bind("riftVersion", requiredVersion.riftVersion, QString{});
+  manager.bind("cleanroomLoaderVersion", requiredVersion.cleanroomLoaderVersion, QString{});
+  manager.initialize();
+}
+
+void Instance::writeConfig() {
+  if (config.isEmpty() || !QDir().mkpath(QFileInfo(config).absolutePath())) {
+    qWarning() << "Failed to create instance config directory" << directory.path();
+    return;
+  }
+  KVConfigManager manager(config);
+  manager.bind("selectedJvm", selectedJvm);
+  manager.bind("selectedOfflineAccount", selectedOfflineAccount);
+  manager.bind("selectedOnlineAccount", selectedOnlineAccount);
+  manager.bind("selectedAccountType", selectedAccountType);
+  manager.bind("minecraftVersion", requiredVersion.minecraftVersion);
+  manager.bind("forgeVersion", requiredVersion.forgeVersion);
+  manager.bind("neoforgeVersion", requiredVersion.neoforgeVersion);
+  manager.bind("fabricVersion", requiredVersion.fabricVersion);
+  manager.bind("optifineVersion", requiredVersion.optifineVersion);
+  manager.bind("liteloaderVersion", requiredVersion.liteloaderVersion);
+  manager.bind("riftVersion", requiredVersion.riftVersion);
+  manager.bind("cleanroomLoaderVersion", requiredVersion.cleanroomLoaderVersion);
+  manager.write();
+}
+
+QString Instance::jvmArgsConfigPath() const {
+  if (!config.isEmpty())
+    return QFileInfo(config).dir().filePath("jvmArgs.json");
+  return directory.filePath("zml/jvmArgs.json");
+}
+
+void Instance::readJvmArgsConfig() {
+  // 局部管理器仅在本次读写期间绑定，实例被 QList 移动或复制不会遗留引用。
+  ArrayConfigManager<JvmArgConfig> manager(jvmArgsConfigPath(), jvmArguments);
+  manager.read();
+}
+
+void Instance::writeJvmArgsConfig() {
+  if (!QDir().mkpath(QFileInfo(jvmArgsConfigPath()).absolutePath())) {
+    qWarning() << "Failed to create instance config directory" << directory.path();
+    return;
+  }
+  ArrayConfigManager<JvmArgConfig> manager(jvmArgsConfigPath(), jvmArguments);
+  manager.write();
+}
+
+JvmArgs Instance::getJvmArgs() const {
+  QStringList arguments;
+  for (const auto &entry : jvmArguments)
+    arguments.append(entry.arguments);
+  return parseJvmArgs(arguments);
+}
+
+QString Instance::modsConfigPath() const {
+  if (!config.isEmpty())
+    return QFileInfo(config).dir().filePath("mods.json");
+  return directory.filePath("zml/mods.json");
+}
+
+void Instance::initializeMods() {
+  if (directory.path().isEmpty() || directory.path() == ".")
+    return;
+  mods.initialize(directory, modsConfigPath());
+}
+
+void Instance::refreshMods() {
+  if (mods.isInitialized())
+    mods.rebuild();
+  else
+    initializeMods();
+}
+
+QList<InstalledModRecord> Instance::installedMods() const {
+  return mods.records();
+}
+
+QSet<QString> Instance::installedModIds() const {
+  return mods.modIds();
+}
+
+void Instance::recordInstalledMod(InstalledModRecord record) const {
+  mods.upsert(std::move(record));
+}
+
+std::expected<void, VersionError> Instance::associateVersion(const QDir &source) {
+  versionDirectory = QDir(source.absolutePath());
+  Version version(appContext.get());
+  version.directory = versionDirectory;
+  auto loaded = version.loadJson();
+  if (!loaded) {
+    usingVersion.reset();
+    versionError = loaded.error();
+    return std::unexpected(*versionError);
+  }
+  if (!versionAsInstance && !version.canUseForIndependentInstance()) {
+    usingVersion.reset();
+    versionError = VersionError{VersionErrorCode::UnmanagedVersion, versionDirectory.path(),
+        QStringLiteral("Independent instances require a [Managed] version with managed enabled.")};
+    return std::unexpected(*versionError);
+  }
+  requiredVersion = version.spec;
+  usingVersion = std::make_shared<const Version>(std::move(version));
+  versionError.reset();
+  return {};
+}
+
+std::expected<LaunchPlan, VersionError> Instance::generateBootArg(const LaunchAccount &account) const {
+  if (!account.isVerified())
+    return std::unexpected(VersionError{VersionErrorCode::InvalidContext, {},
+        QStringLiteral("账号尚未验证或登录已过期，请重新登录。")});
+  if (versionError)
+    return std::unexpected(*versionError);
+  if (!usingVersion)
+    return std::unexpected(VersionError{VersionErrorCode::NotLoaded, versionDirectory.path(),
+        QStringLiteral("No version is associated with this instance.")});
+  if (!versionAsInstance && !usingVersion->canUseForIndependentInstance())
+    return std::unexpected(VersionError{VersionErrorCode::UnmanagedVersion, usingVersion->directory.path(),
+        QStringLiteral("Independent instances cannot launch an unmanaged version.")});
+  LaunchContext input;
+  input.minecraftDirectory = minecraftDirectory;
+  input.gameDirectory = directory;
+  input.javaHome = selectedJvm;
+  input.account = account;
+  try {
+    input.instanceJvmArguments = getJvmArgs();
+  } catch (const std::invalid_argument &) {
+    return std::unexpected(VersionError{VersionErrorCode::InvalidContext, jvmArgsConfigPath(),
+        QStringLiteral("An instance JVM option requires a value.")});
+  }
+  // 只使用不可变版本和输入值；可在后台对实例快照调用，不访问 AppContext。
+  return usingVersion->prepareLaunch(input);
+}
+
+std::expected<LaunchPlan, VersionError> Instance::generateBootArg(const Profile &profile) const {
+  const auto account = profile.launchAccount();
+  if (!account)
+    return std::unexpected(VersionError{VersionErrorCode::InvalidContext, {}, account.error()});
+  return generateBootArg(*account);
+}

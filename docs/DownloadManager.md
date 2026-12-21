@@ -33,6 +33,21 @@ manager->ensureReady([manager](bool ok, const QString &error) {
 
 整个流程需要 Qt 事件循环。安装期间必须保持管理器存活，包管理器事务开始后不提供强制取消接口。授权被取消或系统不支持自动安装时，回调或任务错误中会返回原因。
 
+## 下载卡片组件
+
+`DownloadTaskWidget` 是单个任务的 `QFrame` 卡片，持有 `DownloadTaskPtr`，调用 `refresh()` 后更新状态和进度。`DownloadListWidget` 同样继承 `QFrame`，内部通过滚动区域复用单个任务卡片：
+
+```cpp
+auto *list = new DownloadListWidget(manager, window);
+auto task = manager->download(
+    {"https://example.org/file.zip"}, "/path/to/downloads", "file.zip");
+list->addTask(task);
+```
+
+列表监听管理器的 `taskChanged`，并每秒刷新已经加入列表且尚未结束的任务。`addTask()` 对同一个共享任务去重；`removeTask()` 和 `clear()` 只移除展示内容，不会取消下载。只有显式加入列表的任务才会显示，移除后不会因迟到的 RPC 响应重新出现。没有绑定管理器时，可以手动更新任务后再次调用 `addTask()` 刷新相应卡片。
+
+运行启动器后，首个“下载预览”标签显示 `DownloadTestPage`。它用内存演示数据展示全部状态、同步进度和未知大小的下载，提供暂停动画、重播、清空与恢复列表操作；预览不会启动下载引擎或安装软件。
+
 ## Linux 安装表
 
 读取 `/etc/os-release`，失败时读取 `/usr/lib/os-release`。先匹配 `ID`，再按顺序匹配 `ID_LIKE` 中的每个标识，并检查所选包管理器是否存在。

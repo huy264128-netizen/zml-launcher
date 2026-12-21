@@ -14,6 +14,19 @@ public:
                                    QString fileName = {}) = 0;
   virtual void refreshTask(const DownloadTaskPtr &task) = 0;
 
+protected:
+  // 后端发布任务快照时统一通知 GUI；任务的写入权限不暴露给界面组件。
+  void updateTask(const DownloadTaskPtr &task, DownloadTask::State state,
+                  qint64 completed, qint64 total, const QString &error = {}) {
+    if (!task)
+      return;
+    task->state_ = state;
+    task->completedBytes_ = qMax(qint64{0}, completed);
+    task->totalBytes_ = qMax(qint64{0}, total);
+    task->error_ = error;
+    emit taskChanged(task);
+  }
+
 signals:
   void taskChanged(DownloadTaskPtr task);
 };

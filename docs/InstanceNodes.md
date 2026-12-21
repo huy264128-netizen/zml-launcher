@@ -1,0 +1,108 @@
+# 实例逻辑分组
+
+`DotMinecraft` 持有 `QList<InstanceNode> instanceNodes`。每项只有 `parent`、`child`
+两个字符串，表示 child 属于 parent；由 `ArrayConfigManager<InstanceNode>` 管理，
+保存到游戏根目录的 `zml/instanceNodes.json`。
+
+```json
+[
+  {"parent": "收藏", "child": "原版"},
+  {"parent": "原版", "child": "1.21.1"},
+  {"parent": "", "child": "空集合"}
+]
+```
+
+假设 `1.21.1` 是真实实例，这里 `收藏`、`原版`、`空集合` 是集合。
+`收藏` 没有出现在任何父节点下，自动属于根目录；没有配置关系的实例也属于根目录。
+空 parent 可显式声明根节点，尤其用于保存空集合，不需要额外的集合列表或类型字段。
+不存在于真实实例列表中的非空节点名称按集合解释。
+
+集合名称不能与任何真实实例重名，真实实例不能作为父集合。
+每个子节点只能出现一次，重复关系、多父节点、自引用和间接循环均拒绝。
+校验会把所有未指定父节点的节点连接到唯一的隐式根目录，再从根遍历；
+必须覆盖全部实例和集合，因此分离的环也会拒收。多个顶层集合是同一根目录的子节点，合法；空分组也合法。
+节点名称不能是空白、`.`、`..`，也不能包含路径分隔符或 NUL。
+实例名称由 `Instance::name()` 提供：版本实例使用版本目录名，独立实例使用自身 `instances/<名称>` 目录名。
+切换托管依赖不改变独立实例身份及其 gameDir。
+
+```cpp
+auto result = minecraft.createInstanceFolder("收藏"); // 创建根集合，只修改内存
+if (!result) { /* 处理 result.error() */ return; }
+result = minecraft.createInstanceFolder("原版", "收藏");
+if (!result) { /* 处理错误 */ return; }
+minecraft.instanceNodes.append(InstanceNode{"原版", "1.21.1"});
+result = minecraft.writeInstanceNodes(); // 校验后原子保存
+if (!result) { /* 处理错误 */ return; }
+auto roots = minecraft.instanceChildren();
+auto children = minecraft.instanceChildren("原版");
+```
+
+`instanceChildren()` 返回按名称排序的直接子节点；关系非法时返回空列表，
+可用 `validateInstanceNodes()` 获得错误原因。修改关系不会移动或创建实际实例文件夹。
+移出集合时可删除该子节点的关系，或把 parent 改为空；不要为同一子节点再添加一条关系。
+
+`AppContext::initializeInstances()` 在扫描真实实例后自动读取分组，
+所以 `DotMinecraft::open()`、`create()` 和应用启动恢复都能加载它；空游戏目录也支持集合。
+`AppContext::writeConfig()` 会保存各目录的分组；只保存分组时调用 `writeInstanceNodes()`，
+无需触发全量账号配置写入。`saveGameDirectories()` 只保存目录列表和启动模式，不保存分组。
+
+读取失败、JSON 元素或字段类型非法、或关系不能构成树时，清空内存中的分组关系，
+所有真实实例重新属于根目录；不立即改写磁盘文件。初始化和手动读取使用相同规则。
+写入前校验失败不覆盖配置；配置不存在时保留当前合法列表。
+自动加载失败会记录日志，直接调用 `readInstanceNodes()` 可取得错误。
+## 树组件
+
+独立组件 `InstanceTreeWidget` 持有 `DotMinecraft &`；目录对象必须比组件存活更久。
+首页左侧已接入该组件，双击实例会同步首页的启动目标和启动设置中的版本；组件本身不自动启动游戏。
+主窗口“实例树预览”标签使用临时演示目录，包含嵌套集合、根实例和空目录；
+可以直接操作，修改在退出后清除，不读写用户现有游戏目录。
+
+```cpp
+#include "Gui/InstanceTreeWidget.hpp"
+auto *tree = new InstanceTreeWidget(minecraft, parentWidget);
+layout->addWidget(tree);
+QObject::connect(tree, &InstanceTreeWidget::treeChanged, owner, [] {
+    // 分组已保存，可以更新其他展示。
+});
+QObject::connect(tree, &InstanceTreeWidget::operationFailed, owner, [](const QString &error) {
+    // 组件自身也会显示纯文本错误提示。
+});
+```
+
+树顶层显示“根目录”，集合和实例使用不同图标。创建目录、目录重命名和移动节点统一通过右键菜单操作，
+不再提供单独的三个按钮或操作栏。右键菜单使用树持有的 QAction，按当前节点自动更新启用状态。
+
+实例和集合都可以拖到目标集合下，拖到根节点或树的空白区域则移回根目录。
+只能在同一棵树内移动；不能拖动根节点、拖到真实实例上、移入自身或后代。
+悬停合法目标时会高亮并展开目录，非法目标显示禁止放置的光标。
+拖放不直接修改 Qt 模型，仍须完成数据校验和保存才重建树；保存失败保留原关系。
+右键菜单的“移动节点”仍保留目标选择框，`/` 代表根目录。
+选中实例时创建的是同级目录；实例和根目录均不允许重命名，根目录不允许移动。
+目录重命名同步替换它在所有父、子字段中的引用，不改变真实实例目录。
+
+也可以调用组件的 `createFolder(name, parent)`、`renameFolder(name, newName)`、
+`moveNode(name, parent)`；返回 bool 表示成功与否。每次操作先在候选副本上调用
+`DotMinecraft` 的对应方法，再用 `setInstanceNodes()` 校验并原子保存；保存成功后才
+提交原目录对象的内存关系、刷新界面并发送 `treeChanged`。失败只提示错误，数据和树保持不变。
+禁止重名、目标不存在、实例作为父节点、移动到自身或后代，以及其他非树结构。
+移走集合的最后一个子节点后，原集合仍保留为空集合。
+
+`DotMinecraft::renameInstanceFolder()`、`moveInstanceNode()` 与 `createInstanceFolder()` 一样，
+只校验并修改内存；调用方可以组合编辑后保存。`setInstanceNodes(candidate)` 则是保存后提交的接口。
+`instanceFolderNames()` 返回排序后的集合名称。
+
+外部扫描或修改 `minecraft` 后调用组件 `refresh()`；刷新会尽量保持展开状态和选择。
+如果外部数据非法，刷新显示错误并禁用编辑，不能把非法关系显示为合法树。
+
+## 双击选择实例
+
+双击真实实例时，组件调用 `DotMinecraft::selectInstance(name)`，原子保存成功后才更新
+`selectedInstance` 并发送 `instanceSelected(const QString &name)`；选中的实例名称加粗，
+组件上方显示当前版本。单击只改变当前树行，双击集合仍用于展开/收起，不改变所选实例，
+双击不会启动游戏。
+
+选择以实例名称保存在 `<游戏根>/zml/instanceSelection.json` 的 `selectedInstance` 字段，
+不保存可能失效的指针，也不触发账号配置读写。初始化扫描后通过 `readSelectedInstance()`
+恢复；名称不存在、配置损坏或读取失败时清空选择。保存失败保留原选择并显示错误。
+重新创建组件会定位已选实例；移动实例或重命名其所属集合不会改变选择。
+预览标签仍使用临时目录，因此退出后会一并清除预览选择。

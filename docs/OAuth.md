@@ -8,11 +8,9 @@ CMake 要求 Qt 6.9 及以上以及 NetworkAuth 组件。
 `aquired(QString refreshToken, QString accessToken)`，失败时收到
 `failed(QString message)`。应先连接信号，再调用方法；认证期间重复调用会被忽略。
 在对象所属 Qt 线程使用，并保持对象存活到认证完成。浏览器直接关闭不会发送
-拒绝授权回调，此时可以销毁认证对象后重新创建以重试。
+拒绝授权回调，等待浏览器授权超过三分钟后会报告超时，可重新发起登录。
 
-返回的是微软访问令牌，不是 Minecraft 游戏令牌；Xbox Live、XSTS、Minecraft
-令牌交换和账号资料获取仍未实现。本类不保存令牌，调用方须将刷新令牌交给
-已有的 Keychain 配置组件，并等待异步保存完成。
+`MicrosoftAuth` 仅交换微软令牌。首页通过 `MinecraftAuthSession` 继续请求 Xbox Live、XSTS、游戏访问令牌、Java 版权益与玩家资料。仅接受权益列表中包含 `product_minecraft` 或 `game_minecraft` 的响应。刷新时检查玩家 UUID 与所选账号一致。只有全部成功才生成可启动的内存快照。账号读写须等待异步完成，详情见[隐私说明](Privacy.md)。
 
 ## 应用标识和公开令牌
 
@@ -45,11 +43,9 @@ ctest --test-dir build/oauth-tests --output-on-failure
 
 ## 手动验证微软登录
 
-2026-12-13 在 Linux 上使用项目现有 Client ID 完成了一次真实登录。微软页面显示
-`zminecraftlauncher`，启动器通过 localhost 收到授权码，成功换取微软访问令牌
-和刷新令牌。本次未验证刷新操作或后续游戏服务登录。
+2026-12-13 在 Linux 上使用项目现有 Client ID 完成过真实登录和微软令牌交换。该次验证早于此次改名，没有覆盖 Xbox 或游戏服务。提交前需再次核对授权页名称。
 
-主界面尚未接入微软登录。需要在有系统浏览器的桌面环境中单独构建并运行
+在主界面使用“启动设置”中的“登录微软账号”验证完整流程。如需单独检查 OAuth，可在有系统浏览器的桌面环境中构建并运行
 `oauth_login`，默认构建和 CTest 都不会触发真实登录。
 
 ```sh

@@ -1,0 +1,13 @@
+cmake_minimum_required(VERSION 3.20)
+project(zml_scanner_tests LANGUAGES CXX)
+set(CMAKE_CXX_STANDARD 23)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_AUTOMOC ON)
+find_package(Qt6 6.9 REQUIRED COMPONENTS Core Gui Test)
+find_package(Qt6Keychain CONFIG REQUIRED)
+enable_testing()
+add_executable(jvm_scanner_test JvmScannerTest.cpp
+    ../../src/AppContext/JvmScanner.cpp)
+target_include_directories(jvm_scanner_test PRIVATE ../../include)
+target_link_libraries(jvm_scanner_test PRIVATE Qt6::Core Qt6::Gui Qt6::Test Qt6Keychain::Qt6Keychain)
+add_test(NAME jvm_scanner_test COMMAND jvm_scanner_test)

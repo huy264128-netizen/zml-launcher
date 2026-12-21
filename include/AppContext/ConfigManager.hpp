@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QDebug>
+#include <QDir>
 #include <QFile>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -10,6 +11,7 @@
 #include <QSaveFile>
 #include <QSet>
 #include <QString>
+#include <QStringList>
 #include <QUuid>
 #include <qt6keychain/keychain.h>
 #include <functional>
@@ -43,6 +45,8 @@ public:
   void bind(QString key, QString &value, QString defaultValue);
   void bind(QString key, bool &value);
   void bind(QString key, bool &value, bool defaultValue);
+  // 读取配置；文件缺失时创建父目录，并将绑定的默认值写入新文件。
+  void initialize();
   // 读取前先恢复默认值；文件缺失、无效或键缺失时保留默认值。
   void read() override final;
   // 将所有已绑定的值写成一个 JSON 对象。
@@ -84,9 +88,12 @@ private:
   std::map<QString, QString T::*> stringConfigs;
   std::map<QString, bool T::*> boolConfigs;
   std::map<QString, QUuid T::*> uuidConfigs;
+  std::map<QString, QDir T::*> dirConfigs;
+  std::map<QString, QStringList T::*> stringListConfigs;
   std::vector<SecretBinding> secretConfigs;
   QList<T> &bindedList;
   QString File;
+  std::function<T()> itemFactory;
   QString keychainService;
   QString keychainPrefix;
   QString identityKey;
@@ -120,7 +127,8 @@ private:
           fields.contains(secret.field) || intConfigs.contains(secret.field) ||
           boolConfigs.contains(secret.field) ||
           stringConfigs.contains(secret.field) ||
-          uuidConfigs.contains(secret.field)) {
+          uuidConfigs.contains(secret.field) || dirConfigs.contains(secret.field) ||
+          stringListConfigs.contains(secret.field)) {
         error = QStringLiteral("Duplicate or invalid Keychain field");
         return false;
       }
@@ -168,7 +176,7 @@ private:
         continue;
       }
       const QJsonObject object = value.toObject();
-      T item{};
+      T item = itemFactory();
       for (auto field = object.constBegin(); field != object.constEnd(); ++field) {
         const auto &key = field.key();
         const QJsonValue &jsonValue = field.value();
@@ -181,9 +189,27 @@ private:
         } else if (const auto binding = boolConfigs.find(key);
                    binding != boolConfigs.end()) {
           item.*binding->second = jsonValue.toBool();
+        } else if (const auto binding = dirConfigs.find(key);
+                   binding != dirConfigs.end()) {
+          item.*binding->second = QDir(jsonValue.toString());
         } else if (const auto binding = uuidConfigs.find(key);
                    binding != uuidConfigs.end()) {
           item.*binding->second = QUuid(jsonValue.toString());
+        } else if (const auto binding = stringListConfigs.find(key);
+                   binding != stringListConfigs.end()) {
+          if (!jsonValue.isArray()) {
+            error = QStringLiteral("Expected a string array: ") + key;
+            return false;
+          }
+          QStringList strings;
+          for (const auto &entry : jsonValue.toArray()) {
+            if (!entry.isString()) {
+              error = QStringLiteral("Expected a string array: ") + key;
+              return false;
+            }
+            strings.append(entry.toString());
+          }
+          item.*binding->second = std::move(strings);
         }
       }
       items.append(std::move(item));
@@ -201,8 +227,12 @@ private:
         object.insert(key, item.*member);
       for (const auto &[key, member] : boolConfigs)
         object.insert(key, item.*member);
+      for (const auto &[key, member] : dirConfigs)
+        object.insert(key, (item.*member).absolutePath());
       for (const auto &[key, member] : uuidConfigs)
         object.insert(key, (item.*member).toString(QUuid::WithoutBraces));
+      for (const auto &[key, member] : stringListConfigs)
+        object.insert(key, QJsonArray::fromStringList(item.*member));
       array.append(object);
     }
     return QJsonDocument(array).toJson();
@@ -345,8 +375,9 @@ private:
 
 public:
   // T::configureConfig() 注册字段；List 必须比管理器存活更久。
-  ArrayConfigManager(QString configFilePath, QList<T> &List)
-      : File{std::move(configFilePath)}, bindedList{List} {
+  ArrayConfigManager(QString configFilePath, QList<T> &List,
+                     std::function<T()> factory = [] { return T{}; })
+      : File{std::move(configFilePath)}, itemFactory{std::move(factory)}, bindedList{List} {
     T::configureConfig(*this);
   }
   ~ArrayConfigManager() { *alive = false; }
@@ -359,6 +390,13 @@ public:
   }
   void bind(QString key, bool T::*pointer) {
     boolConfigs.emplace(key, pointer);
+  }
+
+  void bind(QString key, QDir T::*member) {
+    dirConfigs.emplace(std::move(key), member);
+  }
+  void bind(QString key, QStringList T::*member) {
+    stringListConfigs.emplace(std::move(key), member);
   }
 
   // ID 是普通 JSON 字段，必须对每个元素唯一且在账号存活期间不变。

@@ -1,0 +1,62 @@
+{
+  "qt_version": "6.12.0",
+  "archives": [
+    {
+      "file": "qtbase-everywhere-src-6.12.0.tar.xz",
+      "url": "https://download.qt.io/archive/qt/6.12/6.12.0/submodules/qtbase-everywhere-src-6.12.0.tar.xz",
+      "sha256": "a951bd163c7b80fc6b8c88d7668fb56abf91c152373e13c10666763238131307",
+      "directory": "qtbase-everywhere-src-6.12.0"
+    },
+    {
+      "file": "qtnetworkauth-everywhere-src-6.12.0.tar.xz",
+      "url": "https://download.qt.io/archive/qt/6.12/6.12.0/submodules/qtnetworkauth-everywhere-src-6.12.0.tar.xz",
+      "sha256": "17d47be1a724d21775daa873ac7a52c30fd5c4935ba377af48d9b37b39765ed8",
+      "directory": "qtnetworkauth-everywhere-src-6.12.0"
+    },
+    {
+      "file": "qtkeychain-0.18.0.tar.gz",
+      "url": "https://codeload.github.com/frankosterfeld/qtkeychain/tar.gz/refs/tags/0.18.0",
+      "sha256": "837af59f2b950760a73eff81ccae817f7d3051183b447438dc610bb984a41691",
+      "directory": "qtkeychain-0.18.0"
+    },
+    {
+      "file": "zlib-1.4.tar.xz",
+      "url": "https://github.com/madler/zlib/releases/download/v1.4/zlib-1.4.tar.xz",
+      "sha256": "4f11c512053d7bab8d9e9b89bde3575add3e4c50a383b42ef6cb837035fc5a7c",
+      "directory": "zlib-1.4"
+    },
+    {
+      "file": "libarchive-3.8.9.tar.xz",
+      "url": "https://www.libarchive.org/downloads/libarchive-3.8.9.tar.xz",
+      "sha256": "888c934f9d95648ecb9163dc8e23ab80a476ecb81a8f1154704a227b5b676dde",
+      "directory": "libarchive-3.8.9"
+    }
+  ],
+  "jni": [
+    {
+      "file": "include/jni.h",
+      "url": "https://raw.githubusercontent.com/openjdk/jdk17u/jdk-17.0.17%2B10/src/java.base/share/native/include/jni.h",
+      "sha256": "1266aea5b9f5d5db1cb6f8e5c6c43cfa7f80bc4f72d7fe42c6131bb939dc70f4"
+    },
+    {
+      "file": "include/win32/jni_md.h",
+      "url": "https://raw.githubusercontent.com/openjdk/jdk17u/jdk-17.0.17%2B10/src/java.base/windows/native/include/jni_md.h",
+      "sha256": "dbf96659c4c840b15ef40237db0c65657eca7a70904225fc984deb38999df515"
+    },
+    {
+      "file": "LICENSE",
+      "url": "https://raw.githubusercontent.com/openjdk/jdk17u/jdk-17.0.17%2B10/LICENSE",
+      "sha256": "4b9abebc4338048a7c2dc184e9f800deb349366bdf28eb23c2677a77b4c87726"
+    },
+    {
+      "file": "ADDITIONAL_LICENSE_INFO",
+      "url": "https://raw.githubusercontent.com/openjdk/jdk17u/jdk-17.0.17%2B10/ADDITIONAL_LICENSE_INFO",
+      "sha256": "a69bce275ba7a3570af6579cb0f55682cd75fedfcd49e0e8e9022270c447c916"
+    },
+    {
+      "file": "ASSEMBLY_EXCEPTION",
+      "url": "https://raw.githubusercontent.com/openjdk/jdk17u/jdk-17.0.17%2B10/ASSEMBLY_EXCEPTION",
+      "sha256": "a44eb7b5caf5534c6ef536b21edb40b4d6babf91bf97d9d45596868618b2c6fb"
+    }
+  ]
+}

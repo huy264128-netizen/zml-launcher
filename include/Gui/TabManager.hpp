@@ -5,6 +5,8 @@
 #include <QList>
 #include <QStackedLayout>
 #include <QWidget>
+class QTabBar;
+class QStackedWidget;
 // 保存标签标题和页面的对应关系，并将它们安装到顶部栏及页面容器。
 // 页面指针最初由调用者提供，安装到容器后交由 Qt 父子对象关系管理。
 class TabManager {
@@ -18,4 +20,6 @@ public:
   void setupTopBar(QHBoxLayout *layout, TopBar *topbar);
   // 将已注册页面放入同一个堆叠布局，索引与顶部标签一致。
   void setupPageContainer(QWidget *pageContainer, QStackedLayout *pageLayout);
+  // 独立标签栏与堆叠页面，可用于页面内部的底部标签。
+  void setupTabView(QTabBar *tabs, QStackedWidget *stack);
 };

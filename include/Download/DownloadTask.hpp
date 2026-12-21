@@ -6,6 +6,7 @@
 #include <QStringList>
 
 class AriaManager;
+class DownloadManager;
 
 // 下载任务由共享指针持有；GUI 可保存指针并监听管理器的 taskChanged 信号。
 // 任务数据与管理器在同一 Qt 线程访问，共享指针只管理对象生命周期。
@@ -26,6 +27,7 @@ public:
 
 private:
   friend class AriaManager;
+  friend class DownloadManager;
   QStringList urls_;
   QString directory_;
   QString fileName_;

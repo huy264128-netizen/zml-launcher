@@ -1,4 +1,5 @@
 #include "AppContext/ConfigManager.hpp"
+#include <QFileInfo>
 #include <utility>
 
 KVConfigManager::KVConfigManager(QString configFilePath)
@@ -84,6 +85,13 @@ void KVConfigManager::read() {
   }
 }
 
+void KVConfigManager::initialize() {
+  const bool missing = !QFile::exists(File);
+  read();
+  if (missing)
+    write();
+}
+
 void KVConfigManager::write() {
   // 按当前变量值重建整个 JSON 对象，旧文件中的未绑定键不会保留。
   QJsonObject object;
@@ -97,6 +105,11 @@ void KVConfigManager::write() {
     object.insert(key, value.get());
   }
 
+  const QDir parent = QFileInfo(File).absoluteDir();
+  if (!parent.mkpath(".")) {
+    qWarning() << "Failed to create config directory" << parent.absolutePath();
+    return;
+  }
   QFile file(File);
   if (!file.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
     qWarning() << "Failed to open config file for writing" << File
