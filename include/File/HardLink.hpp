@@ -1,5 +1,6 @@
 #pragma once
 
+#include <array>
 #include <cstdint>
 #include <expected>
 #include <filesystem>
@@ -16,8 +17,26 @@ createHardLink(const std::filesystem::path &existingPath,
 [[nodiscard]] std::expected<std::uintmax_t, std::error_code>
 hardLinkCount(const std::filesystem::path &path);
 
+// 同一普通文件的硬链接具有相同身份。仅用于本机运行时的文件快照。
+using FileIdentity = std::array<std::uint64_t, 3>;
+[[nodiscard]] std::expected<FileIdentity, std::error_code>
+regularFileIdentity(const std::filesystem::path &path);
+
+// 同一文件系统内移动普通文件。目标已存在时失败，绝不复制或覆盖。
+[[nodiscard]] std::expected<void, std::error_code>
+moveFileNoReplace(const std::filesystem::path &from,
+                  const std::filesystem::path &to);
+
 // 比较文件身份。两个路径都必须指向普通文件；同一路径也可以返回 true。
 // 路径不存在或末级是符号链接时返回错误。
-[[nodiscard]] std::expected<bool, std::error_code>
+[[nodiscard]] inline std::expected<bool, std::error_code>
 isSameFile(const std::filesystem::path &firstPath,
-           const std::filesystem::path &secondPath);
+           const std::filesystem::path &secondPath) {
+  const auto first = regularFileIdentity(firstPath);
+  if (!first)
+    return std::unexpected(first.error());
+  const auto second = regularFileIdentity(secondPath);
+  if (!second)
+    return std::unexpected(second.error());
+  return *first == *second;
+}

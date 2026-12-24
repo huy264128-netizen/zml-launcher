@@ -27,6 +27,13 @@ function(zml_enable_jni target)
     find_path(ZML_JNI_PLATFORM_INCLUDE_DIR jni_md.h PATHS "${jni_home}/include/${jni_platform}"
         NO_DEFAULT_PATH NO_CMAKE_FIND_ROOT_PATH REQUIRED)
     set(generated "${CMAKE_CURRENT_BINARY_DIR}/${target}_jni")
+    # 精简交叉 SDK 只有目标 JNI 头。单独复制平台无关的 JVMTI 表声明，
+    # 保持其中的 jni.h 和调用约定来自目标平台。
+    if(NOT EXISTS "${ZML_JNI_INCLUDE_DIR}/jvmti.h")
+        file(REAL_PATH "${Java_JAVAC_EXECUTABLE}" host_javac)
+        get_filename_component(host_bin "${host_javac}" DIRECTORY)
+        configure_file("${host_bin}/../include/jvmti.h" "${generated}/jvmti.h" COPYONLY)
+    endif()
     set(bridge "${generated}/org/zml/launcher/ZmlJniBootstrap.class")
     set(header "${generated}/ZmlJniBootstrapBytes.hpp")
     add_custom_command(OUTPUT "${header}"
@@ -39,6 +46,6 @@ function(zml_enable_jni target)
             "${ZML_JNI_SOURCE_ROOT}/cmake/EmbedJniClass.cmake"
         BYPRODUCTS "${bridge}"
         VERBATIM)
-    target_sources(${target} PRIVATE "${header}")
+    target_sources(${target} PRIVATE "${header}" "${ZML_JNI_SOURCE_ROOT}/src/GameRunner/JvmtiSnapshot.cpp")
     target_include_directories(${target} PRIVATE "${generated}" "${ZML_JNI_INCLUDE_DIR}" "${ZML_JNI_PLATFORM_INCLUDE_DIR}")
 endfunction()

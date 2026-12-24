@@ -1,4 +1,5 @@
 #include "File/HardLink.hpp"
+#include "ModLibrary/InstanceModManager.hpp"
 #include "ModLibrary/InstanceMods.hpp"
 #include "ModLibrary/ModInstaller.hpp"
 #include "ModLibrary/ModMetadata.hpp"
@@ -8,6 +9,9 @@
 #include <QEventLoop>
 #include <QFile>
 #include <QFutureWatcher>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QNetworkReply>
 #include <QTcpServer>
 #include <QTcpSocket>
@@ -149,6 +153,209 @@ static ModRelease makeJarRelease(const QString &releaseId,
                         {QUrl("https://example.org/" + fileName)},
                         true});
   return release;
+}
+
+static int runManagementTests() {
+  QTemporaryDir workspace;
+  CHECK(workspace.isValid());
+  QDir root(workspace.path());
+  const QDir a(root.filePath("instances/a")), b(root.filePath("versions/b"));
+  CHECK(a.mkpath(".") && b.mkpath("."));
+  const QDir active(a.filePath("mods")),
+      disabled(a.filePath("zml/disabled-mods"));
+  const QDir other(b.filePath("mods"));
+  const auto jar = makeZipBytes(
+      {{"fabric.mod.json",
+        R"({"id":"moon","version":"1","name":"Moon","provides":["moon-api"]})"}});
+  const auto file =
+      makeJarRelease("release", "1", "moon.jar", {"1.21.1"}, {"fabric"}, jar)
+          .files.first();
+  const QString input = root.filePath(file.fileName);
+  CHECK(writeBytes(input, jar));
+  const QString path = active.filePath(file.fileName);
+  const QString parked = disabled.filePath(file.fileName);
+  const QString hash = file.hashes.value("sha512");
+  ModHashIndex hashes;
+  hashes.initialize(root, {a.path(), b.path()});
+  ModLibrary library(root, hashes);
+  const ModRef ref{"modrinth", "project", "release"};
+  const auto first = library.install(ref, file, active, input);
+  CHECK(first && library.install(ref, file, other));
+  const auto entry = first->entryName;
+  const auto stored = root.filePath(".modlib/" + entry);
+  CHECK(library.referenceCount(entry) == 2);
+
+  {
+    InstanceModIndex index;
+    index.initialize(a);
+    InstanceModManager manager(a, library, index, "fabric");
+    CHECK(!disabled.exists());
+    const auto rows = manager.list();
+    CHECK(rows.size() == 1 &&
+          rows.first().storage == ModStorage::LibraryLinked);
+    CHECK(rows.first().references == 2);
+    auto row = rows.first().record;
+    CHECK(row.libraryEntry == entry && row.modIds.size() == 2);
+    row.sourceId = ref.sourceId;
+    row.projectId = ref.projectId;
+    row.releaseId = ref.releaseId;
+    CHECK(index.upsert(row));
+    InstanceModIndex secondPage;
+    secondPage.initialize(a);
+    CHECK(manager.setEnabled(row, false));
+    CHECK(index.records().isEmpty() && secondPage.modIds().isEmpty());
+    CHECK(secondPage.findByModId("moon-api", ModScope::Disabled).size() == 1);
+    CHECK(index.findByProject("modrinth", "project", ModScope::All).size() ==
+          1);
+    CHECK(!QFile::exists(path) && QFile::exists(parked));
+    CHECK(hashes.find(hash).disabledFiles == QStringList{parked});
+    CHECK(hashes.find(hash).modFiles ==
+          QStringList{other.filePath(file.fileName)});
+    CHECK(library.referenceCount(entry) == 2 && library.collectUnused() == 0);
+    CHECK(isSameFile(QFileInfo(stored).filesystemFilePath(),
+                     QFileInfo(parked).filesystemFilePath()) == true);
+    CHECK(!manager.uninstall(row)); // 缓存中的启用项已过期。
+  }
+
+  // 重启后从磁盘恢复来源、状态和库键，停用文件只出现在 disabledFiles。
+  hashes.rebuild();
+  CHECK(hashes.find(hash).disabledFiles == QStringList{parked});
+  InstanceModIndex index;
+  index.initialize(a);
+  InstanceModManager manager(a, library, index, "fabric");
+  const auto disabledMods = index.records(ModScope::Disabled);
+  CHECK(disabledMods.size() == 1);
+  const auto saved = disabledMods.first();
+  CHECK(saved.releaseId == "release" && saved.libraryEntry == entry &&
+        !saved.enabled);
+  CHECK(!manager.importLocal(input));
+  {
+    auto held = InstanceModLock::acquire(a);
+    CHECK(held && !InstanceModLock::acquire(a) && InstanceModLock::acquire(b));
+    CHECK(!manager.setEnabled(saved, true) && !manager.uninstall(saved));
+  }
+  CHECK(writeBytes(path, jar));
+  CHECK(manager.refresh());
+  CHECK(manager.list().size() == 2 &&
+        !manager.list().first().warnings.isEmpty());
+  CHECK(!manager.setEnabled(saved, true));
+  CHECK(manager.uninstall(index.records().first()));
+  CHECK(QFile::exists(parked) && index.records(ModScope::All).size() == 1);
+  CHECK(manager.setEnabled(saved, true));
+  CHECK(index.findByModId("moon").size() == 1);
+  CHECK(hashes.find(hash).disabledFiles.isEmpty());
+  CHECK(manager.setEnabled(index.records().first(), false));
+  CHECK(manager.uninstall(index.records(ModScope::Disabled).first()));
+  CHECK(library.referenceCount(entry) == 1);
+  CHECK(QFile::exists(other.filePath(file.fileName)));
+  CHECK(library.uninstall(entry, other));
+  CHECK(!QFile::exists(stored) && hashes.find(hash).disabledFiles.isEmpty());
+
+  CHECK(manager.importLocal(input));
+  CHECK(isSameFile(QFileInfo(path).filesystemFilePath(),
+                   QFileInfo(input).filesystemFilePath()) == false);
+  CHECK(manager.list().first().storage == ModStorage::Local);
+  CHECK(hashes.find(hash).modFiles == QStringList{path});
+  const auto alias = root.filePath("alias.jar");
+  CHECK(writeBytes(alias, jar) && !manager.importLocal(alias));
+  CHECK(manager.importWarnings({alias}).join(' ').contains("moon-api"));
+  CHECK(writeBytes(root.filePath("broken.jar"), "not a zip"));
+  CHECK(!manager.importLocal(root.filePath("broken.jar")));
+  CHECK(!manager.importLocal(root.filePath("bad.exe")));
+  const auto before = index.records().first();
+  CHECK(QFile::rename(path, active.filePath("old.jar")));
+  CHECK(writeBytes(path, jar));
+  CHECK(!manager.uninstall(before) && !manager.setEnabled(before, false));
+  CHECK(QFile::exists(path) && QFile::exists(input));
+  CHECK(manager.refresh());
+  CHECK(manager.list().size() == 2);
+  CHECK(hashes.find(hash).modFiles.contains(active.filePath("old.jar")));
+  CHECK(manager.list().first().warnings.join(' ').contains("moon-api"));
+  for (const auto &record : index.records())
+    CHECK(manager.uninstall(record));
+  CHECK(index.records().isEmpty() && hashes.find(hash).modFiles.isEmpty());
+
+  CHECK(library.install(ref, file, active, input));
+  CHECK(manager.refresh());
+  const auto managed = manager.list().first().record;
+  CHECK(managed.libraryEntry == entry);
+  auto wrongKey = managed;
+  wrongKey.libraryEntry += "x";
+  CHECK(!manager.uninstall(wrongKey) && QFile::exists(path));
+  auto wrongName = managed;
+  wrongName.fileName = "../moon.jar";
+  CHECK(!manager.uninstall(wrongName));
+  CHECK(QFile::remove(path) && writeBytes(path, jar));
+  CHECK(!manager.uninstall(managed) && QFile::exists(path));
+  CHECK(manager.refresh());
+  CHECK(manager.list().first().storage == ModStorage::Local);
+  CHECK(index.records().first().libraryEntry.isEmpty());
+  CHECK(writeBytes(path, makeZipBytes({{"anything.txt", "new"}})));
+  CHECK(manager.refresh());
+  CHECK(!hashes.find(hash).modFiles.contains(path));
+  CHECK(!hashes.hashes(path).isEmpty());
+  CHECK(index.modIds().isEmpty());
+  CHECK(QFile::remove(path) && manager.refresh());
+  CHECK(hashes.hashes(path).isEmpty());
+  CHECK(manager.importLocal(input));
+
+#ifdef Q_OS_LINUX
+  CHECK(a.rmdir("zml/disabled-mods"));
+  CHECK(QFile::link(b.path(), disabled.path()));
+  CHECK(!manager.setEnabled(index.records().first(), false));
+  CHECK(!QFileInfo::exists(b.filePath("moon.jar")));
+#endif
+  return 0;
+}
+
+static int runBatchTests() {
+  QTemporaryDir workspace;
+  CHECK(workspace.isValid());
+  const QDir root(workspace.path());
+  const QDir instance(root.filePath("instances/batch"));
+  CHECK(instance.mkpath("mods"));
+  for (int n = 0; n < 300; ++n)
+    CHECK(writeBytes(instance.filePath(QString("mods/file%1.jar").arg(n)),
+                     QByteArray::number(n)));
+  ModHashIndex hashes;
+  hashes.initialize(root, {instance.path()});
+  InstanceModIndex index;
+  index.initialize(instance);
+  InstanceModManager manager(instance, ModLibrary(root, hashes), index);
+  const auto rows = manager.list();
+  CHECK(rows.size() == 300);
+  CHECK(writeBytes(instance.filePath("zml/disabled-mods/file0.jar"),
+                   "already here"));
+  const auto result = manager.apply(InstanceModManager::Action::Disable, rows);
+  CHECK(result.completed == 299 && result.errors.size() == 1);
+  CHECK(index.records().size() == 1 &&
+        index.records().first().fileName == "file0.jar");
+  CHECK(index.records(ModScope::Disabled).size() == 300);
+  QFile config(instance.filePath("zml/mods.json"));
+  CHECK(config.open(QIODevice::ReadOnly));
+  const auto saved = QJsonDocument::fromJson(config.readAll()).array();
+  config.close();
+  CHECK(saved.size() == 301);
+  CHECK(std::ranges::count_if(saved, [](const auto &v) {
+          return !v.toObject().value("enabled").toBool();
+        }) == 300);
+
+  // 目标冲突不影响同批其他项；持久化目录异常时，刷新报错且不提交文件操作。
+  CHECK(QFile::rename(config.fileName(), config.fileName() + ".bak"));
+  CHECK(QDir().mkpath(config.fileName()));
+  auto rejected =
+      manager.apply(InstanceModManager::Action::Uninstall, result.items);
+  CHECK(!rejected.completed && !rejected.errors.isEmpty());
+  CHECK(instance.exists("mods/file0.jar") &&
+        instance.exists("zml/disabled-mods/file1.jar"));
+  CHECK(QDir().rmdir(config.fileName()));
+  CHECK(QFile::rename(config.fileName() + ".bak", config.fileName()));
+  CHECK(manager.refresh());
+  auto removed =
+      manager.apply(InstanceModManager::Action::Uninstall, manager.list());
+  CHECK(removed.completed == 301 && removed.errors.isEmpty() &&
+        removed.items.isEmpty());
+  return 0;
 }
 
 static int runModIdAndReplacementTests() {
@@ -349,6 +556,72 @@ static int runModIdAndReplacementTests() {
   const auto mainRecs = instMods.findByModId("main_mod");
   CHECK(mainRecs.size() == 1 && mainRecs.first().version == "2.0.0" &&
         mainRecs.first().fileName == "main-2.0.0.jar");
+  InstanceModManager manager(instDir, library, instMods);
+  auto dep = instMods.findByModId("dep_lib").first();
+  CHECK(manager.setEnabled(dep, false) &&
+        manager.setEnabled(mainRecs.first(), false));
+  CHECK(!instMods.modIds().contains("main_mod"));
+  auto plan4 = resolveMods({"test", "main", "main-r2"}, {"1.21.1", "fabric"},
+                           modsDir, hashIndex, {}, lookup, instMods);
+  CHECK(plan4.unresolved.isEmpty() && plan4.removals.isEmpty());
+  CHECK(std::ranges::count_if(plan4.files, [](const auto &f) {
+          return f.enable.has_value();
+        }) == 2);
+  const auto requests = downloads.count;
+  auto out4 = runInstall(plan4);
+  CHECK(out4.error.isEmpty() && out4.enabledCount == 2 &&
+        out4.installedCount == 0);
+  CHECK(instMods.modIds().contains("main_mod") &&
+        instMods.modIds().contains("dep_lib"));
+  CHECK(downloads.count ==
+        requests + 1); // 仅尚无平台关联的 extra_lib 需要重新确认。
+  CHECK(instMods.records(ModScope::Disabled).isEmpty());
+
+  // 同名升级先校验旧文件身份，下载失败保留原链接和索引，成功后回收旧条目。
+  auto sameName = mainInfo;
+  const auto replacement = makeZipBytes(
+      {{"fabric.mod.json",
+        R"({"id":"main_mod","version":"3.0.0","name":"MainMod"})"}});
+  sameName.releases = {makeJarRelease("main-r3", "3.0.0", "main-2.0.0.jar",
+                                      {"1.21.1"}, {"fabric"}, replacement)};
+  auto samePlan = resolveMods(
+      {"test", "main", "main-r3"}, {"1.21.1", "fabric"}, modsDir, hashIndex, {},
+      [&](ModInfoQuery) { return sameName; }, instMods);
+  CHECK(samePlan.unresolved.isEmpty() && samePlan.files.size() == 1 &&
+        samePlan.removals.size() == 1);
+  const auto original = instMods.findByModId("main_mod").first();
+  CHECK(!original.libraryEntry.isEmpty());
+  auto invalid = runInstall(samePlan); // 下载器仍返回 2.0.0，校验应失败。
+  CHECK(!invalid.error.isEmpty() &&
+        library.referenceCount(original.libraryEntry) == 1);
+  CHECK(manager.verify(original) &&
+        instMods.findByModId("main_mod").first() == original);
+  downloads.fixture.insert("https://example.org/main-2.0.0.jar", replacement);
+  auto upgraded = runInstall(samePlan);
+  CHECK(upgraded.error.isEmpty() && upgraded.removedCount == 1);
+  CHECK(instMods.findByModId("main_mod").first().version == "3.0.0");
+  CHECK(!root.exists(".modlib/" + original.libraryEntry));
+
+  // 同名但来源、哈希和项目都没有关联时，不应拿目标文件的 ID 反推升级关系。
+  auto unrelated = sameName;
+  unrelated.project.ref.projectId = "other";
+  unrelated.releases = {makeJarRelease("different", "4", "main-2.0.0.jar",
+                                       {"1.21.1"}, {"fabric"}, fabricJar)};
+  auto conflict = resolveMods(
+      {"test", "other", "different"}, {"1.21.1", "fabric"}, modsDir, hashIndex,
+      {}, [&](ModInfoQuery) { return unrelated; }, instMods);
+  CHECK(!conflict.unresolved.isEmpty() && conflict.removals.isEmpty());
+
+  // 下载计划生成后用户替换了文件。卸载失败不得降级为删除同名本地文件。
+  auto stale = resolveMods({"test", "main", "main-r1"}, {"1.21.1", "fabric"},
+                           modsDir, hashIndex, {}, lookup, instMods);
+  CHECK(stale.removals.size() == 1);
+  stale.files.clear();
+  const auto oldPath = modsDir.filePath("main-2.0.0.jar");
+  CHECK(QFile::remove(oldPath) && writeBytes(oldPath, replacement));
+  auto refused = runInstall(stale);
+  CHECK(!refused.error.isEmpty() && !refused.removedCount &&
+        QFileInfo::exists(oldPath));
   return 0;
 }
 
@@ -552,7 +825,12 @@ int main(int argc, char **argv) {
         QFileInfo(second.filePath(file.file.fileName)).filesystemFilePath();
     CHECK(isSameFile(a, b) == true);
   }
+  if (int rc = runManagementTests(); rc != 0)
+    return rc;
+  if (int rc = runBatchTests(); rc != 0)
+    return rc;
   if (int rc = runModIdAndReplacementTests(); rc != 0)
     return rc;
-  return runModrinthMirrorTests();
+  return app.arguments().contains("--local-only") ? 0
+                                                  : runModrinthMirrorTests();
 }

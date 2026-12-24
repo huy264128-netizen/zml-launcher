@@ -9,11 +9,36 @@ find_package(LibArchive REQUIRED)
 find_package(Java 17 REQUIRED COMPONENTS Development)
 include(../../cmake/ZmlJni.cmake)
 enable_testing()
-add_executable(offline_test OfflineTest.cpp
+set(game_log_sources
+    ../../src/Gui/GameLogParser.cpp
+    ../../src/Gui/GameLogWidget.cpp ../../include/Gui/GameLogWidget.hpp)
+add_executable(game_log_test GameLogTest.cpp ${game_log_sources})
+target_include_directories(game_log_test PRIVATE ../../include)
+target_link_libraries(game_log_test PRIVATE Qt6::Widgets Qt6::Test)
+add_test(NAME offline_gameLog COMMAND game_log_test)
+set_tests_properties(offline_gameLog PROPERTIES TIMEOUT 30
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QPA_PLATFORMTHEME=;QT_STYLE_OVERRIDE=Fusion")
+file(GLOB storage_sources CONFIGURE_DEPENDS ../../src/CloudStorage/*.cpp ../../include/CloudStorage/*.hpp)
+add_executable(offline_test OfflineTest.cpp ${storage_sources}
+    ../../src/AppContext/ServerBookmarks.cpp ../../src/Gui/ServerDialog.cpp
+    ../../src/AppContext/ServerStatus.cpp ../../include/AppContext/ServerStatus.hpp
+    ../../src/Gui/LaunchDiagnosticsDialog.cpp
+    ../../src/Gui/GraalVMPage.cpp ../../include/Gui/GraalVMPage.hpp
+    ../../src/Gui/LauncherSettingsDialog.cpp ../../include/Gui/LauncherSettingsDialog.hpp
+    ../../src/Gui/AssistantSettingsDialog.cpp
+    ../../include/Agent/Agent.hpp ../../include/Agent/AssistantSettings.hpp
+    ../../src/Agent/AssistantSettings.cpp ../../src/Agent/Agent.cpp
+    ../../src/Agent/Stream.cpp ../../src/Agent/Context.cpp ../../src/Agent/Model.cpp
+    ../../src/Gui/StorageAccountsDialog.cpp
+    ../../src/Gui/JvmArgumentsDialog.cpp
+    ${game_log_sources}
     ../../src/GameInstance/DotMinecraftLaunch.cpp ../../src/GameRunner/InstanceLaunch.cpp
     ../../src/GameInstance/InstanceNodes.cpp
     ../../src/GameInstance/InstanceStorage.cpp
+    ../../src/InstallVersion/Modpack.cpp
+    ../../src/InstallVersion/ManagedInstall.cpp ../../include/InstallVersion/ManagedInstall.hpp
     ../../src/InstallVersion/ForgeInstaller.cpp
+    ../../src/InstallVersion/LegacyLoaders.cpp
     ../../src/InstallVersion/GameInstaller.cpp ../../src/InstallVersion/GameInstallation.cpp
     ../../include/InstallVersion/GameInstaller.hpp
     ../../src/Download/DownloadTask.cpp ../../include/Download/DownloadManager.hpp
@@ -25,13 +50,25 @@ add_executable(offline_test OfflineTest.cpp
     ../../src/JvmArgManager/JvmArgs.cpp ../../src/JvmArgManager/JvmArgParser.cpp
     ../../src/JvmArgManager/JvmArgConfig.cpp
     ../../src/GameRunner/AbstractGameRunner.cpp ../../src/GameRunner/JvmGameRunner.cpp
+    ../../include/GameRunner/JniProcessGameRunner.hpp
+    ../../src/GameRunner/JniProcessGameRunner.cpp
+    ../../src/IO/PacketStream.cpp
+    ../../src/GameRunner/NativeImageGameRunner.cpp ../../src/GameRunner/NativeImagePlan.cpp
+    ../../include/GameRunner/NativeImageGameRunner.hpp ../../include/GameInstance/LaunchMode.hpp
     ../../src/GameRunner/JniGameRunner.cpp ../../src/GameRunner/OfflineLaunchController.cpp
     ../../include/GameRunner/AbstractGameRunner.hpp ../../include/GameRunner/JvmGameRunner.hpp
     ../../include/GameRunner/JniGameRunner.hpp ../../include/GameRunner/OfflineLaunchController.hpp
     ../../src/Gui/DownloadListWidget.cpp ../../include/Gui/DownloadListWidget.hpp
     ../../src/Gui/DownloadTaskWidget.cpp ../../include/Gui/DownloadTaskWidget.hpp
     ../../src/Gui/InstanceTreeWidget.cpp ../../include/Gui/InstanceTreeWidget.hpp
+    ../../src/Gui/InstalledModsWidget.cpp ../../include/Gui/InstalledModsWidget.hpp
+    ../../src/Gui/InstalledModsModel.cpp ../../include/Gui/InstalledModsModel.hpp
+    ../../src/Gui/ResourceDownloadPage.cpp ../../include/Gui/ResourceDownloadPage.hpp
+    ../../src/ModLibrary/ModInstaller.cpp
+    ../../src/ModSource/ModResolver.cpp ../../src/ModSource/ModrinthSource.cpp
+    ../../src/ModLibrary/InstanceModManager.cpp
     ../../src/Gui/InstanceManagementPage.cpp ../../include/Gui/InstanceManagementPage.hpp
+    ../../src/Gui/RuntimeMonitorWidget.cpp ../../include/Gui/RuntimeMonitorWidget.hpp
     ../../src/Gui/HomePage.cpp ../../src/Gui/MainWindow.cpp ../../src/Gui/TabManager.cpp ../../src/Gui/TopBar.cpp
     ../../include/Gui/HomePage.hpp ../../include/Gui/TopBar.hpp)
 target_sources(offline_test PRIVATE
@@ -63,9 +100,25 @@ add_custom_command(OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/fixture.jar"
     DEPENDS OfflineFixture.java VERBATIM)
 add_custom_target(offline_fixture DEPENDS "${CMAKE_CURRENT_BINARY_DIR}/fixture.jar")
 add_dependencies(offline_test offline_fixture)
-foreach(case modHashIndex microsoftAuthChain autoJavaSelection instanceManagement managementInstallation managedVersions homeLayout nestedTabs instanceTreeDragDrop instanceTreeSelection instanceTreeWidget instanceTreeDialogs instanceNodeEdits instanceFolders invalidInstanceFolders launchInstance accountsAndInstances settingsPersistence controllerLifecycle cancelPreparation preparationErrors
-    uiLaunch uiMissingFiles uiInstanceDirectory windowControls jniLaunch)
+foreach(case modpackImport installedMods modHashIndex microsoftAuthChain autoJavaSelection instanceManagement managementInstallation managedVersions homeLayout runtimeMonitor nestedTabs instanceTreeDragDrop instanceTreeSelection instanceTreeWidget instanceTreeDialogs instanceNodeEdits instanceFolders invalidInstanceFolders launchInstance accountsAndInstances settingsPersistence controllerLifecycle cancelPreparation preparationErrors
+    uiLaunch uiMissingFiles uiInstanceDirectory windowControls jniLaunch serverBookmarks quickPlay launchDiagnostics
+    launcherSettings assistantSettings editJvmArguments settingsFailures nativeImageModes nativeImageErrors
+    refreshDuringPreparation cancelOnlineLaunch)
     add_test(NAME offline_${case} COMMAND offline_test ${case})
     set_tests_properties(offline_${case} PROPERTIES TIMEOUT 30
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QPA_PLATFORMTHEME=;QT_STYLE_OVERRIDE=Fusion")
 endforeach()
+set_property(TEST offline_nativeImageErrors APPEND PROPERTY ENVIRONMENT "GRAALVM_HOME=" "JAVA_HOME=")
+option(ZML_TEST_KEYCHAIN "Use an isolated Linux Secret Service for Microsoft account tests" OFF)
+if(ZML_TEST_KEYCHAIN)
+    find_package(Python3 REQUIRED COMPONENTS Interpreter)
+    find_program(GNOME_KEYRING gnome-keyring-daemon REQUIRED)
+    find_program(DBUS_RUN_SESSION dbus-run-session REQUIRED)
+    add_test(NAME offline_accountKeychain COMMAND Python3::Interpreter
+        ${CMAKE_CURRENT_SOURCE_DIR}/keychain.py $<TARGET_FILE:offline_test>)
+    set_tests_properties(offline_accountKeychain PROPERTIES TIMEOUT 45)
+endif()
+add_test(NAME offline_nativeImageRoundTrip COMMAND offline_test nativeImageRoundTrip)
+set_tests_properties(offline_nativeImageRoundTrip PROPERTIES TIMEOUT 1050 RUN_SERIAL TRUE
+    SKIP_REGULAR_EXPRESSION "SKIP.*ZML_GRAALVM_HOME"
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QPA_PLATFORMTHEME=;QT_STYLE_OVERRIDE=Fusion;GRAALVM_HOME=;JAVA_HOME=")

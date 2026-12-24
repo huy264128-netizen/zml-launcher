@@ -5,6 +5,7 @@
 #include <QDialog>
 #include <QDialogButtonBox>
 #include <QEventLoop>
+#include <QFileInfo>
 #include <QFutureWatcher>
 #include <QHBoxLayout>
 #include <QLabel>
@@ -17,6 +18,7 @@
 #include <QSignalBlocker>
 #include <QVBoxLayout>
 #include <QtConcurrent/QtConcurrentRun>
+#include <algorithm>
 
 namespace {
 QString releaseChannel(ModRelease::Channel channel) {
@@ -35,6 +37,8 @@ QString releaseChannel(ModRelease::Channel channel) {
 QString loaderDisplayName(const QString &loader) {
   if (loader == "fabric")
     return QStringLiteral("Fabric");
+  if (loader == "quilt")
+    return QStringLiteral("Quilt");
   if (loader == "neoforge")
     return QStringLiteral("NeoForge");
   if (loader == "forge")
@@ -147,7 +151,25 @@ ResourceDownloadPage::selectedInstance() const {
   return &instanceTargets.at(idx);
 }
 
+bool ResourceDownloadPage::selectInstance(const QString &gameDirectory) {
+  if (!controls->isEnabled())
+    return false;
+  reloadInstances();
+  for (int i = 0; i < instanceTargets.size(); ++i) {
+    if (instanceTargets.at(i).gameDir.absolutePath() == gameDirectory) {
+      instancePicker->setCurrentIndex(i);
+      keyword->setFocus();
+      return true;
+    }
+  }
+  return false;
+}
+
 void ResourceDownloadPage::reloadInstances() {
+  if (!controls->isEnabled()) {
+    pendingReload = true;
+    return;
+  }
   const auto *prev = selectedInstance();
   const QString previousDir = prev ? prev->gameDir.absolutePath() : QString{};
   const ModFilter previousFilter = prev ? prev->filter : ModFilter{};
@@ -167,6 +189,8 @@ void ResourceDownloadPage::reloadInstances() {
       QString loader;
       if (!spec.fabricVersion.isEmpty())
         loader = QStringLiteral("fabric");
+      else if (!spec.quiltVersion.isEmpty())
+        loader = QStringLiteral("quilt");
       else if (!spec.neoforgeVersion.isEmpty())
         loader = QStringLiteral("neoforge");
       else if (!spec.forgeVersion.isEmpty())
@@ -268,6 +292,11 @@ void ResourceDownloadPage::onInstanceChanged() {
 
 void ResourceDownloadPage::setBusy(bool busy) {
   controls->setEnabled(!busy);
+  if (!busy && pendingReload) {
+    pendingReload = false;
+    reloadInstances();
+    return;
+  }
   instancePicker->setEnabled(!instanceTargets.isEmpty());
   moreProjects->setEnabled(!projectCursor.isEmpty());
   moreVersions->setEnabled(!releaseCursor.isEmpty());
@@ -470,6 +499,11 @@ void ResourceDownloadPage::installSelected() {
     status->setText(tr("所选版本与当前实例不兼容。"));
     return;
   }
+  auto reservation = InstanceModLock::acquire(target->gameDir);
+  if (!reservation) {
+    status->setText(reservation.error());
+    return;
+  }
   auto destination = *target;
   auto ref = projectResults.at(project).ref;
   ref.releaseId = release.releaseId;
@@ -478,16 +512,21 @@ void ResourceDownloadPage::installSelected() {
   resolveForInstance(
       ref, destination.filter, QDir(destination.gameDir.filePath("mods")),
       destination.root.modLibrary(), destination.root.modHashIndex,
-      destination.mods);
+      destination.mods, std::move(*reservation));
 }
 
 void ResourceDownloadPage::resolveForInstance(
     const ModRef &ref, const ModFilter &filter, const QDir &target,
     ModLibrary library, ModHashIndex index, InstanceModIndex instanceMods,
-    QSet<QString> optional, bool confirmed) {
+    InstanceModLock::Ptr reservation, QSet<QString> optional, bool confirmed) {
   setBusy(true);
   status->setText(tr("正在解算模组依赖…"));
   (void)QtConcurrent::run([ref, filter, target, index, instanceMods, optional] {
+    if (const auto error = instanceMods.error(); !error.isEmpty()) {
+      ModInstallPlan plan;
+      plan.unresolved.append(error);
+      return plan;
+    }
     ModrinthSource workerSource;
     const auto lookup = [&workerSource](ModInfoQuery query) {
       using Result = std::expected<ModInfo, ModSourceError>;
@@ -504,7 +543,7 @@ void ResourceDownloadPage::resolveForInstance(
                        instanceMods);
   })
       .then(this, [this, ref, filter, target, library, index, instanceMods,
-                   optional, confirmed](ModInstallPlan plan) {
+                   optional, confirmed, reservation](ModInstallPlan plan) {
         if (!plan.unresolved.isEmpty()) {
           status->setText(tr("模组依赖未解，安装未开始。"));
           details->setPlainText(plan.unresolved.join('\n'));
@@ -525,24 +564,39 @@ void ResourceDownloadPage::resolveForInstance(
           setBusy(false);
           return;
         }
+        const bool changesDisabled =
+            std::ranges::any_of(plan.files, [](const auto &entry) {
+              return entry.enable || !entry.disabledAlternative.isEmpty();
+            });
         const bool needsDialog =
-            !confirmed && confirmModDependencies->isChecked() &&
-            (plan.files.size() > 1 || !plan.optionalProjects.isEmpty() ||
-             !plan.removals.isEmpty() || !plan.skipped.isEmpty());
+            changesDisabled ||
+            (!confirmed && confirmModDependencies->isChecked() &&
+             (plan.files.size() > 1 || !plan.optionalProjects.isEmpty() ||
+              !plan.removals.isEmpty() || !plan.skipped.isEmpty()));
         if (needsDialog) {
           QDialog dialog(this);
           dialog.setWindowTitle(tr("确认模组依赖与变更"));
+          dialog.resize(640, 470);
           auto *layout = new QVBoxLayout(&dialog);
           if (!plan.files.isEmpty()) {
-            layout->addWidget(new QLabel(tr("将安装 / 升级"), &dialog));
+            layout->addWidget(new QLabel(tr("将执行以下操作"), &dialog));
             auto *required = new QListWidget(&dialog);
             for (const auto &entry : plan.files) {
-              QString text = entry.title;
+              if (entry.enable) {
+                required->addItem(
+                    tr("启用已有文件 · %1 · %2（无需下载）")
+                        .arg(entry.title, entry.enable->fileName));
+                continue;
+              }
+              QString text = tr("安装 · %1").arg(entry.title);
               if (!entry.version.isEmpty())
                 text += QStringLiteral(" · ") + entry.version;
               if (!entry.existingVersion.isEmpty())
                 text += tr("（已有版本：%1）").arg(entry.existingVersion);
               text += QStringLiteral(" · ") + entry.file.fileName;
+              if (!entry.disabledAlternative.isEmpty())
+                text +=
+                    tr("（保留已禁用文件 %1）").arg(entry.disabledAlternative);
               required->addItem(text);
             }
             layout->addWidget(required);
@@ -570,7 +624,7 @@ void ResourceDownloadPage::resolveForInstance(
             layout->addWidget(skippedList);
           }
           QListWidget *choices = nullptr;
-          if (!plan.optionalProjects.isEmpty()) {
+          if (!confirmed && !plan.optionalProjects.isEmpty()) {
             layout->addWidget(new QLabel(tr("可选依赖"), &dialog));
             choices = new QListWidget(&dialog);
             for (auto it = plan.optionalProjects.cbegin();
@@ -601,13 +655,13 @@ void ResourceDownloadPage::resolveForInstance(
                 picked.insert(choices->item(i)->data(Qt::UserRole).toString());
           if (picked != optional) {
             resolveForInstance(ref, filter, target, library, index,
-                               instanceMods, picked, true);
+                               instanceMods, reservation, picked, true);
             return;
           }
         }
         runInstall(library, target, std::move(plan.files),
                    std::move(plan.removals), instanceMods,
-                   std::move(plan.skipped));
+                   std::move(plan.skipped), reservation);
       });
 }
 
@@ -615,13 +669,16 @@ void ResourceDownloadPage::runInstall(ModLibrary library, QDir target,
                                       QList<PlannedMod> files,
                                       QList<ModRemoval> removals,
                                       InstanceModIndex instanceMods,
-                                      QList<SkippedMod> preSkipped) {
+                                      QList<SkippedMod> preSkipped,
+                                      InstanceModLock::Ptr reservation) {
+  const auto gameDir = QFileInfo(target.absolutePath()).absolutePath();
   status->setText(tr("正在安装 %1 个模组…").arg(files.size()));
   const QPointer<ResourceDownloadPage> page(this);
   installMods(
       downloads, std::move(library), std::move(target), std::move(files),
       std::move(removals), std::move(instanceMods), taskAdded,
-      [page, preSkipped = std::move(preSkipped)](ModInstallOutcome outcome) {
+      [page, gameDir,
+       preSkipped = std::move(preSkipped)](ModInstallOutcome outcome) {
         if (!page)
           return;
         const qsizetype totalSkipped =
@@ -629,6 +686,8 @@ void ResourceDownloadPage::runInstall(ModLibrary library, QDir target,
         if (outcome.error.isEmpty()) {
           QString summary =
               tr("模组安装完成：安装 %1 个").arg(outcome.installedCount);
+          if (outcome.enabledCount > 0)
+            summary += tr("，启用 %1 个").arg(outcome.enabledCount);
           if (outcome.removedCount > 0)
             summary += tr("，移除旧版 %1 个").arg(outcome.removedCount);
           if (totalSkipped > 0)
@@ -654,5 +713,7 @@ void ResourceDownloadPage::runInstall(ModLibrary library, QDir target,
         if (!notes.isEmpty())
           page->details->setPlainText(notes.join('\n'));
         page->setBusy(false);
-      });
+        emit page->modsChanged(gameDir);
+      },
+      std::move(reservation));
 }

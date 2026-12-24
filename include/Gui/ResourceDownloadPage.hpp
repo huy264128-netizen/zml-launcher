@@ -15,11 +15,16 @@ class QPlainTextEdit;
 class QPushButton;
 
 class ResourceDownloadPage final : public QWidget {
+  Q_OBJECT
 public:
   explicit ResourceDownloadPage(AppContext &context, DownloadManager &downloads,
                                 std::function<void(DownloadTaskPtr)> taskAdded,
                                 QWidget *parent = nullptr);
   void reloadInstances();
+  bool selectInstance(const QString &gameDirectory);
+
+signals:
+  void modsChanged(const QString &gameDirectory);
 
 private:
   struct InstanceTarget {
@@ -41,10 +46,12 @@ private:
   void resolveForInstance(const ModRef &ref, const ModFilter &filter,
                           const QDir &target, ModLibrary library,
                           ModHashIndex index, InstanceModIndex instanceMods,
+                          InstanceModLock::Ptr reservation,
                           QSet<QString> optional = {}, bool confirmed = false);
   void runInstall(ModLibrary library, QDir target, QList<PlannedMod> files,
                   QList<ModRemoval> removals, InstanceModIndex instanceMods,
-                  QList<SkippedMod> preSkipped);
+                  QList<SkippedMod> preSkipped,
+                  InstanceModLock::Ptr reservation);
   void requestDependencyNames(const ModRelease &release);
 
   AppContext &context;
@@ -56,6 +63,7 @@ private:
   ModrinthSource modrinth;
   const QHash<QString, ModSource *> sources{
       {QStringLiteral("modrinth"), &modrinth}};
+  bool pendingReload = false;
   QWidget *controls;
   QLabel *status;
   QComboBox *instancePicker;

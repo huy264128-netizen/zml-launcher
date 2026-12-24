@@ -1,6 +1,8 @@
 # JVM 子进程启动
 
-同进程 JNI 后端见 [JniGameRunner.md](JniGameRunner.md)。两个后端均接受 `LaunchPlan`，生命周期约束不同。
+独立宿主 JNI 后端见 [JniGameRunner.md](JniGameRunner.md)。两个后端均接受 `LaunchPlan`，生命周期约束不同。
+
+开启 [GraalVM 启动](NativeImage.md)后，`OfflineLaunchController` 在准备线程校验镜像。仅需采集时才复用这里的 JVM 子进程或 JNI 宿主。已有有效镜像时，`NativeImageGameRunner` 直接运行本机程序或通过独立宿主加载共享库。
 
 `JvmGameRunner` 实现 `AbstractGameRunner`，通过 `QProcess` 直接运行 Java，
 Windows/Linux 共用实现，仅 `bin/java.exe` / `bin/java` 的选择使用平台宏。

@@ -2,7 +2,7 @@
 #include "Gui/TabManager.hpp"
 #include <QBoxLayout>
 #include <QMouseEvent>
-#include <QPushButton>
+#include <QPainter>
 #include <QWidget>
 #include <QWindow>
 #include <qapplication.h>
@@ -14,22 +14,33 @@ TopBar::TopBar(TabManager &tabManager, QWidget *parent) : QWidget(parent) {
   auto layout = new QHBoxLayout(this);
   layout->setContentsMargins(8, 6, 8, 6);
   layout->setSpacing(6);
-  setFixedHeight(48);
+  setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
   tabManager.setupTopBar(layout, this);
   // 弹性空白将窗口控制按钮推到标题栏右侧。
+  layout->addSpacing(64);
   layout->addStretch();
   auto *minButton = new QToolButton(this);
   auto *closeButton = new QToolButton(this);
-  auto *style = QApplication::style();
-  const auto windowIcon = [this, style](QStyle::StandardPixmap type) {
-    auto icon = style->standardIcon(type);
-    // Windows 原生图标引擎可能在首次取 pixmap 前报告 isNull，导致工具按钮不绘制。
-    if (icon.isNull()) {
-      const auto side = style->pixelMetric(QStyle::PM_SmallIconSize);
-      const auto pixmap = icon.pixmap(QSize(side, side), devicePixelRatioF());
-      if (!pixmap.isNull()) icon = QIcon(pixmap);
+  const auto windowIcon = [this](QStyle::StandardPixmap type) {
+#ifndef Q_OS_WIN
+    const auto icon = style()->standardIcon(type);
+    if (!icon.isNull()) return icon;
+#endif
+    // Windows 上系统图标字体缺失时，原生引擎可能为两个按钮返回同一个方框。
+    QPixmap pixels(QSize(16, 16) * devicePixelRatioF());
+    pixels.setDevicePixelRatio(devicePixelRatioF());
+    pixels.fill(Qt::transparent);
+    QPainter painter(&pixels);
+    painter.setRenderHint(QPainter::Antialiasing);
+    painter.setPen(QPen(palette().buttonText().color(), 1.5));
+    if (type == QStyle::SP_TitleBarMinButton) {
+      painter.drawLine(3, 10, 13, 10);
+    } else {
+      painter.drawLine(3, 3, 13, 13);
+      painter.drawLine(3, 13, 13, 3);
     }
-    return icon;
+    painter.end();
+    return QIcon(pixels);
   };
   minButton->setIcon(windowIcon(QStyle::SP_TitleBarMinButton));
   closeButton->setIcon(windowIcon(QStyle::SP_TitleBarCloseButton));
@@ -41,16 +52,42 @@ TopBar::TopBar(TabManager &tabManager, QWidget *parent) : QWidget(parent) {
   closeButton->setCursor(Qt::PointingHandCursor);
   minButton->setToolTip(tr("最小化"));
   closeButton->setToolTip(tr("关闭"));
+  minButton->setAccessibleName(minButton->toolTip());
+  closeButton->setAccessibleName(closeButton->toolTip());
   layout->addWidget(minButton);
   layout->addWidget(closeButton);
   connect(minButton, &QToolButton::clicked, window(), &QWidget::showMinimized);
   connect(closeButton, &QToolButton::clicked, window(), &QWidget::close);
 }
 void TopBar::mousePressEvent(QMouseEvent *event) {
-  if (event->button() == Qt::LeftButton) {
-    // 由窗口系统处理移动，适配无边框窗口的拖动行为。
-    if (auto *handle = window()->windowHandle()) {
-      handle->startSystemMove();
-    }
+  if (event->button() != Qt::LeftButton) {
+    QWidget::mousePressEvent(event);
+    return;
   }
+
+  auto *target = window();
+  auto *handle = target->windowHandle();
+  // Wayland 等平台由窗口系统接管拖动，仅在请求失败时尝试手动移动。
+  manualDrag = false;
+  if ((!handle || !handle->startSystemMove()) && !target->isMaximized() &&
+      !target->isFullScreen()) {
+    dragOffset = event->globalPosition().toPoint() - target->frameGeometry().topLeft();
+    manualDrag = true;
+  }
+  event->accept();
+}
+
+void TopBar::mouseMoveEvent(QMouseEvent *event) {
+  if (manualDrag && event->buttons().testFlag(Qt::LeftButton)) {
+    window()->move(event->globalPosition().toPoint() - dragOffset);
+    event->accept();
+    return;
+  }
+  QWidget::mouseMoveEvent(event);
+}
+
+void TopBar::mouseReleaseEvent(QMouseEvent *event) {
+  if (event->button() == Qt::LeftButton)
+    manualDrag = false;
+  QWidget::mouseReleaseEvent(event);
 }

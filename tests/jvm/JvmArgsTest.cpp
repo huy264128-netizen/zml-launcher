@@ -13,6 +13,19 @@ AppContext::AppContext() {}
 class JvmArgsTest : public QObject {
   Q_OBJECT
 private slots:
+  void collectorPrecedence() {
+    for (const auto &selected : jvmCollectors) {
+      const auto option = QString::fromLatin1(selected.option);
+      auto instance = parseJvmArgs({option});
+      for (const auto &alternative : jvmCollectors) {
+        const auto version = parseJvmArgs({QString::fromLatin1(alternative.option)});
+        QCOMPARE(instance.mergedOver(version).toArgs(), QStringList{option});
+      }
+    }
+    auto args = parseJvmArgs({"-XX:+UseZGC", "-XX:+UnlockExperimentalVMOptions"});
+    QCOMPARE(args.toArgs(), (QStringList{"-XX:+UnlockExperimentalVMOptions", "-XX:+UseZGC"}));
+  }
+
   void parsesValuesAndAliases() {
     auto oldArgs = parseJvmArgs({"-cp", "/path with spaces/libs", "-Xmx2G",
                                 "-Dexample=a=b", "-XX:+UseG1GC"});

@@ -1,11 +1,17 @@
 #include "Gui/InstanceManagementPage.hpp"
 #include "AppContext/AppContext.hpp"
-#include "InstallVersion/GameInstaller.hpp"
+#include "InstallVersion/ManagedInstall.hpp"
 #include "Gui/InstanceTreeWidget.hpp"
+#include "Gui/InstalledModsWidget.hpp"
+#include <QTabWidget>
 #include <QCheckBox>
 #include <QComboBox>
 #include <QCoreApplication>
 #include <QFileInfo>
+#include <QFileDialog>
+#include <QFutureWatcher>
+#include <QtConcurrentRun>
+#include "InstallVersion/Modpack.hpp"
 #include <QGridLayout>
 #include <QHBoxLayout>
 #include <QInputDialog>
@@ -21,14 +27,14 @@
 
 namespace {
 using Table = QHash<QString, QStringList>;
-constexpr std::array<QString VersionSpec::*, 7> fields{
+constexpr std::array<QString VersionSpec::*, 8> fields{
     &VersionSpec::forgeVersion, &VersionSpec::neoforgeVersion, &VersionSpec::fabricVersion,
     &VersionSpec::optifineVersion, &VersionSpec::liteloaderVersion, &VersionSpec::riftVersion,
-    &VersionSpec::cleanroomLoaderVersion};
-constexpr std::array<Table GameInstaller::*, 7> tables{
+    &VersionSpec::cleanroomLoaderVersion, &VersionSpec::quiltVersion};
+constexpr std::array<Table GameInstaller::*, 8> tables{
     &GameInstaller::forge, &GameInstaller::neoforge, &GameInstaller::fabric, &GameInstaller::optifine,
-    &GameInstaller::liteloader, &GameInstaller::rift, &GameInstaller::cleanroomLoader};
-constexpr std::array<const char *, 7> names{"Forge", "NeoForge", "Fabric", "OptiFine", "LiteLoader", "Rift", "CleanroomLoader"};
+    &GameInstaller::liteloader, &GameInstaller::rift, &GameInstaller::cleanroomLoader, &GameInstaller::quilt};
+constexpr std::array<const char *, 8> names{"Forge", "NeoForge", "Fabric", "OptiFine", "LiteLoader", "Rift", "CleanroomLoader", "Quilt"};
 bool sameSpec(VersionSpec a, VersionSpec b) { a.managed = b.managed = false; return a == b; }
 bool safeName(const QString &name) {
     return !name.trimmed().isEmpty() && name != "." && name != ".." && !name.startsWith("[Managed]") &&
@@ -64,7 +70,17 @@ InstanceManagementPage::InstanceManagementPage(AppContext &context, GameInstalle
     leftLayout->addWidget(treeHost, 1);
     newButton = new QPushButton(tr("新建实例"), left);
     newButton->setObjectName("newManagedInstance");
-    leftLayout->addWidget(newButton);
+    auto *actions = new QHBoxLayout;
+    actions->addWidget(newButton);
+    importButton = new QPushButton(tr("导入整合包"), left);
+    importButton->setObjectName("importModpack");
+    actions->addWidget(importButton);
+    leftLayout->addLayout(actions);
+    connect(importButton, &QPushButton::clicked, this, [this] {
+        const auto path = QFileDialog::getOpenFileName(this, tr("导入 Modrinth 整合包"), {},
+                                                       tr("Modrinth 整合包 (*.mrpack *.zip)"));
+        if (!path.isEmpty()) importModpack(path);
+    });
     layout->addWidget(left, 1);
 
     auto *right = new QWidget(this);
@@ -73,7 +89,16 @@ InstanceManagementPage::InstanceManagementPage(AppContext &context, GameInstalle
     heading = new QLabel(tr("新建实例"), right);
     auto font = heading->font(); font.setBold(true); font.setPointSize(font.pointSize() + 3); heading->setFont(font);
     rightLayout->addWidget(heading);
-    form = new QWidget(right);
+    tabs = new QTabWidget(right);
+    tabs->setObjectName("managementTabs");
+    auto *settings = new QWidget(tabs);
+    auto *settingsLayout = new QVBoxLayout(settings);
+    mods = new InstalledModsWidget(tabs);
+    tabs->addTab(settings, tr("基本设置"));
+    tabs->addTab(mods, tr("模组管理"));
+    rightLayout->addWidget(tabs, 1);
+    connect(mods, &InstalledModsWidget::downloadRequested, this, &InstanceManagementPage::downloadModsRequested);
+    form = new QWidget(settings);
     auto *grid = new QGridLayout(form);
     grid->setContentsMargins(0, 12, 0, 12);
     instanceName = new QLineEdit(form);
@@ -90,33 +115,44 @@ InstanceManagementPage::InstanceManagementPage(AppContext &context, GameInstalle
         grid->addWidget(new QLabel(QString::fromLatin1(names[i]), form), 2 + int(i / 2), int(i % 2) * 2);
         grid->addWidget(loaders[i], 2 + int(i / 2), int(i % 2) * 2 + 1);
         connect(loaders[i], &QComboBox::currentIndexChanged, this, [this, i] {
-            if (loaders[i]->currentData().toString().isEmpty()) return;
-            // 核心加载器互斥；OptiFine/LiteLoader 只保留与 Forge/原版的组合。
-            const std::array<size_t, 5> core{0, 1, 2, 5, 6};
-            if (std::find(core.begin(), core.end(), i) != core.end()) {
-                for (const auto other : core) if (other != i) { QSignalBlocker block(loaders[other]); loaders[other]->setCurrentIndex(0); }
-                if (i != 0) for (const auto other : {3, 4}) { QSignalBlocker block(loaders[other]); loaders[other]->setCurrentIndex(0); }
-            } else {
-                for (const auto other : {1, 2, 5, 6}) { QSignalBlocker block(loaders[other]); loaders[other]->setCurrentIndex(0); }
+            // 安装器只支持单个加载器。读取已有组合时阻塞信号，用户改选时才清空其它项。
+            if (!loaders[i]->currentData().toString().isEmpty()) {
+                for (size_t other = 0; other < loaders.size(); ++other) {
+                    if (other == i) continue;
+                    const QSignalBlocker block(loaders[other]);
+                    loaders[other]->setCurrentIndex(0);
+                }
             }
+            resetOptiFineInstaller();
         });
     }
     asVersion = new QCheckBox(tr("作为版本（保存到 versions，而不是 instances）"), form);
     asVersion->setObjectName("managementAsVersion");
     grid->addWidget(asVersion, 6, 0, 1, 4);
+    chooseOptiFine = new QPushButton(form);
+    chooseOptiFine->setObjectName("chooseOptiFineInstaller");
+    grid->addWidget(chooseOptiFine, 7, 0, 1, 4);
+    connect(chooseOptiFine, &QPushButton::clicked, this, [this] {
+        const auto file = QFileDialog::getOpenFileName(this, tr("选择可信的 OptiFine 安装包"), {},
+                                                       tr("OptiFine 安装包 (*.jar)"));
+        if (file.isEmpty()) return;
+        this->installer.optifineInstaller = file;
+        chooseOptiFine->setText(tr("安装时将运行 %1 的补丁程序，点击更换").arg(QFileInfo(file).fileName()));
+        chooseOptiFine->setToolTip(file);
+    });
     grid->setColumnStretch(1, 1); grid->setColumnStretch(3, 1);
-    rightLayout->addWidget(form);
+    settingsLayout->addWidget(form);
     auto *buttons = new QHBoxLayout;
-    refresh = new QPushButton(tr("刷新版本清单"), right);
+    refresh = new QPushButton(tr("刷新版本清单"), settings);
     refresh->setObjectName("refreshManagementManifests");
-    apply = new QPushButton(tr("创建并安装"), right);
+    apply = new QPushButton(tr("创建并安装"), settings);
     apply->setObjectName("applyInstanceManagement");
     buttons->addWidget(refresh); buttons->addStretch(); buttons->addWidget(apply);
-    rightLayout->addLayout(buttons);
-    status = new QLabel(right);
+    settingsLayout->addLayout(buttons);
+    status = new QLabel(settings);
     status->setObjectName("instanceManagementStatus"); status->setTextFormat(Qt::PlainText); status->setWordWrap(true);
-    rightLayout->addWidget(status);
-    rightLayout->addStretch();
+    settingsLayout->addWidget(status);
+    settingsLayout->addStretch();
     layout->addWidget(right, 2);
     connect(directories, &QComboBox::currentIndexChanged, this, &InstanceManagementPage::loadDirectory);
     connect(newDirectory, &QPushButton::clicked, this, [this] {
@@ -137,7 +173,7 @@ InstanceManagementPage::InstanceManagementPage(AppContext &context, GameInstalle
         if (busy) status->setText(tr("正在安装 %1：%2 / %3 个文件").arg(version).arg(done).arg(total));
     });
     connect(&installer, &GameInstaller::installationTaskAdded, this, [this](const QString &, DownloadTaskPtr task) { emit taskAdded(task); });
-    reloadDirectories();
+    reloadDirectories(context.initialGameDirectory());
     loadDirectory();
 }
 
@@ -153,11 +189,11 @@ void InstanceManagementPage::fetchManifests() {
     const bool force = sender() == refresh;
     if (force || !installer.completedManifests.test(GameInstaller::Vanilla)) installer.fetchVanillaManifest();
     using Fetch = void (GameInstaller::*)();
-    const std::array<Fetch, 7> fetch{&GameInstaller::fetchForgeManifest, &GameInstaller::fetchNeoForgeManifest,
+    const std::array<Fetch, 8> fetch{&GameInstaller::fetchForgeManifest, &GameInstaller::fetchNeoForgeManifest,
         &GameInstaller::fetchFabricManifest, &GameInstaller::fetchOptiFineManifest, &GameInstaller::fetchLiteLoaderManifest,
-        &GameInstaller::fetchRiftManifest, &GameInstaller::fetchCleanroomLoaderManifest};
-    const std::array<int, 7> types{GameInstaller::Forge, GameInstaller::NeoForge, GameInstaller::Fabric, GameInstaller::OptiFine,
-        GameInstaller::LiteLoader, GameInstaller::Rift, GameInstaller::CleanroomLoader};
+        &GameInstaller::fetchRiftManifest, &GameInstaller::fetchCleanroomLoaderManifest, &GameInstaller::fetchQuiltManifest};
+    const std::array<int, 8> types{GameInstaller::Forge, GameInstaller::NeoForge, GameInstaller::Fabric, GameInstaller::OptiFine,
+        GameInstaller::LiteLoader, GameInstaller::Rift, GameInstaller::CleanroomLoader, GameInstaller::Quilt};
     for (size_t i = 0; i < fetch.size(); ++i)
         if (force || !installer.completedManifests.test(types[i])) (installer.*fetch[i])();
     refreshVersions();
@@ -174,17 +210,20 @@ void InstanceManagementPage::reloadDirectories(const QString &selected) {
     const auto index = directories->findData(selected);
     if (index >= 0) directories->setCurrentIndex(index);
 }
+void InstanceManagementPage::selectDirectory(const QString &path) {
+    if (busy) return;
+    reloadDirectories(path);
+    loadDirectory();
+}
 bool InstanceManagementPage::addMinecraftDirectory(const QDir &directory) {
     if (busy) return false;
     try {
         auto root = DotMinecraft::create(directory, context);
-        const auto previous = context.minecraftDirs;
-        context.minecraftDirs.removeIf([&](const DotMinecraft &entry) { return entry.dotMinecraftDirectory.absolutePath() == root.dotMinecraftDirectory.absolutePath(); });
-        context.minecraftDirs.append(root);
-        const auto saved = context.saveGameDirectories();
-        if (!saved) { context.minecraftDirs = previous; fail(saved.error()); return false; }
+        const auto saved = context.rememberGameDirectory(root);
+        if (!saved) { fail(saved.error()); return false; }
         reloadDirectories(root.dotMinecraftDirectory.absolutePath());
         loadDirectory();
+        emit instancesChanged(root.dotMinecraftDirectory.absolutePath());
         return true;
     } catch (const std::exception &error) { fail(QString::fromUtf8(error.what())); return false; }
 }
@@ -207,9 +246,14 @@ void InstanceManagementPage::rebuildTree() {
     tree->show();
     connect(tree, &InstanceTreeWidget::instanceSelected, this, &InstanceManagementPage::editInstance);
 }
+void InstanceManagementPage::refreshMods(const QString &gameDirectory) {
+    mods->refreshIfCurrent(gameDirectory);
+}
 void InstanceManagementPage::newInstance() {
     if (busy) return;
     creating = true;
+    tabs->setCurrentIndex(0);
+    mods->clearInstance();
     editingSpec = {};
     heading->setText(tr("新建实例"));
     instanceName->setReadOnly(false); instanceName->clear();
@@ -224,6 +268,14 @@ void InstanceManagementPage::editInstance(const QString &name) {
     for (const auto &instance : std::as_const(minecraft->instances)) {
         if (instance.name() != name) continue;
         creating = false; editingSpec = instance.requiredVersion;
+        const auto &spec = instance.usingVersion ? instance.usingVersion->spec : editingSpec;
+        QString loader;
+        if (!spec.fabricVersion.isEmpty()) loader = "fabric";
+        else if (!spec.quiltVersion.isEmpty()) loader = "quilt";
+        else if (!spec.neoforgeVersion.isEmpty()) loader = "neoforge";
+        else if (!spec.forgeVersion.isEmpty() || !spec.cleanroomLoaderVersion.isEmpty()) loader = "forge";
+        mods->setInstance(instance.directory, minecraft->modLibrary(), instance.mods, loader);
+        resetOptiFineInstaller();
         heading->setText(tr("管理实例：%1").arg(name));
         instanceName->setText(name); instanceName->setReadOnly(true);
         asVersion->setChecked(instance.versionAsInstance); asVersion->hide();
@@ -269,6 +321,14 @@ void InstanceManagementPage::refreshLoaders(bool reset) {
         if (index >= 0) loaders[i]->setCurrentIndex(index);
         loaders[i]->setEnabled(!busy && (creating || !asVersion->isChecked()) && !available.isEmpty());
     }
+    if (reset || installer.optifineInstaller.isEmpty()) resetOptiFineInstaller();
+    chooseOptiFine->setVisible(!loaders[3]->currentData().toString().isEmpty() && (creating || !asVersion->isChecked()));
+}
+void InstanceManagementPage::resetOptiFineInstaller() {
+    installer.optifineInstaller.clear();
+    chooseOptiFine->setText(tr("选择可信的 OptiFine 安装包…（安装时会运行其补丁程序）"));
+    chooseOptiFine->setToolTip({});
+    chooseOptiFine->setVisible(!loaders[3]->currentData().toString().isEmpty() && (creating || !asVersion->isChecked()));
 }
 VersionSpec InstanceManagementPage::selectedSpec() const {
     VersionSpec spec;
@@ -282,36 +342,84 @@ void InstanceManagementPage::setBusy(bool value) {
     directoryControls->setEnabled(!busy);
     treeHost->setEnabled(!busy);
     newButton->setEnabled(!busy && minecraft.has_value());
+    importButton->setEnabled(newButton->isEnabled());
     form->setEnabled(!busy && minecraft.has_value() && editable);
     apply->setVisible(editable);
     apply->setEnabled(!busy && minecraft.has_value() && editable);
     refresh->setEnabled(!busy);
+    tabs->setTabEnabled(1, !busy && !creating && minecraft.has_value());
     if (!busy) refreshLoaders(false);
 }
 void InstanceManagementPage::fail(const QString &message) { status->setText(message); }
+bool InstanceManagementPage::availableName(const QString &name) const {
+    return safeName(name) && !minecraft->instanceFolderNames().contains(name) &&
+        std::none_of(minecraft->instances.cbegin(), minecraft->instances.cend(), [&](const Instance &i) { return i.name() == name; }) &&
+        !QFileInfo::exists(minecraft->dotMinecraftDirectory.filePath("instances/" + name)) &&
+        !QFileInfo::exists(minecraft->dotMinecraftDirectory.filePath("versions/" + name));
+}
+
+void InstanceManagementPage::importModpack(const QString &path, const QString &requestedName) {
+    if (busy || !minecraft) return;
+    setBusy(true);
+    status->setText(tr("正在读取整合包…"));
+    auto *watcher = new QFutureWatcher<decltype(Modpack::unpack(path, minecraft->dotMinecraftDirectory))>(this);
+    connect(watcher, &QFutureWatcherBase::finished, this, [this, watcher, requestedName] {
+        const auto result = watcher->result();
+        watcher->deleteLater();
+        if (!result) { setBusy(false); fail(result.error()); return; }
+        auto pack = *result;
+        QString name = requestedName.trimmed();
+        if (requestedName.isEmpty()) {
+            bool ok = false;
+            name = QInputDialog::getText(this, tr("导入整合包"),
+                tr("Minecraft %1 · 包含客户端可选文件。请仅导入可信来源的整合包。\n新实例名称").arg(pack->spec.minecraftVersion),
+                QLineEdit::Normal, pack->name, &ok).trimmed();
+            if (!ok) { setBusy(false); status->setText(tr("已取消导入。")); return; }
+        }
+        if (!availableName(name)) { setBusy(false); fail(tr("实例名称无效或已被使用。")); return; }
+        if (installer.isInstalling()) { setBusy(false); fail(tr("安装器忙，请稍后重试。")); return; }
+        auto *job = new QObject(this);
+        connect(&installer, &GameInstaller::installationFailed, job, [this, job](const QString &id, const QString &error) {
+            if (id != "Modrinth") return;
+            job->deleteLater();
+            setBusy(false);
+            fail(error);
+        });
+        connect(&installer, &GameInstaller::installationFinished, job, [this, job, pack, name](const QString &id) {
+            if (id != "Modrinth") return;
+            job->deleteLater();
+            disconnect(&installer, nullptr, job, nullptr);
+            setBusy(false);
+            installAndStore(name, pack->spec, false, true, pack);
+        });
+        installer.downloadModpack(*minecraft, pack);
+    });
+    watcher->setFuture(QtConcurrent::run(&Modpack::unpack, path, minecraft->dotMinecraftDirectory));
+}
+
 void InstanceManagementPage::applyChanges() {
     if (busy || !minecraft) return;
     if (!creating && asVersion->isChecked()) return;
     const auto name = instanceName->text().trimmed();
     const auto spec = selectedSpec();
     if (!safeName(name) || spec.minecraftVersion.isEmpty()) { fail(tr("请填写有效名称并选择 Minecraft 版本。")); return; }
-    if (creating && (minecraft->instanceFolderNames().contains(name) ||
-        std::any_of(minecraft->instances.cbegin(), minecraft->instances.cend(), [&](const Instance &i) { return i.name() == name; }) ||
-        QFileInfo::exists(minecraft->dotMinecraftDirectory.filePath("instances/" + name)) || QFileInfo::exists(minecraft->dotMinecraftDirectory.filePath("versions/" + name)))) {
+    if (creating && !availableName(name)) {
         fail(tr("名称已被实例、目录或集合使用。")); return;
     }
     installAndStore(name, spec, asVersion->isChecked(), creating);
 }
-void InstanceManagementPage::commitInstance(const QString &name, const VersionSpec &spec, bool versionMode, bool create, const Version &dependency) {
+void InstanceManagementPage::commitInstance(const QString &name, const VersionSpec &spec, bool versionMode, bool create, const Version &dependency, const std::shared_ptr<Modpack> &pack) {
     if (!minecraft) return;
-    auto saved = minecraft->storeInstance(name, spec, versionMode, dependency, create);
+    auto saved = minecraft->storeInstance(name, spec, versionMode, dependency, create, pack ? pack->game.path() : QString{});
     if (!saved) { setBusy(false); fail(saved.error()); return; }
     const auto selected = minecraft->selectInstance(name);
-    const auto previous = context.minecraftDirs;
-    context.minecraftDirs.removeIf([this](const DotMinecraft &root) { return root.dotMinecraftDirectory.absolutePath() == minecraft->dotMinecraftDirectory.absolutePath(); });
-    context.minecraftDirs.append(*minecraft);
-    const auto registered = context.saveGameDirectories();
-    if (!registered) context.minecraftDirs = previous;
+    // 首页可能在编辑期间保存了新的目录运行方式，实例管理页只负责改实例关联。
+    for (const auto &registered : std::as_const(context.minecraftDirs))
+        if (registered.dotMinecraftDirectory.canonicalPath() == minecraft->dotMinecraftDirectory.canonicalPath()) {
+            minecraft->launchMode = registered.launchMode;
+            break;
+        }
+    const auto registered = context.rememberGameDirectory(*minecraft);
     setBusy(false);
     rebuildTree();
     editInstance(name);
@@ -320,68 +428,21 @@ void InstanceManagementPage::commitInstance(const QString &name, const VersionSp
     else status->setText(tr("已保存：%1").arg(name));
     emit instancesChanged(minecraft->dotMinecraftDirectory.absolutePath());
 }
-void InstanceManagementPage::installAndStore(const QString &name, const VersionSpec &spec, bool versionMode, bool create) {
+void InstanceManagementPage::installAndStore(const QString &name, const VersionSpec &spec, bool versionMode, bool create, std::shared_ptr<Modpack> pack) {
     if (installer.isInstalling()) { fail(tr("安装器正在执行其他任务，请稍后重试。")); return; }
     for (const auto &version : std::as_const(minecraft->versions))
-        if (version.canUseForIndependentInstance() && sameSpec(spec, version.spec)) { commitInstance(name, spec, versionMode, create, version); return; }
-    if (!spec.optifineVersion.isEmpty() || !spec.liteloaderVersion.isEmpty() || !spec.riftVersion.isEmpty() || !spec.cleanroomLoaderVersion.isEmpty()) {
-        fail(tr("所选加载器的安装尚未实现；目前可安装原版、Forge、NeoForge 和 Fabric。")); return;
-    }
-    const int primaryLoaders = (!spec.forgeVersion.isEmpty() ? 1 : 0) +
-                               (!spec.neoforgeVersion.isEmpty() ? 1 : 0) +
-                               (!spec.fabricVersion.isEmpty() ? 1 : 0);
-    if (primaryLoaders > 1) {
-        fail(tr("Forge、NeoForge 和 Fabric 不能同时安装。")); return;
-    }
-    const VanillaVersion *vanilla = nullptr;
-    for (const auto *list : {&installer.release, &installer.snapshot, &installer.old_beta, &installer.old_alpha})
-        for (const auto &entry : *list) if (entry.id == spec.minecraftVersion) vanilla = &entry;
-    if (!vanilla) { fail(tr("原版清单尚未包含该版本，请刷新后重试。")); return; }
-    auto targetName = QStringLiteral("[Managed]") + spec.minecraftVersion;
-    if (!spec.forgeVersion.isEmpty()) targetName += "-Forge-" + spec.forgeVersion;
-    if (!spec.neoforgeVersion.isEmpty()) targetName += "-NeoForge-" + spec.neoforgeVersion;
-    if (!spec.fabricVersion.isEmpty()) targetName += "-Fabric-" + spec.fabricVersion;
-    auto root = std::make_shared<DotMinecraft>(*minecraft);
-    auto version = std::make_shared<Version>(context);
-    version->directory = QDir(root->dotMinecraftDirectory.filePath("versions/" + targetName));
-    const bool needsLoader = primaryLoaders == 1;
-    bool resume = false;
-    if (QFileInfo::exists(version->directory.filePath(targetName + ".json"))) {
-        const auto loaded = version->loadJson();
-        auto vanillaSpec = spec;
-        vanillaSpec.forgeVersion.clear();
-        vanillaSpec.neoforgeVersion.clear();
-        vanillaSpec.fabricVersion.clear();
-        if (!loaded || !version->canUseForIndependentInstance() || !sameSpec(version->spec, vanillaSpec)) {
-            fail(tr("目标托管版本已存在不兼容的数据，不能覆盖。")); return;
-        }
-        resume = true;
-    }
+        if (version.canUseForIndependentInstance() && sameSpec(spec, version.spec)) { commitInstance(name, spec, versionMode, create, version, pack); return; }
     setBusy(true);
-    QPointer<InstanceManagementPage> page(this);
-    auto *job = new QObject(&installer); // 目标 Version 比异步安装长寿，页面关闭也不会悬空。
-    auto loaderStarted = std::make_shared<bool>(false);
-    auto abort = [job, page, version, root](const QString &error) {
-        job->deleteLater();
-        if (page) { page->setBusy(false); page->fail(error); }
-    };
-    connect(&installer, &GameInstaller::installationFailed, job, [targetName, abort](const QString &id, const QString &error) { if (id == targetName) abort(error); });
-    auto startLoader = [thisInstaller = &installer, root, version, spec, loaderStarted] {
-        *loaderStarted = true;
-        if (!spec.forgeVersion.isEmpty()) thisInstaller->installForge(*root, *version, spec.forgeVersion, true);
-        else if (!spec.neoforgeVersion.isEmpty()) thisInstaller->installNeoForge(*root, *version, spec.neoforgeVersion, true);
-        else if (!spec.fabricVersion.isEmpty()) thisInstaller->installFabric(*root, *version, spec.fabricVersion, true);
-    };
-    connect(&installer, &GameInstaller::installationFinished, job,
-        [page, job, root, version, name, spec, versionMode, create, targetName, needsLoader, loaderStarted, startLoader, abort](const QString &id) {
-            if (id != targetName) return;
-            const auto loaded = version->loadJson();
-            if (!loaded) { abort(loaded.error().message); return; }
-            if (!*loaderStarted && needsLoader) { startLoader(); return; }
-            if (!version->canUseForIndependentInstance() || !sameSpec(version->spec, spec)) { abort(QStringLiteral("Installed version does not match the requested version.")); return; }
-            job->deleteLater();
-            if (page) page->commitInstance(name, spec, versionMode, create, *version);
-        });
-    if (resume && needsLoader) startLoader();
-    else installer.installVanilla(*root, *vanilla, targetName, true);
+    status->setText(tr("正在查找适用的托管版本…"));
+    auto *job = new ManagedInstall(installer, *minecraft, spec, this);
+    connect(job, &ManagedInstall::installing, status, &QLabel::setText);
+    connect(job, &ManagedInstall::failed, this, [this](const QString &error, const QString &path) {
+        setBusy(false);
+        fail(path.isEmpty() ? error : error + '\n' + path);
+    });
+    connect(job, &ManagedInstall::succeeded, this,
+            [this, name, spec, versionMode, create, pack](const Version &version) {
+        commitInstance(name, spec, versionMode, create, version, pack);
+    });
+    job->start();
 }

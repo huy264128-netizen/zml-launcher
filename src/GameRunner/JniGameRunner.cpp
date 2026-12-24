@@ -1,5 +1,8 @@
 #include "GameRunner/JniGameRunner.hpp"
 #include "ZmlJniBootstrapBytes.hpp"
+#include "JvmtiSnapshot_p.hpp"
+#include <QJsonDocument>
+#include <QJsonObject>
 
 #include <QFileInfo>
 #include <QLibrary>
@@ -23,6 +26,10 @@ struct JniGameRunnerState {
     static constexpr qint64 noExitRequest = std::numeric_limits<qint64>::min();
     QMutex mutex;
     QByteArray output;
+    QByteArray metrics, snapshot;
+    bool monitor = false;
+    jvmtiEnv *tools = nullptr;
+    std::atomic_bool snapshotRequested{false};
     std::atomic_bool stopRequested{false};
     std::atomic<qint64> requestedExit{noExitRequest};
     std::atomic<jthrowable> exitSignal{nullptr}; // 全局 JNI 引用，直到 JVM 销毁才释放。
@@ -60,6 +67,27 @@ void JNICALL writeBytes(JNIEnv *env, jclass, jbyteArray bytes, jint offset, jint
     env->GetByteArrayRegion(bytes, offset, length, reinterpret_cast<jbyte *>(output.data()));
     if (!env->ExceptionCheck())
         state->log(output);
+}
+
+void JNICALL publishMetrics(JNIEnv *, jclass, jlong uptime, jlong used, jlong committed,
+        jlong maximum, jlong nonHeap, jlong threads, jlong classes, jlong count, jlong millis) {
+    const auto state = callbackState.load();
+    if (!state) return;
+    const QJsonObject metrics{{"uptimeMs", qint64(uptime)}, {"heapUsed", qint64(used)}, {"heapCommitted", qint64(committed)},
+        {"heapMax", qint64(maximum)}, {"nonHeapUsed", qint64(nonHeap)}, {"threads", qint64(threads)}, {"loadedClasses", qint64(classes)},
+        {"gcCount", qint64(count)}, {"gcTimeMs", qint64(millis)}, {"jvmti", state->tools != nullptr}};
+    auto data = QJsonDocument(metrics).toJson(QJsonDocument::Compact);
+    QMutexLocker lock(&state->mutex);
+    state->metrics.swap(data);
+}
+
+void JNICALL pollSnapshot(JNIEnv *env, jclass) {
+    const auto state = callbackState.load();
+    if (!state || !state->snapshotRequested.exchange(false)) return;
+    // JVM 安全点及符号解析期间不持有日志锁。
+    auto data = zml::jni::captureThreads(env, state->tools);
+    QMutexLocker lock(&state->mutex);
+    state->snapshot.swap(data);
 }
 
 jboolean JNICALL stopRequested(JNIEnv *, jclass) {
@@ -321,6 +349,11 @@ void runJvm(const QString &home, const QString &libraryPath, QList<QByteArray> o
         return;
     }
 
+    if (state->monitor) {
+        void *tools = nullptr;
+        if (vm->GetEnv(&tools, JVMTI_VERSION_1_2) == JNI_OK)
+            state->tools = static_cast<jvmtiEnv *>(tools);
+    }
     int result = -1;
     if (env->PushLocalFrame(32) == JNI_OK) {
         const auto bridge = env->DefineClass("org/zml/launcher/ZmlJniBootstrap", nullptr,
@@ -331,9 +364,13 @@ void runJvm(const QString &home, const QString &libraryPath, QList<QByteArray> o
             {const_cast<char *>("stopRequested"), const_cast<char *>("()Z"),
              reinterpret_cast<void *>(&stopRequested)},
             {const_cast<char *>("exitRequested"), const_cast<char *>("()Z"),
-             reinterpret_cast<void *>(&exitRequested)}};
-        if (bridge && env->RegisterNatives(bridge, methods, 3) == JNI_OK && installExitGuard(env, state)) {
-            const auto run = env->GetStaticMethodID(bridge, "run", "(Ljava/lang/String;[Ljava/lang/String;)I");
+             reinterpret_cast<void *>(&exitRequested)},
+            {const_cast<char *>("publishMetrics"), const_cast<char *>("(JJJJJJJJJ)V"),
+             reinterpret_cast<void *>(&publishMetrics)},
+            {const_cast<char *>("pollSnapshot"), const_cast<char *>("()V"),
+             reinterpret_cast<void *>(&pollSnapshot)}};
+        if (bridge && env->RegisterNatives(bridge, methods, std::size(methods)) == JNI_OK && installExitGuard(env, state)) {
+            const auto run = env->GetStaticMethodID(bridge, "run", "(Ljava/lang/String;[Ljava/lang/String;Z)I");
             const auto stringClass = run ? env->FindClass("java/lang/String") : nullptr;
             const auto argv = stringClass ? env->NewObjectArray(arguments.size(), stringClass, nullptr) : nullptr;
             const auto name = argv ? javaString(env, mainClass) : nullptr;
@@ -346,7 +383,7 @@ void runJvm(const QString &home, const QString &libraryPath, QList<QByteArray> o
                     env->DeleteLocalRef(value);
                 }
                 if (!env->ExceptionCheck())
-                    result = env->CallStaticIntMethod(bridge, run, name, argv);
+                    result = env->CallStaticIntMethod(bridge, run, name, argv, state->monitor ? JNI_TRUE : JNI_FALSE);
             }
         } else {
             state->log(QByteArrayLiteral("JNI: cannot install Java exit guard; game main was not invoked.\n"));
@@ -378,13 +415,23 @@ void runJvm(const QString &home, const QString &libraryPath, QList<QByteArray> o
 JniGameRunner::JniGameRunner(AppContext &context, DotMinecraft &directory, Instance &gameInstance,
                              const LaunchPlan &launchPlan, QObject *parent)
     : AbstractGameRunner(context, directory, gameInstance, parent),
-      plan(launchPlan) {
-    pollTimer.setParent(this);
-    pollTimer.setInterval(25);
-    connect(&pollTimer, &QTimer::timeout, this, &JniGameRunner::poll);
+      runtime(launchPlan) {
+    connect(&runtime, &JniRuntime::sendLog, this, &AbstractGameRunner::sendLog);
+    connect(&runtime, &JniRuntime::streamFinished, this, &AbstractGameRunner::streamFinished);
 }
 
-JniGameRunner::~JniGameRunner() {
+JniGameRunner::~JniGameRunner() = default;
+void JniGameRunner::launch() { runtime.launch(); }
+void JniGameRunner::terminate() { runtime.terminate(); }
+
+JniRuntime::JniRuntime(const LaunchPlan &launchPlan, bool enableMonitor)
+    : plan(launchPlan), monitor(enableMonitor) {
+    pollTimer.setParent(this);
+    pollTimer.setInterval(25);
+    connect(&pollTimer, &QTimer::timeout, this, &JniRuntime::poll);
+}
+
+JniRuntime::~JniRuntime() {
     pollTimer.stop();
     if (state)
         state->stopRequested = true;
@@ -394,11 +441,11 @@ JniGameRunner::~JniGameRunner() {
         disconnect(worker, nullptr, this, nullptr);
 }
 
-void JniGameRunner::launch() {
+void JniRuntime::launch() {
     if (state)
         return;
     const auto reject = [this](const QString &message) {
-        const QPointer<JniGameRunner> guard(this);
+        const QPointer<JniRuntime> guard(this);
         emit sendLog((QStringLiteral("JNI: ") + message + '\n').toUtf8());
         if (guard)
             emit streamFinished(-1);
@@ -429,6 +476,7 @@ void JniGameRunner::launch() {
         return;
     }
     state = std::make_shared<JniGameRunnerState>();
+    state->monitor = monitor;
     auto entryClass = plan.mainClass;
     entryClass.replace('/', '.');
     worker = QThread::create([home, library, options, entryClass,
@@ -439,25 +487,31 @@ void JniGameRunner::launch() {
     worker->setStackSize(4 * 1024 * 1024);
     // 不以 runner 为父对象，runner 析构时 Java 可能尚未协作退出。
     connect(worker, &QThread::finished, worker, &QObject::deleteLater);
-    connect(worker, &QThread::finished, this, &JniGameRunner::poll);
+    connect(worker, &QThread::finished, this, &JniRuntime::poll);
     pollTimer.start();
     worker->start();
 }
 
-void JniGameRunner::terminate() {
+void JniRuntime::requestThreadSnapshot() {
+    if (state && monitor) state->snapshotRequested = true;
+}
+
+void JniRuntime::terminate() {
     if (state)
         state->stopRequested = true;
 }
 
-void JniGameRunner::poll() {
+void JniRuntime::poll() {
     if (!state)
         return;
-    QByteArray output;
+    QByteArray output, metrics, snapshot;
     bool done;
     int code;
     {
         QMutexLocker lock(&state->mutex);
         output.swap(state->output);
+        metrics.swap(state->metrics);
+        snapshot.swap(state->snapshot);
         done = state->done;
         code = state->exitCode;
     }
@@ -465,9 +519,11 @@ void JniGameRunner::poll() {
         pollTimer.stop();
         state.reset();
     }
-    const QPointer<JniGameRunner> guard(this);
+    const QPointer<JniRuntime> guard(this);
     if (!output.isEmpty())
         emit sendLog(output);
+    if (guard && !metrics.isEmpty()) emit metricsReady(metrics);
+    if (guard && !snapshot.isEmpty()) emit snapshotReady(snapshot);
     if (guard && done)
         emit streamFinished(code);
 }

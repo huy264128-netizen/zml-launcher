@@ -6,7 +6,29 @@
 #include <QTimer>
 #include <memory>
 
-struct JniGameRunnerState;
+// 仅依赖启动快照，宿主无需加载启动器配置或账号。
+class JniRuntime final : public QObject {
+    Q_OBJECT
+public:
+    explicit JniRuntime(const LaunchPlan &plan, bool monitor = false);
+    void requestThreadSnapshot();
+    ~JniRuntime() override;
+    void launch();
+    void terminate();
+signals:
+    void metricsReady(const QByteArray &data);
+    void snapshotReady(const QByteArray &data);
+    void sendLog(QByteArray bytes);
+    void streamFinished(int exitCode);
+
+private:
+    void poll();
+    const LaunchPlan plan;
+    const bool monitor;
+    std::shared_ptr<struct JniGameRunnerState> state;
+    QPointer<QThread> worker;
+    QTimer pollTimer;
+};
 
 // 在启动器进程的工作线程中创建 JVM。JVM 创建一经尝试，本进程不再重建。
 // 通过 Shutdown.halt0 的 JNI 绑定拦截 Java exit/halt；JVM/native 崩溃仍会影响宿主。
@@ -22,9 +44,5 @@ public:
     void terminate() override;
 
 private:
-    void poll();
-    const LaunchPlan plan;
-    std::shared_ptr<JniGameRunnerState> state;
-    QPointer<QThread> worker;
-    QTimer pollTimer;
+    JniRuntime runtime;
 };

@@ -298,7 +298,8 @@ QString normalizeModId(const QString &id) {
   return normalized;
 }
 
-std::expected<ModMetadata, QString> readModMetadata(const QString &jarPath) {
+std::expected<ModMetadata, QString> readModMetadata(const QString &jarPath,
+                                                    bool allowUnknown) {
   std::unique_ptr<archive, decltype(&archive_read_free)> reader(
       archive_read_new(), &archive_read_free);
   if (!reader)
@@ -344,7 +345,7 @@ std::expected<ModMetadata, QString> readModMetadata(const QString &jarPath) {
       manifests.insert(name, std::move(data));
   }
 
-  if (status != ARCHIVE_EOF && manifests.isEmpty()) {
+  if (status != ARCHIVE_EOF && (allowUnknown || manifests.isEmpty())) {
     return std::unexpected(
         QString::fromUtf8(archive_error_string(reader.get())));
   }
@@ -382,7 +383,7 @@ std::expected<ModMetadata, QString> readModMetadata(const QString &jarPath) {
       result.version = manifestVersion;
   }
 
-  if (result.modIds.isEmpty()) {
+  if (!allowUnknown && result.modIds.isEmpty()) {
     return std::unexpected(
         QStringLiteral("No mod metadata found in %1").arg(jarPath));
   }

@@ -1,0 +1,64 @@
+#pragma once
+
+#include "Agent/Agent.hpp"
+#include <memory>
+
+class QDir;
+template <typename T> class ArrayConfigManager;
+
+namespace zml::agent {
+
+struct AssistantConfig {
+  static constexpr int maxTimeoutSeconds = 600;
+  Model model;
+  bool stream = true;
+  int timeoutSeconds = 60;
+
+  [[nodiscard]] RunOptions options() const;
+  [[nodiscard]] std::expected<void, QString> validate() const;
+};
+
+// 全局设置和聊天页共用。首次使用助手时才读取钥匙串。
+class AssistantSettings final : public QObject {
+  Q_OBJECT
+public:
+  enum class State { Unloaded, Loading, Ready, LoadError, Saving };
+  explicit AssistantSettings(const QDir &directory, QObject *parent = nullptr);
+  ~AssistantSettings() override;
+
+  [[nodiscard]] State state() const { return phase; }
+  [[nodiscard]] bool busy() const {
+    return phase == State::Loading || phase == State::Saving;
+  }
+  [[nodiscard]] const AssistantConfig &current() const { return active; }
+  [[nodiscard]] bool temporary() const { return sessionOnly; }
+  [[nodiscard]] bool hasSavedConfig() const;
+  [[nodiscard]] bool configured() const;
+  [[nodiscard]] QString loadError() const { return error; }
+  void ensureLoaded();
+  void reload();
+  // 接受操作后通过 saveFinished 报告结果，无需访问钥匙串时可能同步完成。
+  bool apply(AssistantConfig candidate, bool onlyThisSession = false);
+  bool clear();
+
+signals:
+  void stateChanged();
+  void modelChanged();
+  void saveFinished(const QString &error);
+
+private:
+  struct Record;
+  void setState(State next);
+  void activate(AssistantConfig config, bool temporary);
+  void read(bool afterWriteError);
+  void commit(AssistantConfig next);
+
+  State phase = State::Unloaded;
+  QString error;
+  AssistantConfig active;
+  bool sessionOnly = false;
+  QList<Record> stored, staging;
+  std::unique_ptr<ArrayConfigManager<Record>> manager;
+};
+
+} // namespace zml::agent

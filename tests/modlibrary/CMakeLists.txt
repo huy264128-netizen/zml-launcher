@@ -25,6 +25,7 @@ add_executable(modinstall_test ModInstallTest.cpp
     ../../include/Download/DownloadManager.hpp
     ../../src/Download/DownloadTask.cpp
     ../../src/ModLibrary/ModInstaller.cpp
+    ../../src/ModLibrary/InstanceModManager.cpp
     ../../src/ModLibrary/ModLibrary.cpp
     ../../src/ModLibrary/ModHashIndex.cpp
     ../../src/ModLibrary/ModMetadata.cpp

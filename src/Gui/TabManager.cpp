@@ -11,8 +11,14 @@ void TabManager::createTab(QString title, QWidget *content) {
   assert(content != nullptr);
   tabContents.append(content);
 }
+void TabManager::selectTab(QWidget *page) {
+  const auto index = tabContents.indexOf(page);
+  if (launcherTabs && index >= 0)
+    launcherTabs->setCurrentIndex(static_cast<int>(index));
+}
 void TabManager::setupTopBar(QHBoxLayout *layout, TopBar *topbar) {
   auto tabBar = new QTabBar(topbar);
+  launcherTabs = tabBar;
   tabBar->setObjectName(QStringLiteral("launcherTabs"));
   tabBar->setDrawBase(false);
   tabBar->setExpanding(false);

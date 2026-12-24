@@ -1,6 +1,10 @@
+#include "GameRunner/JniProcessGameRunner.hpp"
+#include "GameRunner/NativeImageGameRunner.hpp"
 #include "AppContext/AppContext.hpp"
 #include "Download/AriaManager.hpp"
+#include "Gui/ChatPage.hpp"
 #include "Gui/DownloadTestPage.hpp"
+#include "Gui/GraalVMPage.hpp"
 #include "Gui/HomePage.hpp"
 #include "Gui/InstanceManagementPage.hpp"
 #include "InstallVersion/GameInstaller.hpp"
@@ -12,7 +16,9 @@
 #include <QCoreApplication>
 #include <QLabel>
 #include <QPointer>
+#include <QMessageBox>
 #include <QTemporaryDir>
+#include <QTimer>
 #include <QTreeWidget>
 #include <QVBoxLayout>
 #include <qapplication.h>
@@ -45,6 +51,10 @@ ModDependencyView *createModDependencyPreview() {
 } // namespace
 
 int main(int argc, char *argv[]) {
+  if (NativeImageGameRunner::isHost(argc, argv))
+    return NativeImageGameRunner::runHost(argc, argv);
+  if (JniProcessGameRunner::isHost(argc, argv))
+    return JniProcessGameRunner::runHost(argc, argv);
   QApplication app(argc, argv);
   QCoreApplication::setApplicationName("ZML Launcher");
   if (app.arguments().contains(QStringLiteral("--mod-dependency-preview"))) {
@@ -68,7 +78,11 @@ int main(int argc, char *argv[]) {
   auto *management = new InstanceManagementPage(context, managementInstaller);
   QObject::connect(management, &InstanceManagementPage::instancesChanged, home, &HomePage::reloadDirectory);
   QObject::connect(management, &InstanceManagementPage::taskAdded, home, &HomePage::addDownloadTask);
+  QObject::connect(home, &HomePage::gameDirectorySaved, management, &InstanceManagementPage::selectDirectory);
   tabManager.createTab("实例管理", management);
+  auto *graalVM = new GraalVMPage(context);
+  QObject::connect(graalVM, &GraalVMPage::settingsChanged, home, &HomePage::refreshLaunchOptions);
+  tabManager.createTab("GraalVM", graalVM);
   tabManager.createTab("下载预览", testPage);
   auto *treePage = new QWidget;
   auto *treeLayout = new QVBoxLayout(treePage);
@@ -103,9 +117,25 @@ int main(int argc, char *argv[]) {
       });
   QObject::connect(management, &InstanceManagementPage::instancesChanged,
                    resourceDownload, &ResourceDownloadPage::reloadInstances);
+  QObject::connect(home, &HomePage::gameDirectorySaved, resourceDownload, &ResourceDownloadPage::reloadInstances);
   tabManager.createTab("资源下载", resourceDownload);
+  QObject::connect(management, &InstanceManagementPage::downloadModsRequested,
+                   resourceDownload, [&tabManager, resourceDownload, management](const QString &dir) {
+    if (resourceDownload->selectInstance(dir))
+      tabManager.selectTab(resourceDownload);
+    else
+      QMessageBox::information(management, QObject::tr("下载模组"), QObject::tr("资源下载页正忙或实例不可用，请稍后重试。"));
+  });
+  QObject::connect(resourceDownload, &ResourceDownloadPage::modsChanged,
+                   management, &InstanceManagementPage::refreshMods);
   tabManager.createTab("依赖预览", createModDependencyPreview());
+  auto *chat = new ChatPage(context.assistantSettings());
+  chat->setInstanceSource([&context] { return zml::agent::instanceTargets(context); });
+  QObject::connect(management, &InstanceManagementPage::instancesChanged, chat, &ChatPage::reloadInstances);
+  QObject::connect(home, &HomePage::gameDirectorySaved, chat, &ChatPage::reloadInstances);
+  tabManager.createTab("助手", chat);
   MainWindow mainWindow(tabManager);
   mainWindow.show();
+  if (context.requireInit) QTimer::singleShot(0, home, &HomePage::openLauncherSettings);
   return app.exec();
 }

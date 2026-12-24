@@ -74,7 +74,8 @@
 关闭时，用户发起安装后可直接执行有效计划，自动处理必需依赖并跳过未选的可选依赖。
 未解的必需依赖、冲突和缺少可安装文件等错误始终显示并阻止执行。
 安装逐项执行，中途失败会保留已经完成的文件，并显示完成数量和失败原因。
-已有同项目的不同版本需要先移除，启动器不会自动替换它。
+替换旧版本前检查原文件身份。同名替换在目标目录内暂存旧文件，校验失败时还原。
+涉及[已禁用文件](InstalledMods.md)的计划仍会请求确认。已禁用文件不能直接满足前置依赖，只有选中兼容发布且哈希吻合，才会列入重新启用项。
 
 ## 共享 Mod 库
 
@@ -112,7 +113,7 @@
 会在后台扫描以下位置的直接子文件。
 
 - 游戏根目录下的 `.modlib/` 和 `mods/`
-- 已识别的独立实例和版本实例各自的 `mods/`
+- 已识别的独立实例和版本实例各自的 `mods/` 和 `zml/disabled-mods/`
 
 根目录的 `mods/` 仅供查找，游戏仍在各自实例目录运行。扫描不创建目录，跳过空文件、
 符号链接、目录联接、`.lock` 和 `*.aria2`，不按扩展名判断文件是否可加载。
@@ -125,6 +126,7 @@ const auto &index = directory.modHashIndex;
 const auto paths = index.find(file.hashes.value("sha512"));
 const auto libraryFiles = paths.libraryFiles; // 库内绝对路径
 const auto modFiles = paths.modFiles;         // mods 下的绝对路径
+const auto disabled = paths.disabledFiles;   // 已禁用文件的绝对路径
 if (!modFiles.isEmpty()) {
     const auto hashes = index.hashes(modFiles.first()); // 与 ModFile::hashes 格式相同
 }

@@ -21,6 +21,7 @@ void Instance::readConfig() {
   manager.bind("forgeVersion", requiredVersion.forgeVersion, QString{});
   manager.bind("neoforgeVersion", requiredVersion.neoforgeVersion, QString{});
   manager.bind("fabricVersion", requiredVersion.fabricVersion, QString{});
+  manager.bind("quiltVersion", requiredVersion.quiltVersion, QString{});
   manager.bind("optifineVersion", requiredVersion.optifineVersion, QString{});
   manager.bind("liteloaderVersion", requiredVersion.liteloaderVersion, QString{});
   manager.bind("riftVersion", requiredVersion.riftVersion, QString{});
@@ -29,10 +30,11 @@ void Instance::readConfig() {
 }
 
 void Instance::writeConfig() {
-  if (config.isEmpty() || !QDir().mkpath(QFileInfo(config).absolutePath())) {
-    qWarning() << "Failed to create instance config directory" << directory.path();
-    return;
-  }
+  if (auto saved = saveConfig(); !saved)
+    qWarning() << "Failed to save instance config" << config << saved.error();
+}
+
+std::expected<void, QString> Instance::saveConfig(ConfigWriteBatch *batch) {
   KVConfigManager manager(config);
   manager.bind("selectedJvm", selectedJvm);
   manager.bind("selectedOfflineAccount", selectedOfflineAccount);
@@ -42,11 +44,12 @@ void Instance::writeConfig() {
   manager.bind("forgeVersion", requiredVersion.forgeVersion);
   manager.bind("neoforgeVersion", requiredVersion.neoforgeVersion);
   manager.bind("fabricVersion", requiredVersion.fabricVersion);
+  manager.bind("quiltVersion", requiredVersion.quiltVersion);
   manager.bind("optifineVersion", requiredVersion.optifineVersion);
   manager.bind("liteloaderVersion", requiredVersion.liteloaderVersion);
   manager.bind("riftVersion", requiredVersion.riftVersion);
   manager.bind("cleanroomLoaderVersion", requiredVersion.cleanroomLoaderVersion);
-  manager.write();
+  return batch ? manager.stage(*batch) : manager.save();
 }
 
 QString Instance::jvmArgsConfigPath() const {
@@ -62,12 +65,21 @@ void Instance::readJvmArgsConfig() {
 }
 
 void Instance::writeJvmArgsConfig() {
+  if (auto saved = saveJvmArguments(jvmArguments); !saved)
+    qWarning() << "Failed to save JVM arguments" << jvmArgsConfigPath() << saved.error();
+}
+
+std::expected<void, QString> Instance::saveJvmArguments(QList<JvmArgConfig> candidate) {
   if (!QDir().mkpath(QFileInfo(jvmArgsConfigPath()).absolutePath())) {
-    qWarning() << "Failed to create instance config directory" << directory.path();
-    return;
+    return std::unexpected(QStringLiteral("无法创建实例配置目录。"));
   }
-  ArrayConfigManager<JvmArgConfig> manager(jvmArgsConfigPath(), jvmArguments);
-  manager.write();
+  ArrayConfigManager<JvmArgConfig> manager(jvmArgsConfigPath(), candidate);
+  std::expected<void, QString> result;
+  manager.writeAsync([&](bool ok, const QString &error) {
+    if (!ok) result = std::unexpected(error);
+  });
+  if (result) jvmArguments = std::move(candidate);
+  return result;
 }
 
 JvmArgs Instance::getJvmArgs() const {
@@ -105,7 +117,8 @@ QSet<QString> Instance::installedModIds() const {
 }
 
 void Instance::recordInstalledMod(InstalledModRecord record) const {
-  mods.upsert(std::move(record));
+  if (auto saved = mods.upsert(std::move(record)); !saved)
+    qWarning() << saved.error();
 }
 
 std::expected<void, VersionError> Instance::associateVersion(const QDir &source) {
@@ -130,7 +143,7 @@ std::expected<void, VersionError> Instance::associateVersion(const QDir &source)
   return {};
 }
 
-std::expected<LaunchPlan, VersionError> Instance::generateBootArg(const LaunchAccount &account) const {
+std::expected<LaunchPlan, VersionError> Instance::generateBootArg(const LaunchAccount &account, LaunchTarget target) const {
   if (!account.isVerified())
     return std::unexpected(VersionError{VersionErrorCode::InvalidContext, {},
         QStringLiteral("账号尚未验证或登录已过期，请重新登录。")});
@@ -146,7 +159,15 @@ std::expected<LaunchPlan, VersionError> Instance::generateBootArg(const LaunchAc
   input.minecraftDirectory = minecraftDirectory;
   input.gameDirectory = directory;
   input.javaHome = selectedJvm;
+  input.target = target;
   input.account = account;
+  if (!quickPlayMultiplayer.isEmpty()) {
+    if (!usingVersion->supportsQuickPlayMultiplayer())
+      return std::unexpected(VersionError{VersionErrorCode::InvalidContext, {},
+          QStringLiteral("此版本不支持快速加入服务器。请复制地址，在游戏内手动加入。")});
+    input.platform.features.insert("is_quick_play_multiplayer", true);
+    input.extraPlaceholders.insert("quickPlayMultiplayer", quickPlayMultiplayer);
+  }
   try {
     input.instanceJvmArguments = getJvmArgs();
   } catch (const std::invalid_argument &) {

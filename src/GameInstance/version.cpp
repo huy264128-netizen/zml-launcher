@@ -354,7 +354,7 @@ std::expected<void, VersionError> Version::loadJson() {
     }
     VersionSpec next;
     next.minecraftVersion = loaded->baseId;
-    for (const auto &key : {"minecraftVersion", "forgeVersion", "neoforgeVersion", "fabricVersion", "optifineVersion",
+    for (const auto &key : {"minecraftVersion", "forgeVersion", "neoforgeVersion", "fabricVersion", "quiltVersion", "optifineVersion",
                            "liteloaderVersion", "riftVersion", "cleanroomLoaderVersion"})
         if (configuration.contains(key) && !configuration[key].isString())
             return invalid(configFile, QStringLiteral("Invalid loader version configuration."));
@@ -363,6 +363,7 @@ std::expected<void, VersionError> Version::loadJson() {
     next.forgeVersion = configuration["forgeVersion"].toString();
     next.neoforgeVersion = configuration["neoforgeVersion"].toString();
     next.fabricVersion = configuration["fabricVersion"].toString();
+    next.quiltVersion = configuration["quiltVersion"].toString();
     next.optifineVersion = configuration["optifineVersion"].toString();
     next.liteloaderVersion = configuration["liteloaderVersion"].toString();
     next.riftVersion = configuration["riftVersion"].toString();
@@ -406,12 +407,12 @@ QJsonObject Version::resolvedJson() const {
 
 bool VersionSpec::operator==(const VersionSpec &v) const {
     return minecraftVersion == v.minecraftVersion && forgeVersion == v.forgeVersion &&
-           fabricVersion == v.fabricVersion && optifineVersion == v.optifineVersion &&
+           fabricVersion == v.fabricVersion && quiltVersion == v.quiltVersion && optifineVersion == v.optifineVersion &&
            liteloaderVersion == v.liteloaderVersion && riftVersion == v.riftVersion &&
            cleanroomLoaderVersion == v.cleanroomLoaderVersion && neoforgeVersion == v.neoforgeVersion && managed == v.managed;
 }
 
 size_t qHash(const VersionSpec &v, size_t seed) {
-    return qHashMulti(seed, v.minecraftVersion, v.forgeVersion, v.fabricVersion, v.optifineVersion,
+    return qHashMulti(seed, v.minecraftVersion, v.forgeVersion, v.fabricVersion, v.quiltVersion, v.optifineVersion,
                       v.liteloaderVersion, v.riftVersion, v.cleanroomLoaderVersion, v.neoforgeVersion, v.managed);
 }

@@ -14,6 +14,11 @@ MainWindow::MainWindow(TabManager &tabManager, QWidget *parent) {
   setWindowFlags(Qt::Window|Qt::FramelessWindowHint);
   auto layout = new QVBoxLayout(this);
   auto topBar = new TopBar(tabManager, this);
+  // 将窗口顶部留白放在标题栏内部，让贴着窗口上沿的按压也能拖动。
+  auto margins = layout->contentsMargins();
+  topBar->setContentsMargins(0, margins.top(), 0, 0);
+  margins.setTop(0);
+  layout->setContentsMargins(margins);
   auto pageContainer = new QWidget(this);
   auto pageContainerLayout = new QStackedLayout(pageContainer);
   layout->addWidget(topBar);

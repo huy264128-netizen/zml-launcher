@@ -14,11 +14,30 @@
 #include <QStringList>
 #include <QUuid>
 #include <qt6keychain/keychain.h>
+#include <atomic>
+#include <expected>
 #include <functional>
 #include <map>
 #include <memory>
+#include <optional>
 #include <utility>
 #include <vector>
+
+// 同一次设置操作的几个小型 JSON 文件。全部暂存后再逐个原子替换，
+// 中途失败时尝试恢复已经提交的文件。不提供跨文件的断电原子性。
+class ConfigWriteBatch {
+  struct Entry {
+    std::unique_ptr<QSaveFile> file;
+    std::optional<QByteArray> previous;
+    QByteArray replacement;
+  };
+  std::vector<Entry> files;
+
+public:
+  [[nodiscard]] std::expected<void, QString> stage(const QString &path, QByteArray json);
+  [[nodiscard]] std::expected<void, QString> commit(const std::atomic_bool *cancelled = nullptr);
+};
+
 // 配置读写的共同接口；具体 JSON 结构由子类决定。
 class ConfigManager {
 public:
@@ -35,6 +54,7 @@ class KVConfigManager : public ConfigManager {
   std::map<QString, QString> stringDefaults;
   std::map<QString, bool> boolDefaults;
   QString File;
+  QByteArray makeJson() const;
 
 public:
   KVConfigManager(QString configFilePath);
@@ -51,6 +71,8 @@ public:
   void read() override final;
   // 将所有已绑定的值写成一个 JSON 对象。
   void write() override final;
+  [[nodiscard]] std::expected<void, QString> save() const;
+  [[nodiscard]] std::expected<void, QString> stage(ConfigWriteBatch &batch) const;
 };
 // 将 QList<T> 与 JSON 数组绑定。可选的敏感 QString 字段只写入系统 Keychain。
 // T 需可默认构造和复制；被绑定的列表必须比管理器存活更久。
@@ -62,6 +84,7 @@ private:
   struct SecretBinding {
     QString field;
     QString T::*member;
+    QString (*scope)(const T &);
   };
   struct SecretTask {
     int itemIndex;
@@ -91,6 +114,7 @@ private:
   std::map<QString, QDir T::*> dirConfigs;
   std::map<QString, QStringList T::*> stringListConfigs;
   std::vector<SecretBinding> secretConfigs;
+  bool rejectNonObjects = false;
   QList<T> &bindedList;
   QString File;
   std::function<T()> itemFactory;
@@ -101,7 +125,15 @@ private:
   bool operationPending = false;
   std::shared_ptr<bool> alive = std::make_shared<bool>(true);
 
-  QString secretKey(const QString &id, const QString &field) const {
+  QString secretKey(const T &item, const SecretBinding &binding) const {
+    QString field = binding.field;
+    if (binding.scope) {
+      const auto scope = binding.scope(item);
+      if (scope.isEmpty())
+        return {};
+      field = QString::number(scope.size()) + ":" + scope + ":" + field;
+    }
+    const QString id = identityValue(item);
     // 长度前缀保证不同的 ID/字段组合不会拼成同一个 Keychain 键。
     return keychainPrefix + QStringLiteral(":") +
            QString::number(id.size()) + QStringLiteral(":") + id +
@@ -172,6 +204,10 @@ private:
     }
     for (const QJsonValue &value : doc.array()) {
       if (!value.isObject()) {
+        if (rejectNonObjects || !secretConfigs.empty()) {
+          error = QStringLiteral("Expected a JSON object for each array entry");
+          return false;
+        }
         qWarning() << "Skipping non-object entry in config file" << File;
         continue;
       }
@@ -251,29 +287,18 @@ private:
     return true;
   }
 
-  bool previousIds(QSet<QString> &ids, QString &error) const {
+  bool previousKeys(QSet<QString> &keys, QString &error) const {
     if (!QFile::exists(File))
       return true;
-    QFile file(File);
-    if (!file.open(QIODevice::ReadOnly)) {
-      error = file.errorString();
+    QList<T> previous;
+    if (!loadJson(previous, error) || !validateIds(previous, error))
       return false;
-    }
-    QJsonParseError parseError;
-    const QJsonDocument doc = QJsonDocument::fromJson(file.readAll(), &parseError);
-    if (parseError.error != QJsonParseError::NoError || !doc.isArray()) {
-      error = QStringLiteral("Cannot read previous identities from JSON: ") +
-              (parseError.error != QJsonParseError::NoError
-                   ? parseError.errorString()
-                   : QStringLiteral("Expected a JSON array"));
-      return false;
-    }
-    for (const QJsonValue &value : doc.array()) {
-      if (!value.isObject())
-        continue;
-      const QString id = value.toObject().value(identityKey).toString();
-      if (!id.isEmpty())
-        ids.insert(id);
+    for (const T &item : std::as_const(previous)) {
+      for (const auto &binding : secretConfigs) {
+        const auto key = secretKey(item, binding);
+        if (!key.isEmpty())
+          keys.insert(key);
+      }
     }
     return true;
   }
@@ -377,12 +402,21 @@ public:
   // T::configureConfig() 注册字段；List 必须比管理器存活更久。
   ArrayConfigManager(QString configFilePath, QList<T> &List,
                      std::function<T()> factory = [] { return T{}; })
-      : File{std::move(configFilePath)}, itemFactory{std::move(factory)}, bindedList{List} {
+      : bindedList{List}, File{std::move(configFilePath)}, itemFactory{std::move(factory)} {
     T::configureConfig(*this);
   }
   ~ArrayConfigManager() { *alive = false; }
   ArrayConfigManager(const ArrayConfigManager &) = delete;
   ArrayConfigManager &operator=(const ArrayConfigManager &) = delete;
+
+  // 保存会重建整个数组，需要保留损坏条目的页面可选择拒绝读取。
+  void requireObjectEntries() { rejectNonObjects = true; }
+
+  [[nodiscard]] std::expected<void, QString> stage(ConfigWriteBatch &batch) const {
+    if (!secretConfigs.empty())
+      return std::unexpected(QStringLiteral("请通过钥匙串异步保存含凭据的配置。"));
+    return batch.stage(File, makeJson());
+  }
 
   void bind(QString key, int T::*pointer) { intConfigs.emplace(key, pointer); }
   void bind(QString key, QString T::*pointer) {
@@ -423,8 +457,10 @@ public:
     keychainPrefix = std::move(prefix);
   }
   // 敏感字段只进入 Keychain，不会加入 JSON 字段映射。
-  void bindKeychain(QString field, QString T::*member) {
-    secretConfigs.push_back({std::move(field), member});
+  // 可选 scope 只能依赖持久化的非敏感字段。返回空串表示该元素不使用此密钥。
+  void bindKeychain(QString field, QString T::*member,
+                    QString (*scope)(const T &) = nullptr) {
+    secretConfigs.push_back({std::move(field), member, scope});
   }
 
   // 有 Keychain 字段时操作异步完成；无 Keychain 字段时回调会立即执行。
@@ -457,9 +493,11 @@ public:
       return;
     }
     for (int i = 0; i < state->items.size(); ++i) {
-      const QString id = identityValue(state->items[i]);
-      for (int j = 0; j < static_cast<int>(secretConfigs.size()); ++j)
-        state->tasks.push_back({i, j, secretKey(id, secretConfigs[j].field)});
+      for (int j = 0; j < static_cast<int>(secretConfigs.size()); ++j) {
+        const auto key = secretKey(state->items[i], secretConfigs[j]);
+        if (!key.isEmpty())
+          state->tasks.push_back({i, j, key});
+      }
     }
     operationPending = true;
     startRead(state, 0);
@@ -468,7 +506,8 @@ public:
   // 先写 Keychain，再原子写 JSON，最后尝试清理已删除元素的密钥。
   // Keychain 与文件无法共同事务化；若中途失败，回调报告错误。
   // 清理失败时 JSON 已提交，残留密钥需由调用者另行处理。
-  void writeAsync(Completion done) {
+  // 可选参数为上次成功读写的快照，避免编辑一个账号时重写其他账号的凭据。
+  void writeAsync(Completion done, const QList<T> &persisted = {}) {
     if (operationPending) {
       if (done) done(false, QStringLiteral("Config operation already pending"));
       return;
@@ -487,21 +526,32 @@ public:
       if (state->done) state->done(ok, error);
       return;
     }
-    QSet<QString> oldIds;
-    if (!previousIds(oldIds, error)) {
+    QSet<QString> obsolete;
+    if (!previousKeys(obsolete, error)) {
       if (state->done) state->done(false, error);
       return;
     }
-    QSet<QString> currentIds;
-    for (const T &item : bindedList) {
-      const QString id = identityValue(item);
-      currentIds.insert(id);
-      for (const SecretBinding &binding : secretConfigs)
-        state->writes.push_back({secretKey(id, binding.field), item.*binding.member});
+    std::map<QString, QString> known;
+    for (const T &item : persisted) {
+      for (const auto &binding : secretConfigs) {
+        const auto key = secretKey(item, binding);
+        if (!key.isEmpty())
+          known.emplace(key, item.*binding.member);
+      }
     }
-    for (const QString &id : oldIds - currentIds)
-      for (const SecretBinding &binding : secretConfigs)
-        state->deletions.push_back(secretKey(id, binding.field));
+    for (const T &item : std::as_const(bindedList)) {
+      for (const SecretBinding &binding : secretConfigs) {
+        const auto key = secretKey(item, binding);
+        if (key.isEmpty())
+          continue;
+        const auto previous = known.find(key);
+        if (obsolete.remove(key) && previous != known.end() &&
+            previous->second == item.*binding.member)
+          continue;
+        state->writes.push_back({key, item.*binding.member});
+      }
+    }
+    state->deletions.assign(obsolete.cbegin(), obsolete.cend());
     operationPending = true;
     startWrite(state, 0);
   }

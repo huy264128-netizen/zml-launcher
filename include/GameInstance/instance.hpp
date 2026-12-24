@@ -7,6 +7,7 @@
 #include <functional>
 #include <optional>
 class AppContext;
+class ConfigWriteBatch;
 class Profile;
 #include <qchar.h>
 #include <qcontainerfwd.h>
@@ -15,9 +16,11 @@ class Instance{
     explicit Instance(AppContext &context) : appContext(context) {}
     // 非拥有引用；上下文必须比实例及其副本存活更久。
     std::reference_wrapper<AppContext> appContext;
-    QString selectedJvm; // Java 所在目录的路径；空字符串表示尚未选择。
+    QString selectedJvm; // 手动指定的 Java 路径，空字符串表示自动匹配。
+    QString quickPlayMultiplayer; // 仅本次启动快照使用，不写入实例配置。
     void readConfig();
     void writeConfig();
+    [[nodiscard]] std::expected<void, QString> saveConfig(ConfigWriteBatch *batch = nullptr);
     QDir directory; // 实例自己的 gameDir；不使用共享 .minecraft 根目录运行游戏。
     QDir instanceDirectory; // 独立实例的存储位置；不随关联版本变化。
     QDir minecraftDirectory; // 共享 libraries/assets 所在目录。
@@ -36,6 +39,7 @@ class Instance{
     InstanceModIndex mods; // 运行时持有的实例模组索引（共享状态，持久化到 zml/mods.json）。
     void readJvmArgsConfig();
     void writeJvmArgsConfig();
+    [[nodiscard]] std::expected<void, QString> saveJvmArguments(QList<JvmArgConfig> candidate);
     [[nodiscard]] QString jvmArgsConfigPath() const;
     [[nodiscard]] JvmArgs getJvmArgs() const;
     [[nodiscard]] QString modsConfigPath() const;
@@ -46,6 +50,7 @@ class Instance{
     void recordInstalledMod(InstalledModRecord record) const;
     // 解析并关联本地版本；失败清除旧关联，避免使用过期缓存启动。
     [[nodiscard]] std::expected<void, VersionError> associateVersion(const QDir &versionDirectory);
-    [[nodiscard]] std::expected<LaunchPlan, VersionError> generateBootArg(const LaunchAccount &account) const;
+    [[nodiscard]] std::expected<LaunchPlan, VersionError> generateBootArg(const LaunchAccount &account,
+        LaunchTarget target = LaunchTarget::Jvm) const;
     [[nodiscard]] std::expected<LaunchPlan, VersionError> generateBootArg(const Profile &profile) const;
 };

@@ -5,9 +5,12 @@
 #include <array>
 #include <optional>
 
+struct Modpack;
 class AppContext;
 class GameInstaller;
 class InstanceTreeWidget;
+class InstalledModsWidget;
+class QTabWidget;
 class QComboBox;
 class QLineEdit;
 class QCheckBox;
@@ -26,9 +29,13 @@ public:
     bool addMinecraftDirectory(const QDir &directory);
 
 public slots:
+    void refreshMods(const QString &gameDirectory);
+    void selectDirectory(const QString &path);
     void newInstance();
+    void importModpack(const QString &path, const QString &requestedName = {});
 
 signals:
+    void downloadModsRequested(const QString &gameDirectory);
     void instancesChanged(const QString &minecraftDirectory);
     void taskAdded(DownloadTaskPtr task);
 
@@ -36,16 +43,20 @@ protected:
     void showEvent(QShowEvent *event) override;
 
 private:
+    bool availableName(const QString &name) const;
+    QPushButton *importButton;
+    QPushButton *chooseOptiFine;
     void reloadDirectories(const QString &selected = {});
     void loadDirectory();
     void rebuildTree();
     void editInstance(const QString &name);
     void refreshVersions();
     void refreshLoaders(bool reset);
+    void resetOptiFineInstaller();
     void fetchManifests();
     void applyChanges();
-    void installAndStore(const QString &name, const VersionSpec &spec, bool asVersion, bool create);
-    void commitInstance(const QString &name, const VersionSpec &spec, bool asVersion, bool create, const Version &dependency);
+    void installAndStore(const QString &name, const VersionSpec &spec, bool asVersion, bool create, std::shared_ptr<Modpack> pack = {});
+    void commitInstance(const QString &name, const VersionSpec &spec, bool asVersion, bool create, const Version &dependency, const std::shared_ptr<Modpack> &pack);
     void setBusy(bool value);
     void fail(const QString &message);
     VersionSpec selectedSpec() const;
@@ -55,11 +66,13 @@ private:
     InstanceTreeWidget *tree = nullptr;
     QComboBox *directories;
     QComboBox *minecraftVersion;
-    std::array<QComboBox *, 7> loaders{};
+    std::array<QComboBox *, 8> loaders{};
     QLineEdit *instanceName;
     QCheckBox *asVersion;
     QLabel *heading;
     QLabel *status;
+    QTabWidget *tabs;
+    InstalledModsWidget *mods;
     QWidget *form;
     QWidget *directoryControls;
     QWidget *treeHost;

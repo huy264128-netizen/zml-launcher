@@ -1,12 +1,13 @@
 # Java 安装目录扫描
 
 调用 `AppContext::scanJvm()` 同步扫描并合并到 `jvmList`。
-它不会在构造上下文时自动执行，也不自动保存配置；需要保存时调用已有的 `writeConfig()`。
+构造上下文本身不扫描。首页根据“启动时扫描”开关调用它，扫描不自动保存配置。
+全局设置可以手动扫描或添加 Java 目录，保存时通过 `saveLauncherSetup()` 与目录和全局偏好一同提交。
 已有条目按真实安装路径匹配，匹配到则更新信息，否则追加；未发现的旧条目仍保留。
 
-Linux 默认检查 `/usr/lib/jvm`、`/usr/lib64/jvm`、`/usr/java`、`/opt/java`。
+Linux 默认检查 `/usr/lib/jvm`、`/usr/lib64/jvm`、`/usr/java`、`/opt/java`、`/opt/graalvm`。
 Windows 检查 `ProgramFiles`、`ProgramW6432`、`ProgramFiles(x86)` 下的
-`Java`、`Eclipse Adoptium`、`Microsoft`、`Amazon Corretto`、`Zulu`、`BellSoft`、`Semeru`。
+`Java`、`Eclipse Adoptium`、`Microsoft`、`Amazon Corretto`、`Zulu`、`BellSoft`、`Semeru`、`GraalVM`。
 仅检查这些目录本身及其直接子目录，不递归扫描磁盘、不查询注册表。
 
 有效安装需包含可执行的 `bin/java`（Windows 为 `bin/java.exe`），
@@ -14,6 +15,12 @@ Windows 检查 `ProgramFiles`、`ProgramW6432`、`ProgramFiles(x86)` 下的
 缺少厂商时使用安装目录名。扫描不启动 Java，因此没有执行验证；
 缺少 `release` 的旧版或不完整安装不会被发现。
 软链接统一解析为真实路径，避免 `default` 等别名产生重复项。
+
+实例指定 Java 时按该路径准备。自动模式调用 `AppContext::findCompatibleJvm()`，先验证全局首选，
+再从候选中选择满足最低主版本且架构兼容的运行时。优先精确匹配主版本，其次选择最接近的更高主版本，
+同一主版本优先较新的补丁。每次匹配重新检查磁盘信息，已删除的安装不会凭缓存入选。
+
+开启 [GraalVM 启动](NativeImage.md)后，镜像可复用时跳过工具链匹配。需要构建时，`GraalVMSearch` 依次尝试实例 Java、全局首选、`GRAALVM_HOME`、`JAVA_HOME` 和已登记的 Java 列表。启用自动扫描时还会尝试常见安装目录。仅采用版本和架构兼容且同时带有 Native Image 编译器与采集 Agent 的安装。匹配结果只用于本次启动。
 
 也可以单独扫描指定目录，返回结果而不修改上下文：
 

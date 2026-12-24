@@ -71,22 +71,25 @@ hardLinkCount(const std::filesystem::path &path) {
   return file->linkCount;
 }
 
-std::expected<bool, std::error_code>
-isSameFile(const std::filesystem::path &firstPath,
-           const std::filesystem::path &secondPath) {
-  const auto first = openRegularFile(firstPath);
-  if (!first)
-    return std::unexpected(first.error());
-  const auto second = openRegularFile(secondPath);
-  if (!second)
-    return std::unexpected(second.error());
-  const auto firstId = fileIdentity(first->handle.get());
-  if (!firstId)
-    return std::unexpected(firstId.error());
-  const auto secondId = fileIdentity(second->handle.get());
-  if (!secondId)
-    return std::unexpected(secondId.error());
-  return firstId->VolumeSerialNumber == secondId->VolumeSerialNumber &&
-         std::memcmp(firstId->FileId.Identifier, secondId->FileId.Identifier,
-                     sizeof(firstId->FileId.Identifier)) == 0;
+std::expected<FileIdentity, std::error_code>
+regularFileIdentity(const std::filesystem::path &path) {
+  const auto file = openRegularFile(path);
+  if (!file)
+    return std::unexpected(file.error());
+  const auto id = fileIdentity(file->handle.get());
+  if (!id)
+    return std::unexpected(id.error());
+  FileIdentity result{id->VolumeSerialNumber, 0, 0};
+  std::memcpy(&result[1], id->FileId.Identifier, sizeof(id->FileId.Identifier));
+  return result;
+}
+
+std::expected<void, std::error_code>
+moveFileNoReplace(const std::filesystem::path &from,
+                  const std::filesystem::path &to) {
+  if (const auto file = openRegularFile(from); !file)
+    return std::unexpected(file.error());
+  if (!::MoveFileW(from.c_str(), to.c_str()))
+    return std::unexpected(lastError());
+  return {};
 }

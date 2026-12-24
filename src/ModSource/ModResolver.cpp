@@ -42,11 +42,16 @@ bool compatible(const ModRelease &release, const ModFilter &filter) {
 int localRank(const ModFile &file, const QDir &target,
               const ModHashIndex &index) {
   int rank = 0;
+  const auto disabled =
+      instanceModDirectory(QFileInfo(target.path()).dir(), false);
   for (auto it = file.hashes.cbegin(); it != file.hashes.cend(); ++it) {
     const auto existing = index.find(it.value());
     if (existing.modFiles.contains(target.absoluteFilePath(file.fileName)))
-      return 2;
-    if (!existing.libraryFiles.isEmpty())
+      return 3;
+    for (const auto &path : existing.disabledFiles)
+      if (QFileInfo(path).absolutePath() == disabled.absolutePath())
+        rank = 2;
+    if (!rank && !existing.libraryFiles.isEmpty())
       rank = 1;
   }
   return rank;
@@ -104,15 +109,19 @@ QStringList detectCachedModIds(const ModFile &file, const QDir &target,
                                const ModHashIndex &index) {
   QStringList candidates;
   const QString direct = target.absoluteFilePath(file.fileName);
-  if (QFileInfo::exists(direct))
+  // 同名本地文件可能是完全无关的模组，不能用它推断下载项的 ID 并安排卸载。
+  if (hashesMatchFile(file, index.hashes(direct)))
     candidates.append(direct);
   for (auto it = file.hashes.cbegin(); it != file.hashes.cend(); ++it) {
     const auto locations = index.find(it.value());
     candidates.append(locations.modFiles);
+    candidates.append(locations.disabledFiles);
     candidates.append(locations.libraryFiles);
   }
   candidates.removeDuplicates();
   for (const auto &path : candidates) {
+    if (!hashesMatchFile(file, index.hashes(path)))
+      continue;
     if (const auto meta = readModMetadata(path))
       return meta->modIds;
   }
@@ -148,6 +157,9 @@ ModInstallPlan resolveMods(const ModRef &root, const ModFilter &filter,
   QList<Requirement> layer{{root, {root.projectId}}};
 
   const QList<InstalledModRecord> localRecords = installedMods.records();
+  const auto disabled = installedMods.records(ModScope::Disabled);
+  const auto disabledDir =
+      instanceModDirectory(QFileInfo(target.path()).dir(), false);
   QHash<QString, QList<InstalledModRecord>> recordsByModId;
   for (const auto &rec : localRecords) {
     for (const auto &id : rec.modIds) {
@@ -207,7 +219,7 @@ ModInstallPlan resolveMods(const ModRef &root, const ModFilter &filter,
       return;
     removalFileNames.insert(rec.fileName);
     plan.removals.append(
-        {rec.fileName, rec.libraryEntry, rec.version, rec.modIds, reason});
+        {rec.fileName, rec.libraryEntry, rec.version, rec.modIds, reason, rec});
   };
 
   while (!layer.isEmpty()) {
@@ -305,7 +317,7 @@ ModInstallPlan resolveMods(const ModRef &root, const ModFilter &filter,
         }
       };
 
-      for (const auto &id : candidateModIds) {
+      for (const auto &id : QStringList(candidateModIds)) {
         for (const auto &rec : recordsByModId.value(id))
           appendMatched(rec);
       }
@@ -543,8 +555,30 @@ ModInstallPlan resolveMods(const ModRef &root, const ModFilter &filter,
   }
 
   QSet<QString> names;
-  for (const auto &file : plan.files) {
-    const QFileInfo destination(target.filePath(file.file.fileName));
+  for (auto &file : plan.files) {
+    for (const auto &rec : disabled) {
+      if (hashesMatchFile(file.file,
+                          index.hashes(disabledDir.filePath(rec.fileName)))) {
+        file.enable = rec;
+        file.disabledAlternative.clear();
+        break;
+      }
+      if ((rec.sourceId == file.ref.sourceId &&
+           rec.projectId == file.ref.projectId) ||
+          rec.fileName == file.file.fileName ||
+          std::ranges::any_of(rec.modIds, [&](const QString &id) {
+            return file.modIds.contains(id);
+          }))
+        file.disabledAlternative = rec.fileName;
+    }
+    const auto nameOnDisk =
+        file.enable ? file.enable->fileName : file.file.fileName;
+    const QFileInfo destination(target.filePath(nameOnDisk));
+    if (file.enable && (destination.exists() || destination.isSymLink() ||
+                        destination.isJunction())) {
+      plan.unresolved.append("无法启用，目标已存在 · " + nameOnDisk);
+      continue;
+    }
     if ((destination.exists() || destination.isSymLink() ||
          destination.isJunction()) &&
         !removalFileNames.contains(file.file.fileName)) {
@@ -557,13 +591,12 @@ ModInstallPlan resolveMods(const ModRef &root, const ModFilter &filter,
         plan.unresolved.append("目标文件已存在且内容不同 · " +
                                file.file.fileName);
     }
-    auto name = file.file.fileName;
+    auto name = nameOnDisk;
 #ifdef Q_OS_WIN
     name = name.toCaseFolded();
 #endif
     if (names.contains(name))
-      plan.unresolved.append("多个模组使用了同一个目标文件名 · " +
-                             file.file.fileName);
+      plan.unresolved.append("多个模组使用了同一个目标文件名 · " + nameOnDisk);
     names.insert(name);
   }
   std::ranges::reverse(plan.files);

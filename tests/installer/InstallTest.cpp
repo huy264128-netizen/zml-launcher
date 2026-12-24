@@ -4,6 +4,7 @@
 #include "Download/AriaInstaller.hpp"
 #include "GameRunner/JvmGameRunner.hpp"
 #include "InstallVersion/GameInstaller.hpp"
+#include "../../src/InstallVersion/LegacyLoaders_p.hpp"
 
 #include <QCryptographicHash>
 #include <QFileInfo>
@@ -381,6 +382,240 @@ private slots:
         }
     }
 
+    void additionalLoaders_data() {
+        QTest::addColumn<QString>("scenario");
+        for (auto *scenario : {"lite", "liteCached", "liteRedownload", "lite-bad-hash",
+                               "rift", "riftCached", "rift-dependency", "rift-mismatch", "cleanroom",
+                               "cleanroom-wrong-version", "optifine", "optifine-wrong-version",
+                               "quilt", "quilt-wrong-mc", "quilt-server", "quilt-wrong-library", "quilt-wrong-id",
+                               "optifine-bad-patcher", "fabric-wrong-version", "fabric-missing-id"})
+            QTest::newRow(scenario) << QString(scenario);
+    }
+    void additionalLoaders() {
+        QFETCH(QString, scenario);
+        const QString mc = scenario.startsWith("rift") ? "1.13" : "1.12.2";
+        source.id = mc;
+        metadata.insert("id", mc);
+        updateSource();
+        QSignalSpy finished(installer.get(), &GameInstaller::installationFinished);
+        QSignalSpy failed(installer.get(), &GameInstaller::installationFailed);
+        installer->installVanilla(*minecraft, source, targetName, false);
+        QTRY_COMPARE(finished.count() + failed.count(), 1);
+        QVERIFY(failed.isEmpty());
+        finished.clear();
+        auto version = installed();
+        const auto before = read(jsonPath());
+        const auto config = targetDirectory() + "/zml/version.json";
+        const auto configBefore = read(config);
+        const auto wrapper = QJsonObject{{"name", "net.minecraft:launchwrapper:1.12"}};
+        manager->responses["https://libraries.minecraft.net/net/minecraft/launchwrapper/1.12/launchwrapper-1.12.jar"] = {library};
+        QString relative;
+        VersionSpec expected;
+        expected.minecraftVersion = mc;
+        expected.managed = true;
+        if (scenario.startsWith("lite")) {
+            expected.liteloaderVersion = "1.12.2-SNAPSHOT";
+            relative = "com/mumfrey/liteloader/1.12.2-SNAPSHOT/liteloader-1.12.2-SNAPSHOT.jar";
+            const auto loader = zip("com/mumfrey/liteloader/launch/LiteLoaderTweaker.class", "fixture");
+            const auto hash = QCryptographicHash::hash(loader, QCryptographicHash::Md5).toHex();
+            QJsonObject build{{"version", expected.liteloaderVersion}, {"md5", QString::fromLatin1(hash)},
+                {"tweakClass", "com.mumfrey.liteloader.launch.LiteLoaderTweaker"}, {"libraries", QJsonArray{wrapper}}};
+            QJsonObject stream{{"com.mumfrey:liteloader", QJsonObject{{"latest", build}}}};
+            QJsonObject manifest{{"versions", QJsonObject{{mc, QJsonObject{{"snapshots", stream}}}}}};
+            manager->responses["https://bmclapi2.bangbang93.com/maven/com/mumfrey/liteloader/versions.json"] = {QJsonDocument(manifest).toJson()};
+            if (scenario == "liteCached" || scenario == "liteRedownload")
+                QVERIFY(write(minecraft->dotMinecraftDirectory.filePath("libraries/" + relative),
+                              scenario == "liteCached" ? loader : QByteArray("broken")));
+            if (scenario != "liteCached")
+                manager->responses["https://bmclapi2.bangbang93.com/maven/" + relative] = {scenario == "lite-bad-hash" ? loader + 'x' : loader};
+            installer->installLiteLoader(*minecraft, version, expected.liteloaderVersion, true);
+        } else if (scenario.startsWith("rift")) {
+            expected.riftVersion = "1.0.4-87";
+            relative = "org/dimdev/rift/1.0.4-87/rift-1.0.4-87.jar";
+            QJsonArray libs{wrapper, QJsonObject{{"name", "org.dimdev:rift:1.0.4-87"}}};
+            if (scenario == "riftCached" || scenario == "rift-dependency")
+                libs.append(QJsonObject{{"name", "org.dimdev:mixin:0.7.11-SNAPSHOT"}});
+            if (scenario == "riftCached")
+                QVERIFY(write(minecraft->dotMinecraftDirectory.filePath("libraries/org/dimdev/mixin/0.7.11-SNAPSHOT/mixin-0.7.11-SNAPSHOT.jar"), library));
+            const QJsonObject launch{{"id", "1.13-rift-1.0.4-87"}, {"inheritsFrom", scenario == "rift-mismatch" ? "1.13.2" : mc},
+                {"mainClass", "net.minecraft.launchwrapper.Launch"},
+                {"arguments", QJsonObject{{"game", QJsonArray{"--tweakClass", "org.dimdev.riftloader.launch.RiftLoaderClientTweaker"}}}},
+                {"libraries", libs}};
+            const auto jar = zipEntries({{"profile.json", QJsonDocument(launch).toJson()},
+                {"org/dimdev/riftloader/launch/RiftLoaderClientTweaker.class", "fixture"}});
+            manager->responses["https://github.com/DimensionalDevelopment/Rift/releases/download/v1.0.4-87/Rift-1.0.4-87.jar"] = {jar};
+            installer->installRift(*minecraft, version, expected.riftVersion, true);
+        } else if (scenario.startsWith("cleanroom")) {
+            expected.cleanroomLoaderVersion = "0.7.21-alpha";
+            relative = "com/cleanroommc/cleanroom/0.7.21-alpha/cleanroom-0.7.21-alpha-universal.jar";
+            const QString coordinate = "com.cleanroommc:cleanroom:0.7.21-alpha:universal";
+            const QJsonObject universal{{"name", coordinate}, {"downloads", QJsonObject{{"artifact", descriptor(library, "", relative)}}}};
+            const QJsonObject profile{{"minecraft", mc}, {"json", "/version.json"}, {"libraries", QJsonArray{universal}},
+                {"processors", QJsonArray{}}, {"path", coordinate}, {"java", QJsonObject{{"minimum", 17}}},
+                {"cleanroomVersion", scenario == "cleanroom" ? expected.cleanroomLoaderVersion : "0.1"}};
+            const QJsonObject launch{{"id", "Cleanroom-0.7.21-alpha"}, {"mainClass", "example.Foundation"},
+                {"libraries", QJsonArray{universal}}, {"downloads", metadata["downloads"]}};
+            const auto archive = zipEntries({{"install_profile.json", QJsonDocument(profile).toJson()},
+                {"version.json", QJsonDocument(launch).toJson()}, {"maven/" + relative, library}});
+            const QString url = "https://maven.cleanroommc.com/com/cleanroommc/cleanroom/0.7.21-alpha/cleanroom-0.7.21-alpha-installer.jar";
+            manager->responses[url] = {archive};
+            manager->responses[url + ".sha1"] = {sha1(archive).toLatin1()};
+            installer->installCleanroomLoader(*minecraft, version, expected.cleanroomLoaderVersion, true);
+        } else if (scenario.startsWith("quilt")) {
+            expected.quiltVersion = "0.28.1";
+            relative = "org/quiltmc/quilt-loader/0.28.1/quilt-loader-0.28.1.jar";
+            const QString maven = "https://maven.quiltmc.org/repository/release/";
+            const auto entry = QJsonObject{{"name", scenario == "quilt-wrong-library"
+                ? "org.quiltmc:quilt-loader:0.28.0" : "org.quiltmc:quilt-loader:0.28.1"},
+                {"downloads", QJsonObject{{"artifact", descriptor(library, maven + relative, relative)}}}};
+            const auto profile = QJsonObject{
+                {"id", scenario == "quilt-wrong-id" ? "quilt-loader-wrong" : "quilt-loader-0.28.1-" + mc},
+                {"inheritsFrom", scenario == "quilt-wrong-mc" ? "1.20.1" : mc},
+                {"mainClass", scenario == "quilt-server" ? "org.quiltmc.loader.impl.launch.knot.KnotServer"
+                                                        : "org.quiltmc.loader.impl.launch.knot.KnotClient"},
+                {"libraries", QJsonArray{entry}}};
+            manager->responses["https://meta.quiltmc.org/v3/versions/loader/" + mc + "/0.28.1/profile/json"] =
+                {QJsonDocument(profile).toJson()};
+            manager->responses[maven + relative] = {library};
+            installer->installQuilt(*minecraft, version, expected.quiltVersion, true);
+        } else if (scenario.startsWith("optifine")) {
+            expected.optifineVersion = "HD_U_I6";
+            relative = "optifine/OptiFine/1.12.2_HD_U_I6/OptiFine-1.12.2_HD_U_I6.jar";
+            const QByteArray tag = scenario == "optifine-wrong-version" ? "OptiFine_1.12.2_HD_U_I6_pre1" : "OptiFine_1.12.2_HD_U_I6";
+            const auto patcher = read(QStringLiteral(ZML_PATCHER_CLASS));
+            QVERIFY(!patcher.isEmpty());
+            const auto jar = zipEntries({{"Config.class", QByteArray::fromHex("0100") + char(tag.size()) + tag},
+                {"launchwrapper-of.txt", "2.3"}, {"launchwrapper-of-2.3.jar", library},
+                {"optifine/Patcher.class", scenario == "optifine-bad-patcher" ? QByteArray("invalid") : patcher}});
+            installer->optifineInstaller = temporary->filePath("test OptiFine.jar");
+            installer->javaHome = QStringLiteral(ZML_INSTALL_JAVA);
+            QVERIFY(write(installer->optifineInstaller, jar));
+            installer->installOptiFine(*minecraft, version, expected.optifineVersion, true);
+        } else {
+            QJsonObject profile{{"mainClass", "Wrong"}, {"libraries", QJsonArray{}}, {"inheritsFrom", "1.12.2"}};
+            if (scenario == "fabric-wrong-version") profile.insert("id", "fabric-loader-wrong");
+            manager->responses["https://meta.fabricmc.net/v2/versions/loader/1.12.2/0.16.0/profile/json"] =
+                {QJsonDocument(profile).toJson()};
+            installer->installFabric(*minecraft, version, "0.16.0", true);
+        }
+        QTRY_COMPARE_WITH_TIMEOUT(failed.size() + finished.size(), 1, 10000);
+        if (scenario.contains('-')) {
+            QCOMPARE(failed.size(), 1);
+            if (scenario == "rift-dependency") {
+                QVERIFY(failed.first().at(1).toString().contains("历史依赖"));
+                QVERIFY(failed.first().at(1).toString().contains("mixin-0.7.11-SNAPSHOT.jar"));
+            }
+            QCOMPARE(read(jsonPath()), before);
+            QCOMPARE(read(config), configBefore);
+            QVERIFY(!version.IsManaged);
+            return;
+        }
+        QVERIFY2(failed.isEmpty(), failed.isEmpty() ? "" : qPrintable(failed.first().at(1).toString()));
+        QCOMPARE(installed().spec, expected);
+        QCOMPARE(version.spec, expected);
+        const auto launch = version.prepareLaunch(launchContext());
+        QVERIFY2(launch.has_value(), launch ? "" : qPrintable(launch.error().message + " " + launch.error().path));
+        if (scenario == "quilt") {
+            QCOMPARE(launch->mainClass, "org.quiltmc.loader.impl.launch.knot.KnotClient");
+            QVERIFY(launch->jvmArguments.join(" ").contains("quilt-loader-0.28.1.jar"));
+        } else if (scenario == "cleanroom") {
+            QCOMPARE(version.requiredJavaMajorVersion(), 17);
+            QCOMPARE(launch->mainClass, "example.Foundation");
+            QVERIFY(!launch->jvmArguments.join(" ").contains("test/core/"));
+        } else {
+            QCOMPARE(launch->mainClass, "net.minecraft.launchwrapper.Launch");
+            QVERIFY(launch->gameArguments.contains("--tweakClass"));
+        }
+        const auto published = minecraft->dotMinecraftDirectory.filePath("libraries/" + relative);
+        QVERIFY(QFileInfo::exists(published));
+        QVERIFY(write(published, "wrong contents"));
+        QVERIFY(!version.prepareLaunch(launchContext()));
+        const auto damaged = GameInstaller::checkInstallation(minecraft->dotMinecraftDirectory, version,
+                                                              std::make_shared<std::atomic_bool>(false));
+        QVERIFY(damaged);
+        QCOMPARE(damaged->invalid, 1);
+        if (scenario == "optifine") QCOMPARE(damaged->unavailable, 1);
+    }
+
+    // 可选的上游布局回归，只解析本地发布包，不运行包中的代码或下载依赖。
+    void releaseLoaderProfiles() {
+        const auto path = qEnvironmentVariable("ZML_LOADER_ARCHIVES");
+        if (path.isEmpty()) QSKIP("Set ZML_LOADER_ARCHIVES to a folder of release archives");
+        const QDir dir(path);
+        const auto lite = QJsonDocument::fromJson(read(dir.filePath("lite.json"))).object();
+        for (const auto *mc : {"1.7.10", "1.12.2"}) {
+            const bool old = QString(mc) == "1.7.10";
+            const QString id = old ? "1.7.10_04" : "1.12.2-SNAPSHOT";
+            const auto build = LegacyLoaders::findLiteBuild(lite, mc, id);
+            QVERIFY2(build, build ? "" : qPrintable(build.error()));
+            const auto result = LegacyLoaders::litePackage(dir.filePath("liteloader-" + id + ".jar"),
+                                                           id, build->second, build->first);
+            QVERIFY2(result, result ? "" : qPrintable(result.error()));
+        }
+        const auto releases = dir.entryList({"Rift-*.jar"}, QDir::Files);
+        QVERIFY(!releases.isEmpty());
+        for (const auto &file : releases) {
+            const auto id = QFileInfo(file).completeBaseName().mid(5);
+            const auto result = LegacyLoaders::riftPackage(dir.filePath(file), LegacyLoaders::riftMinecraft(id), id, {});
+            QVERIFY2(result, result ? "" : qPrintable(file + " " + result.error()));
+        }
+        const auto release = ForgeInstall::unpack(dir.filePath("cleanroom.jar"), temporary->filePath("staged"),
+            "1.12.2", true, std::make_shared<std::atomic_bool>(false));
+        QVERIFY2(release, release ? "" : qPrintable(release.error()));
+        QVERIFY(write(jsonPath(), QJsonDocument(release->launch).toJson()));
+        auto version = installed();
+        const auto plan = version.installationPlan(minecraft->dotMinecraftDirectory);
+        QVERIFY2(plan, plan ? "" : qPrintable(plan.error().message + " " + plan.error().path));
+        QCOMPARE(version.requiredJavaMajorVersion(), 25);
+        QVERIFY(plan->files.size() > 100);
+        QVERIFY(std::any_of(plan->files.cbegin(), plan->files.cend(), [](const auto &file) {
+            return file.path.contains("com/cleanroommc/cleanroom/") && file.path.endsWith("-universal.jar");
+        }));
+    }
+
+    // 使用上游 Fabric profile 和依赖生成启动计划，不执行外部类。
+    void releaseFabric() {
+        const auto path = qEnvironmentVariable("ZML_LOADER_ARCHIVES");
+        if (path.isEmpty()) QSKIP("Set ZML_LOADER_ARCHIVES to a folder of release archives");
+        const QDir dir(path);
+        const auto body = read(dir.filePath("fabric.json"));
+        const auto profile = QJsonDocument::fromJson(body).object();
+        const auto libraries = profile["libraries"].toArray();
+        QVERIFY(!libraries.isEmpty());
+        for (const auto &library : libraries) {
+            const auto entry = library.toObject();
+            const auto relative = ForgeInstall::artifactPath(entry["name"].toString());
+            QVERIFY(relative);
+            const auto bytes = read(dir.filePath("fabric/" + QFileInfo(*relative).fileName()));
+            QVERIFY2(!bytes.isEmpty(), qPrintable(*relative));
+            if (entry.contains("sha1")) QCOMPARE(sha1(bytes), entry["sha1"].toString());
+            manager->responses[entry["url"].toString() + *relative] = {bytes};
+        }
+        source.id = "1.21.1";
+        metadata.insert("id", source.id);
+        updateSource();
+        manager->responses["https://meta.fabricmc.net/v2/versions/loader/1.21.1/0.16.0/profile/json"] = {body};
+        QSignalSpy finished(installer.get(), &GameInstaller::installationFinished);
+        QSignalSpy failed(installer.get(), &GameInstaller::installationFailed);
+        installer->installVanilla(*minecraft, source, targetName, true);
+        QTRY_COMPARE(finished.size() + failed.size(), 1);
+        QVERIFY(failed.isEmpty());
+        auto version = installed();
+        installer->installFabric(*minecraft, version, "0.16.0", true);
+        QTRY_COMPARE_WITH_TIMEOUT(finished.size() + failed.size(), 2, 15000);
+        QVERIFY2(failed.isEmpty(), failed.isEmpty() ? "" : qPrintable(failed.first().at(1).toString()));
+        QCOMPARE(installed().spec.fabricVersion, "0.16.0");
+        const auto launch = version.prepareLaunch(launchContext());
+        QVERIFY2(launch, launch ? "" : qPrintable(launch.error().message + " " + launch.error().path));
+        QCOMPARE(launch->mainClass, profile["mainClass"].toString());
+        const auto args = launch->jvmArguments.join(' ');
+        for (const auto &library : libraries) {
+            const auto relative = ForgeInstall::artifactPath(library.toObject()["name"].toString());
+            QVERIFY2(args.contains(QFileInfo(*relative).fileName()), qPrintable(*relative));
+        }
+        QVERIFY(args.contains("-XX:-UseBASE64Intrinsics"));
+    }
+
     // 手动官方安装包/处理器检查，不注册为联网自动测试。
     void officialLoader() {
         const auto metadataPath = qEnvironmentVariable("ZML_REAL_LOADER_METADATA");
@@ -426,15 +661,19 @@ private slots:
         connect(&real, &GameInstaller::installationProgress, this, [](const QString &, qint64 done, qint64 total) {
             qInfo() << "LOADER_PROGRESS" << done << total;
         });
-        if (qEnvironmentVariable("ZML_REAL_LOADER_TYPE") == "neo") real.installNeoForge(*minecraft, version, loader, true);
-        else real.installForge(*minecraft, version, loader, true);
+        const QHash<QString, GameInstaller::ManifestType> types{
+            {"forge", GameInstaller::Forge}, {"neo", GameInstaller::NeoForge}, {"fabric", GameInstaller::Fabric},
+            {"quilt", GameInstaller::Quilt}, {"cleanroom", GameInstaller::CleanroomLoader}, {"lite", GameInstaller::LiteLoader}, {"rift", GameInstaller::Rift}};
+        const auto type = qEnvironmentVariable("ZML_REAL_LOADER_TYPE", "forge");
+        QVERIFY(types.contains(type));
+        real.installLoader(*minecraft, version, types.value(type), loader, true);
         QTRY_COMPARE_WITH_TIMEOUT(finished.count() + failed.count(), 1, 300000);
         QVERIFY2(failed.isEmpty(), failed.isEmpty() ? "" : qPrintable(failed.first().at(1).toString()));
         auto launch = launchContext();
         launch.javaHome = real.javaHome;
         const auto plan = version.prepareLaunch(launch);
         QVERIFY2(plan.has_value(), plan ? "" : qPrintable(plan.error().message));
-        qInfo() << "OFFICIAL_LOADER_PREPARED" << version.spec.minecraftVersion << version.spec.forgeVersion << version.spec.neoforgeVersion << plan->mainClass;
+        qInfo() << "OFFICIAL_LOADER_PREPARED" << version.spec.minecraftVersion << type << loader << plan->mainClass;
     }
 
     void cacheRepairAndManagedConfig() {
@@ -443,12 +682,26 @@ private slots:
         installer->installVanilla(*minecraft, source, targetName, false);
         QTRY_COMPARE_WITH_TIMEOUT(finished.count(), 1, 10000);
         auto version = installed();
+        auto cancel = std::make_shared<std::atomic_bool>(false);
+        const auto root = minecraft->dotMinecraftDirectory;
+        const auto valid = GameInstaller::checkInstallation(root, version, cancel);
+        QVERIFY2(valid, valid ? "" : qPrintable(valid.error()));
+        QCOMPARE(valid->invalid, 0);
+        QVERIFY(valid->total >= 6);
         const auto configPath = targetDirectory() + "/zml/version.json";
         QVERIFY(write(configPath, "{\"managed\":false,\"custom\":\"keep\"}"));
         auto corrupt = library;
         corrupt[0] = char(corrupt[0] ^ 1);
         QVERIFY(write(libraryPath(), corrupt));
         manager->requests.clear();
+        const auto damaged = GameInstaller::checkInstallation(root, version, cancel);
+        QVERIFY(damaged);
+        QCOMPARE(damaged->invalid, 1);
+        QCOMPARE(damaged->examples, QStringList{root.relativeFilePath(libraryPath())});
+        QCOMPARE(read(libraryPath()), corrupt);
+        QVERIFY(manager->requests.isEmpty());
+        *cancel = true;
+        QVERIFY(!GameInstaller::checkInstallation(root, version, cancel));
         installer->installJson(*minecraft, version, true);
         QTRY_COMPARE_WITH_TIMEOUT(finished.count() + failed.count(), 2, 10000);
         QVERIFY2(failed.isEmpty(), failed.isEmpty() ? "" : qPrintable(failed.first().at(1).toString()));

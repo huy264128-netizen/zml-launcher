@@ -12,26 +12,21 @@ QString identityFor(const QStringList &arguments) {
           .toJson(QJsonDocument::Compact));
 }
 
-struct Rule {
-  const char *identity;
-  int priority;
-  JvmFlag creates;
-  JvmFlag denies;
-};
-
-constexpr Rule rules[] = {
-    {"-XX:+UseG1GC", 0, JvmFlag::G1GC, JvmFlag::ZGC},
-    {"-XX:+UseZGC", 0, JvmFlag::ZGC, JvmFlag::G1GC},
-};
-
 void configure(JvmArg &argument) {
-  for (const auto &rule : rules) {
-    const QString name = QString::fromLatin1(rule.identity);
+  if (argument.argContent.size() == 1 &&
+      (argument.argContent.first() == "-XX:+UnlockExperimentalVMOptions" ||
+       argument.argContent.first() == "-XX:+UnlockDiagnosticVMOptions")) {
+    argument.priority = -1;
+    return;
+  }
+  for (const auto &rule : jvmCollectors) {
+    const QString name = QString::fromLatin1(rule.option);
     if (argument.argContent == QStringList{name} || argument.identity == name ||
         argument.identity == identityFor(QStringList{name})) {
-      argument.priority = rule.priority;
-      argument.createFlags.append(rule.creates);
-      argument.denyFlags.append(rule.denies);
+      argument.priority = 0;
+      argument.createFlags.append(rule.flag);
+      for (const auto &other : jvmCollectors)
+        if (other.flag != rule.flag) argument.denyFlags.append(other.flag);
       return;
     }
   }

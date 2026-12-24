@@ -20,6 +20,7 @@ struct VersionSpec {
   QString cleanroomLoaderVersion;
   QString neoforgeVersion;
   bool managed = false; // 托管标志；还需 [Managed] 目录名前缀才能供独立实例引用
+  QString quiltVersion;
   bool operator==(const VersionSpec &) const;
   friend size_t qHash(const VersionSpec &v, size_t seed);
 };
@@ -62,6 +63,7 @@ public:
   [[nodiscard]] QString id() const;
   [[nodiscard]] QString mainClassName() const;
   [[nodiscard]] int requiredJavaMajorVersion() const;
+  [[nodiscard]] bool supportsQuickPlayMultiplayer() const;
   [[nodiscard]] bool canUseForIndependentInstance() const;
   // 用于加载器安装的已解析元数据快照；保留规则，不检查或下载文件。
   [[nodiscard]] QJsonObject resolvedJson() const;

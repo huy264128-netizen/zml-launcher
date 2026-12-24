@@ -33,7 +33,9 @@ QString releaseValue(const QByteArray &contents, const QByteArray &key) {
     return {};
 }
 
-QString canonicalArch(QString arch) {
+}
+
+QString JvmScanner::canonicalArch(QString arch) {
     arch = arch.trimmed().toLower();
     if (arch == "amd64" || arch == "x64")
         return QStringLiteral("x86_64");
@@ -44,6 +46,7 @@ QString canonicalArch(QString arch) {
     return arch;
 }
 
+namespace {
 QList<int> versionParts(const QString &version) {
     QList<int> parts;
     static const QRegularExpression number(QStringLiteral("(\\d+)"));
@@ -75,46 +78,60 @@ QStringList JvmScanner::defaultSearchPaths() {
         if (base.isEmpty())
             continue;
         for (const auto &vendor : {"Java", "Eclipse Adoptium", "Microsoft",
-                                   "Amazon Corretto", "Zulu", "BellSoft", "Semeru"})
+                                   "Amazon Corretto", "Zulu", "BellSoft", "Semeru", "GraalVM"})
             paths.append(QDir(base).filePath(QString::fromLatin1(vendor)));
     }
     paths.removeDuplicates();
     return paths;
 #else
     return {QStringLiteral("/usr/lib/jvm"), QStringLiteral("/usr/lib64/jvm"),
-            QStringLiteral("/usr/java"), QStringLiteral("/opt/java")};
+            QStringLiteral("/usr/java"), QStringLiteral("/opt/java"), QStringLiteral("/opt/graalvm")};
 #endif
+}
+
+std::optional<jvmInfo> JvmScanner::inspect(const QDir &candidate) {
+    const auto canonical = candidate.canonicalPath();
+    if (canonical.isEmpty()) return {};
+    const QDir home(canonical);
+#ifdef Q_OS_WIN
+    const QFileInfo java(home.filePath(QStringLiteral("bin/java.exe")));
+#else
+    const QFileInfo java(home.filePath(QStringLiteral("bin/java")));
+#endif
+    if (!java.isFile() || !java.isExecutable()) return {};
+    QFile release(home.filePath(QStringLiteral("release")));
+    if (!release.open(QIODevice::ReadOnly)) return {};
+    const auto contents = release.read(64 * 1024);
+    const auto version = releaseValue(contents, "JAVA_VERSION");
+    if (!parseMajorVersion(version)) return {};
+    const auto vendor = releaseValue(contents, "IMPLEMENTOR");
+    return jvmInfo{home, version, vendor.isEmpty() ? home.dirName() : vendor + ' ' + version};
+}
+
+QString JvmScanner::nativeImageBuilder(const QDir &home) {
+#ifdef Q_OS_WIN
+    const QStringList programs{"bin/native-image.exe", "lib/svm/bin/native-image.exe"};
+    const QString agent = QStringLiteral("bin/native-image-agent.dll");
+#else
+    const QStringList programs{"bin/native-image"};
+    const QString agent = QStringLiteral("lib/libnative-image-agent.so");
+#endif
+    if (!QFileInfo(home.filePath(agent)).isFile()) return {};
+    for (const auto &program : programs) {
+        const QFileInfo executable(home.filePath(program));
+        if (executable.isFile() && executable.isExecutable()) return executable.absoluteFilePath();
+    }
+    return {};
 }
 
 QList<jvmInfo> JvmScanner::scan(const QStringList &searchPaths) {
     QList<jvmInfo> result;
     QSet<QString> visited;
-    const auto inspect = [&](const QDir &candidate) {
-        const auto canonical = candidate.canonicalPath();
-        if (canonical.isEmpty() || visited.contains(pathIdentity(canonical)))
-            return;
-        visited.insert(pathIdentity(canonical));
-        const QDir home(canonical);
-#ifdef Q_OS_WIN
-        const QFileInfo java(home.filePath(QStringLiteral("bin/java.exe")));
-#else
-        const QFileInfo java(home.filePath(QStringLiteral("bin/java")));
-#endif
-        if (!java.isFile() || !java.isExecutable())
-            return;
-        QFile release(home.filePath(QStringLiteral("release")));
-        if (!release.open(QIODevice::ReadOnly))
-            return;
-        const auto contents = release.read(64 * 1024);
-        const auto version = releaseValue(contents, "JAVA_VERSION");
-        if (version.isEmpty())
-            return;
-        auto name = releaseValue(contents, "IMPLEMENTOR");
-        if (name.isEmpty())
-            name = home.dirName();
-        else
-            name += ' ' + version;
-        result.append(jvmInfo{home, version, name});
+    const auto visit = [&](const QDir &candidate) {
+        const auto key = pathIdentity(candidate.absolutePath());
+        if (visited.contains(key)) return;
+        visited.insert(key);
+        if (auto runtime = inspect(candidate)) result.append(std::move(*runtime));
     };
 
     for (const auto &path : searchPaths) {
@@ -124,11 +141,11 @@ QList<jvmInfo> JvmScanner::scan(const QStringList &searchPaths) {
         const QDir root(path);
         if (!root.exists())
             continue;
-        inspect(root);
+        visit(root);
         const auto children = root.entryInfoList(QDir::Dirs | QDir::NoDotAndDotDot,
                                                   QDir::Name);
         for (const auto &child : children)
-            inspect(QDir(child.absoluteFilePath()));
+            visit(QDir(child.absoluteFilePath()));
     }
     return result;
 }
@@ -158,35 +175,20 @@ std::optional<jvmInfo> JvmScanner::selectBest(const QList<jvmInfo> &candidates,
     QString bestVersion;
 
     for (const auto &entry : candidates) {
-        const QString canonical = entry.path.canonicalPath();
-        if (canonical.isEmpty())
-            continue;
-        const QDir home(canonical);
-#ifdef Q_OS_WIN
-        const QFileInfo java(home.filePath(QStringLiteral("bin/java.exe")));
-#else
-        const QFileInfo java(home.filePath(QStringLiteral("bin/java")));
-#endif
-        if (!java.isFile() || !java.isExecutable())
-            continue;
-        QFile release(home.filePath(QStringLiteral("release")));
-        if (!release.open(QIODevice::ReadOnly))
-            continue;
-        const auto contents = release.read(64 * 1024);
-        QString version = releaseValue(contents, "JAVA_VERSION");
-        if (version.isEmpty())
-            version = entry.version;
+        if (!entry.path.isAbsolute()) continue;
+        const auto runtime = inspect(entry.path);
+        if (!runtime) continue;
+        const QString &version = runtime->version;
         const int major = parseMajorVersion(version);
         if (major < minimum)
             continue;
-        const QString arch = canonicalArch(releaseValue(contents, "OS_ARCH"));
+        const QString arch = readOsArch(runtime->path);
         if (!expectedArch.isEmpty() && !arch.isEmpty() && arch != expectedArch)
             continue;
 
         if (!best || major < bestMajor ||
             (major == bestMajor && versionGreater(version, bestVersion))) {
-            best = jvmInfo{home, version,
-                           entry.name.isEmpty() ? home.dirName() : entry.name};
+            best = runtime;
             bestMajor = major;
             bestVersion = version;
         }
@@ -194,8 +196,8 @@ std::optional<jvmInfo> JvmScanner::selectBest(const QList<jvmInfo> &candidates,
     return best;
 }
 
-void AppContext::scanJvm() {
-    for (const auto &found : JvmScanner::scan()) {
+void JvmScanner::merge(QList<jvmInfo> &jvmList, const QList<jvmInfo> &runtimes) {
+    for (const auto &found : runtimes) {
         const auto identity = pathIdentity(found.path.absolutePath());
         auto existing = std::find_if(jvmList.begin(), jvmList.end(), [&](const jvmInfo &entry) {
             return pathIdentity(entry.path.absolutePath()) == identity;
@@ -207,6 +209,41 @@ void AppContext::scanJvm() {
     }
 }
 
+void AppContext::scanJvm() {
+    JvmScanner::merge(jvmList, JvmScanner::scan());
+}
+
 std::optional<jvmInfo> AppContext::findCompatibleJvm(int requiredMajor) const {
+    if (!settings.preferredJava.isEmpty()) {
+        const jvmInfo preferred{QDir(settings.preferredJava), {}, {}};
+        if (auto result = JvmScanner::selectBest({preferred}, requiredMajor, cpuArch))
+            return result;
+    }
     return JvmScanner::selectBest(jvmList, requiredMajor, cpuArch);
+}
+
+GraalVMSearch::GraalVMSearch(const AppContext &context, const QString &instanceJava)
+    : preferred{instanceJava, context.settings.preferredJava, qEnvironmentVariable("GRAALVM_HOME"),
+                qEnvironmentVariable("JAVA_HOME")},
+      candidates(context.jvmList), architecture(context.cpuArch), scan(context.settings.scanJavaOnStartup) {}
+
+std::optional<jvmInfo> GraalVMSearch::find(int requiredMajor) const {
+    const auto compatible = [&](QList<jvmInfo> choices) {
+        choices.removeIf([](const jvmInfo &entry) {
+            return !entry.path.isAbsolute() || JvmScanner::nativeImageBuilder(entry.path).isEmpty();
+        });
+        return JvmScanner::selectBest(choices, requiredMajor, architecture);
+    };
+    for (const auto &path : preferred) {
+        if (!QDir::isAbsolutePath(path)) continue;
+        QDir home(path);
+        if (const QFileInfo info(path); info.isFile()) {
+            home = QFileInfo(info.canonicalFilePath()).dir();
+            if (home.dirName().compare("bin", Qt::CaseInsensitive) != 0 || !home.cdUp()) continue;
+        }
+        if (auto runtime = compatible({jvmInfo{home, {}, {}}})) return runtime;
+    }
+    if (auto runtime = compatible(candidates)) return runtime;
+    if (scan) return compatible(JvmScanner::scan());
+    return {};
 }

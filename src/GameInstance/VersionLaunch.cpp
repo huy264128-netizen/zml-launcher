@@ -355,6 +355,17 @@ std::expected<QString, VersionError> replacePlaceholders(const QString &input,
 }
 }
 
+bool Version::supportsQuickPlayMultiplayer() const {
+    if (!data || !data->hasGameArguments) return false;
+    LaunchPlatform platform;
+    platform.features.insert("is_quick_play_multiplayer", true);
+    const auto args = selectArguments(data->gameArguments, platform);
+    const auto index = args.indexOf("--quickPlayMultiplayer");
+    return index >= 0 && args.value(index + 1) == "${quickPlayMultiplayer}" &&
+        args.count("--quickPlayMultiplayer") == 1 && !args.contains("--quickPlaySingleplayer") &&
+        !args.contains("--quickPlayRealms");
+}
+
 std::expected<VersionInstallPlan, VersionError> Version::installationPlan(
         const QDir &minecraftDirectory, const LaunchPlatform &platform) const {
     if (!data)
@@ -397,7 +408,8 @@ std::expected<VersionInstallPlan, VersionError> Version::installationPlan(
             output.onClasspath = onClasspath;
             output.extractNative = extract;
             output.exclude = exclude;
-            if (output.url.isEmpty()) {
+            // 空字符串表示安装器内置或本地产物，不能把缺失的补丁当作 Mojang 仓库中的普通库。
+            if (output.url.isEmpty() && !descriptor.contains("url")) {
                 auto base = library["url"].toString(QStringLiteral("https://libraries.minecraft.net/"));
                 if (!base.endsWith('/')) base += '/';
                 output.url = QUrl(base).resolved(QUrl(libraries.relativeFilePath(*path)));
@@ -447,9 +459,13 @@ std::expected<LaunchPlan, VersionError> Version::prepareLaunch(const LaunchConte
         !context.resolution.isValid() || context.resolution.isEmpty() ||
         (context.platform.osName != "windows" && context.platform.osName != "linux"))
         return fail(VersionErrorCode::InvalidContext, {}, QStringLiteral("Invalid game directories, account, resolution or platform."));
-    const auto java = resolveJava(context, data->javaMajorVersion);
-    if (!java)
-        return std::unexpected(java.error());
+    QString javaHome;
+    if (context.target == LaunchTarget::Jvm) {
+        const auto java = resolveJava(context, data->javaMajorVersion);
+        if (!java)
+            return std::unexpected(java.error());
+        javaHome = *java;
+    }
     const auto files = installationPlan(context.minecraftDirectory, context.platform);
     if (!files)
         return std::unexpected(files.error());
@@ -541,6 +557,6 @@ std::expected<LaunchPlan, VersionError> Version::prepareLaunch(const LaunchConte
             if (!replaced) return std::unexpected(replaced.error());
             argument = *replaced;
         }
-    return LaunchPlan{*java, QDir(context.gameDirectory.absolutePath()), preparedJvm,
+    return LaunchPlan{javaHome, QDir(context.gameDirectory.absolutePath()), preparedJvm,
                       data->mainClass, game, natives, std::move(workspace)};
 }

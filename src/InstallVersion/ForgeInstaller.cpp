@@ -33,17 +33,19 @@ Result<QByteArray> read(const QString &path, qint64 limit = 16 * 1024 * 1024) {
         return std::unexpected(QStringLiteral("Cannot read loader file: %1").arg(path));
     return file.readAll();
 }
+}
 Result<QByteArray> zipEntry(const QString &path, const QString &entryName) {
     auto *archive = archive_read_new();
     archive_read_support_format_zip(archive);
     if (openArchive(archive, path) != ARCHIVE_OK) {
         archive_read_free(archive);
-        return std::unexpected(QStringLiteral("Cannot open processor JAR: %1").arg(path));
+        return std::unexpected(QStringLiteral("Cannot open JAR: %1").arg(path));
     }
-    Result<QByteArray> result = std::unexpected(QStringLiteral("Processor manifest is missing: %1").arg(path));
+    Result<QByteArray> result = std::unexpected(QStringLiteral("Missing, invalid or oversized JAR entry: %1").arg(entryName));
     archive_entry *entry = nullptr;
     while (archive_read_next_header(archive, &entry) == ARCHIVE_OK) {
         if (QString::fromUtf8(archive_entry_pathname(entry)) != entryName) continue;
+        if (archive_entry_filetype(entry) != AE_IFREG || archive_entry_hardlink(entry) || archive_entry_symlink(entry)) break;
         QByteArray bytes;
         char buffer[16384];
         la_ssize_t count;
@@ -55,6 +57,7 @@ Result<QByteArray> zipEntry(const QString &path, const QString &entryName) {
     archive_read_free(archive);
     return result;
 }
+namespace {
 bool clientProcessor(const QJsonObject &processor) {
     return !processor.contains("sides") || processor["sides"].toArray().contains("client");
 }
@@ -374,13 +377,8 @@ QString javaExecutable(const QString &configured, const AppContext &context, int
     QStringList candidates;
     if (!configured.isEmpty()) candidates.append(configured);
     else {
-        QList<QPair<int, QString>> runtimes;
-        for (const auto &runtime : context.jvmList) {
-            const auto major = QRegularExpression("^(?:1\\.)?(\\d+)").match(runtime.version).captured(1).toInt();
-            if (major >= minimum) runtimes.append({major, runtime.path.absolutePath()});
-        }
-        std::sort(runtimes.begin(), runtimes.end());
-        for (const auto &runtime : runtimes) candidates.append(runtime.second);
+        if (auto runtime = context.findCompatibleJvm(minimum))
+            candidates.append(runtime->path.absolutePath());
         candidates.append(QStandardPaths::findExecutable("java"));
     }
     for (auto candidate : candidates) {

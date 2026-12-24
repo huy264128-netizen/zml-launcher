@@ -1,0 +1,31 @@
+cmake_minimum_required(VERSION 3.20)
+project(zml_storage_tests LANGUAGES CXX)
+set(CMAKE_CXX_STANDARD 23)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_AUTOMOC ON)
+find_package(Qt6 6.9 REQUIRED COMPONENTS Core Concurrent Gui Network NetworkAuth Widgets Test)
+find_package(Qt6Keychain CONFIG REQUIRED)
+enable_testing()
+file(GLOB storage_sources CONFIGURE_DEPENDS ../../src/CloudStorage/*.cpp ../../include/CloudStorage/*.hpp)
+add_library(storage_support STATIC ${storage_sources})
+target_include_directories(storage_support PUBLIC ../../include)
+target_link_libraries(storage_support PUBLIC Qt6::Core Qt6::Concurrent Qt6::Gui Qt6::Network
+    Qt6::NetworkAuth Qt6Keychain::Qt6Keychain)
+
+add_executable(storage_test StorageTest.cpp ../../src/Gui/StorageAccountsDialog.cpp)
+target_link_libraries(storage_test PRIVATE storage_support Qt6::Test Qt6::Widgets)
+add_test(NAME cloud_storage COMMAND storage_test)
+set_tests_properties(cloud_storage PROPERTIES TIMEOUT 45
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QPA_PLATFORMTHEME=;QT_STYLE_OVERRIDE=Fusion")
+
+option(ZML_TEST_KEYCHAIN "Run isolated Linux Secret Service integration tests" OFF)
+if(ZML_TEST_KEYCHAIN)
+    find_package(Python3 REQUIRED COMPONENTS Interpreter)
+    find_program(GNOME_KEYRING gnome-keyring-daemon REQUIRED)
+    find_program(DBUS_RUN_SESSION dbus-run-session REQUIRED)
+    add_executable(storage_keychain_test KeychainTest.cpp)
+    target_link_libraries(storage_keychain_test PRIVATE storage_support Qt6::Test)
+    add_test(NAME cloud_keychain COMMAND Python3::Interpreter ${CMAKE_CURRENT_SOURCE_DIR}/keychain.py
+        $<TARGET_FILE:storage_keychain_test>)
+    set_tests_properties(cloud_keychain PROPERTIES TIMEOUT 40)
+endif()

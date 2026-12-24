@@ -17,6 +17,7 @@ public:
   struct InstallResult {
     QString entryName; // 实例可持久化此键，卸载时无需重新查询来源。
     Status status;
+    QString existingFileName; // AlreadyPresent 可能命中用户改名的本地文件。
   };
 
   // 首次调用可省略下载文件。未命中时返回 NeedsDownload，下载完成后用
@@ -29,6 +30,15 @@ public:
   [[nodiscard]] std::expected<void, QString>
   uninstall(const QString &entryName, const QDir &targetDirectory) const;
 
+  // 返回实际关联的库键，空字符串表示本地文件。声明的键与文件不符时失败。
+  [[nodiscard]] std::expected<QString, QString>
+  linkedEntry(const QString &path, const QString &claimed = {}) const;
+
+  // 两目录之间只移动目录项并同步索引，不改变硬链接数。
+  [[nodiscard]] std::expected<void, QString>
+  moveMod(const QString &fileName, const QDir &from, const QDir &to,
+          const QString &entryName) const;
+
   // 直接读取系统链接数并扣除库文件自身。库外的所有硬链接都会计入。
   [[nodiscard]] std::expected<std::uintmax_t, QString>
   referenceCount(const QString &entryName) const;
@@ -37,6 +47,7 @@ public:
   [[nodiscard]] std::expected<qsizetype, QString> collectUnused() const;
 
 private:
+  friend class InstanceModManager;
   QDir library;
   ModHashIndex index;
   static std::expected<ModHashIndex::Hashes, QString>

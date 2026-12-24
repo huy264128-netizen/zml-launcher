@@ -1,4 +1,7 @@
 #include "AppContext/AppContext.hpp"
+#include "Agent/AssistantSettings.hpp"
+#include "CloudStorage/StorageManager.hpp"
+#include "GameInstance/LaunchMode.hpp"
 #include <QStandardPaths>
 #include <algorithm>
 #include <qdir.h>
@@ -12,6 +15,18 @@ void jvmInfo::configureConfig(ArrayConfigManager<jvmInfo> &manager) {
     manager.bind("path", &jvmInfo::path);
     manager.bind("version", &jvmInfo::version);
     manager.bind("name", &jvmInfo::name);
+}
+
+void LauncherSettings::bind(KVConfigManager &manager) {
+    manager.bind("initialized", initialized);
+    manager.bind("defaultDirectory", defaultDirectory);
+    manager.bind("defaultAccount", defaultAccount);
+    manager.bind("defaultLaunchMode", defaultLaunchMode);
+    manager.bind("useGraalVM", useGraalVM);
+    manager.bind("preferredJava", preferredJava);
+    manager.bind("scanJavaOnStartup", scanJavaOnStartup);
+    manager.bind("autoInstallJava", autoInstallJava);
+    manager.bind("autoUpdateJava", autoUpdateJava);
 }
 
 namespace {
@@ -38,7 +53,9 @@ AppContext::AppContext(const QDir &configDirectory){
     osType=QSysInfo::kernelType();
     osVersion=QSysInfo::kernelVersion();
     cpuArch=QSysInfo::currentCpuArchitecture();
-    requireInit = !QFile::exists(launcherConfig);
+    auto launcherManager = std::make_unique<KVConfigManager>(launcherConfig);
+    settings.bind(*launcherManager);
+    configManagers.emplace_back(std::move(launcherManager));
 
     const QString onlineFile = launcherProfileDir.filePath("onlineProfiles.json");
     auto onlineManager = std::make_unique<ArrayConfigManager<MicrosoftOnlineProfile>>(
@@ -53,7 +70,11 @@ AppContext::AppContext(const QDir &configDirectory){
 
     configManagers.emplace_back(
         std::make_unique<ArrayConfigManager<DotMinecraft>>(
-            dotMinecraftConfig, minecraftDirs, [this] { return DotMinecraft(*this); }));
+            dotMinecraftConfig, minecraftDirs, [this] {
+                DotMinecraft root(*this);
+                root.launchMode = settings.defaultLaunchMode;
+                return root;
+            }));
 
     configManagers.emplace_back(
         std::make_unique<ArrayConfigManager<jvmInfo>>(javaConfig, jvmList));
@@ -61,7 +82,20 @@ AppContext::AppContext(const QDir &configDirectory){
     // 加载所有已注册的配置；缺失文件由管理器保留列表默认值。
     readConfig();
 }
+zml::storage::StorageManager &AppContext::storageAccounts() {
+    if (!storage) storage = std::make_shared<zml::storage::StorageManager>(launcherProfileDir);
+    return *storage;
+}
+
+zml::agent::AssistantSettings &AppContext::assistantSettings() {
+    if (!assistant) assistant = std::make_shared<zml::agent::AssistantSettings>(launcherProfileDir);
+    return *assistant;
+}
+
 void AppContext::readConfig(){
+    if (storage) storage->reload();
+    if (assistant && assistant->state() != zml::agent::AssistantSettings::State::Unloaded)
+        assistant->reload();
     onlineProfilesLoaded = false;
     for (const auto &manager : configManagers) {
         if (manager.get() == onlineProfilesManager && onlineProfilesManager) {
@@ -78,12 +112,88 @@ void AppContext::readConfig(){
             manager->read();
         }
     }
+    requireInit = !settings.initialized;
+    settings.defaultLaunchMode = LaunchModes::migrateKey(settings.defaultLaunchMode);
+    if (!LaunchModes::parse(settings.defaultLaunchMode)) settings.defaultLaunchMode = "process";
+    if (!QDir::isAbsolutePath(settings.preferredJava)) settings.preferredJava.clear();
+    if (!QDir::isAbsolutePath(settings.defaultDirectory)) settings.defaultDirectory.clear();
     minecraftDirs.removeIf([](const DotMinecraft &directory) {
-        return !directory.dotMinecraftDirectory.exists();
+        return !directory.dotMinecraftDirectory.isAbsolute() || !directory.dotMinecraftDirectory.exists();
     });
-    for (auto &directory : minecraftDirs)
+    for (auto &directory : minecraftDirs) {
+        directory.launchMode = LaunchModes::migrateKey(directory.launchMode);
         initializeInstances(directory);
+    }
 }
+
+QString AppContext::initialGameDirectory() const {
+    if (!settings.defaultDirectory.isEmpty() && QDir(settings.defaultDirectory).exists())
+        return settings.defaultDirectory;
+    if (!minecraftDirs.isEmpty())
+        return minecraftDirs.first().dotMinecraftDirectory.absolutePath();
+#ifdef Q_OS_WIN
+    return QDir(qEnvironmentVariable("APPDATA", QDir::homePath())).filePath(".minecraft");
+#else
+    return QDir::home().filePath(".minecraft");
+#endif
+}
+
+namespace {
+std::expected<void, QString> validateSettings(const LauncherSettings &candidate) {
+    if ((!candidate.defaultDirectory.isEmpty() && (!QDir::isAbsolutePath(candidate.defaultDirectory)
+            || !QDir(candidate.defaultDirectory).exists())) ||
+        (!candidate.preferredJava.isEmpty() && !QDir::isAbsolutePath(candidate.preferredJava)) ||
+        (!candidate.defaultAccount.isEmpty() && (candidate.defaultAccount.size() != 32 ||
+            QUuid::fromRfc4122(QByteArray::fromHex(candidate.defaultAccount.toLatin1())).isNull())) ||
+        !LaunchModes::parse(candidate.defaultLaunchMode))
+        return std::unexpected(QStringLiteral("无效的启动器默认设置。"));
+    return {};
+}
+}
+
+std::expected<void, QString> AppContext::saveLauncherSettings(LauncherSettings candidate) {
+    if (auto valid = validateSettings(candidate); !valid) return valid;
+    candidate.initialized = true;
+    return commitLauncherSettings(std::move(candidate));
+}
+
+std::expected<void, QString> AppContext::setUseGraalVM(bool enabled) {
+    auto candidate = settings;
+    candidate.useGraalVM = enabled;
+    // 单独切换实验功能不代表用户完成了首次设置。
+    return commitLauncherSettings(std::move(candidate));
+}
+
+std::expected<void, QString> AppContext::commitLauncherSettings(LauncherSettings candidate, ConfigWriteBatch *pending) {
+    KVConfigManager manager(launcherConfig);
+    candidate.bind(manager);
+    if (pending) {
+        if (auto staged = manager.stage(*pending); !staged) return staged;
+        if (auto saved = pending->commit(); !saved) return saved;
+    } else if (auto saved = manager.save(); !saved) return saved;
+    settings = std::move(candidate);
+    requireInit = !settings.initialized;
+    return {};
+}
+
+std::expected<void, QString> AppContext::saveLauncherSetup(LauncherSettings candidate,
+        QList<jvmInfo> runtimes, const DotMinecraft &directory) {
+    if (auto valid = validateSettings(candidate); !valid) return valid;
+    if (candidate.defaultDirectory.isEmpty() ||
+        QDir(candidate.defaultDirectory).canonicalPath() != directory.dotMinecraftDirectory.canonicalPath())
+        return std::unexpected(QStringLiteral("默认目录与选择的游戏目录不一致。"));
+    ConfigWriteBatch batch;
+    auto directories = stageGameDirectory(directory, batch);
+    if (!directories) return std::unexpected(directories.error());
+    ArrayConfigManager<jvmInfo> manager(javaConfig, runtimes);
+    if (auto staged = manager.stage(batch); !staged) return staged;
+    candidate.initialized = true;
+    if (auto saved = commitLauncherSettings(std::move(candidate), &batch); !saved) return saved;
+    jvmList = std::move(runtimes);
+    minecraftDirs = std::move(*directories);
+    return {};
+}
+
 void AppContext::writeConfig(){
     for (const auto &manager : configManagers)
         manager->write();
@@ -206,4 +316,30 @@ std::expected<void, QString> AppContext::saveGameDirectories() {
             result = std::unexpected(error);
     });
     return result;
+}
+
+std::expected<QList<DotMinecraft>, QString> AppContext::stageGameDirectory(
+        const DotMinecraft &directory, ConfigWriteBatch &batch) {
+    const auto path = directory.dotMinecraftDirectory.canonicalPath();
+    if (path.isEmpty()) return std::unexpected(QStringLiteral("游戏目录不存在。"));
+    auto directories = minecraftDirs;
+    directories.removeIf([&](const DotMinecraft &entry) {
+        return entry.dotMinecraftDirectory.canonicalPath() == path;
+    });
+    directories.prepend(directory);
+    ArrayConfigManager<DotMinecraft> manager(dotMinecraftConfig, directories,
+        [this] { return DotMinecraft(*this); });
+    if (auto staged = manager.stage(batch); !staged) return std::unexpected(staged.error());
+    return directories;
+}
+
+std::expected<void, QString> AppContext::rememberGameDirectory(const DotMinecraft &directory,
+        ConfigWriteBatch *pending) {
+    ConfigWriteBatch local;
+    auto &batch = pending ? *pending : local;
+    auto directories = stageGameDirectory(directory, batch);
+    if (!directories) return std::unexpected(directories.error());
+    if (auto saved = batch.commit(); !saved) return saved;
+    minecraftDirs = std::move(*directories);
+    return {};
 }

@@ -9,8 +9,14 @@ public:
   explicit TopBar(TabManager &tabManager, QWidget *parent = nullptr);
 
 protected:
-  // 左键按下时请求系统开始移动顶层窗口。
+  void mouseMoveEvent(QMouseEvent *event) override;
+  void mouseReleaseEvent(QMouseEvent *event) override;
   void mousePressEvent(QMouseEvent *event) override;
+
+private:
+  QPoint dragOffset;
+  bool manualDrag = false;
+
 signals:
   // 参数是被点击标签的索引。
   void switchPage(int);

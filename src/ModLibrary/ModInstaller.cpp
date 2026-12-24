@@ -1,4 +1,5 @@
 #include "ModLibrary/ModInstaller.hpp"
+#include "ModLibrary/InstanceModManager.hpp"
 #include "ModLibrary/ModMetadata.hpp"
 #include <QDateTime>
 #include <QFile>
@@ -44,7 +45,7 @@ InstalledModRecord buildRecord(const PlannedMod &planned,
                                const std::optional<ModMetadata> &meta) {
   const QFileInfo info(installedPath);
   InstalledModRecord rec;
-  rec.fileName = planned.file.fileName;
+  rec.fileName = info.fileName();
   rec.fileSize = info.size();
   rec.lastModifiedMs = info.lastModified().toMSecsSinceEpoch();
   if (meta) {
@@ -70,13 +71,14 @@ class Operation final : public QObject {
 public:
   Operation(DownloadManager &downloads, ModLibrary library, QDir target,
             QList<PlannedMod> files, QList<ModRemoval> removals,
-            InstanceModIndex instanceMods,
+            InstanceModIndex instanceMods, InstanceModLock::Ptr reservation,
             std::function<void(DownloadTaskPtr)> taskAdded,
             std::function<void(ModInstallOutcome)> finished)
       : QObject(&downloads), downloads(downloads), library(std::move(library)),
         target(std::move(target)), files(std::move(files)),
         pendingRemovals(std::move(removals)),
-        instanceMods(std::move(instanceMods)), taskAdded(std::move(taskAdded)),
+        instanceMods(std::move(instanceMods)),
+        reservation(std::move(reservation)), taskAdded(std::move(taskAdded)),
         finished(std::move(finished)) {
     for (const auto &removal : pendingRemovals)
       plannedRemovalNames.insert(removal.fileName);
@@ -109,27 +111,46 @@ private:
     QString skipNote;
     QList<ModRemoval> extraRemovals;
     bool replacedSameName = false;
+    QString reusedName;
   };
 
   void install(const QString &downloaded = {}) {
     const auto planned = files.at(cursor);
-    const bool allowSameNameReplace =
-        plannedRemovalNames.contains(planned.file.fileName);
+    InstalledModRecord replacing;
+    for (const auto &removal : std::as_const(pendingRemovals))
+      if (removal.fileName == planned.file.fileName)
+        replacing = removal.snapshot;
     const auto removalNamesSnapshot = plannedRemovalNames;
 
     (void)QtConcurrent::run(
         [library = library, target = target, planned, downloaded,
-         instanceMods = instanceMods, lease = staging, allowSameNameReplace,
-         removalNamesSnapshot] -> StepResult {
+         instanceMods = instanceMods, lease = staging, replacing,
+         reservation = reservation, removalNamesSnapshot] -> StepResult {
           const QFileInfo gameDir(
               QFileInfo(target.absolutePath()).absolutePath());
           if (!gameDir.isDir() || gameDir.isSymLink() || gameDir.isJunction())
             return {StepResult::Action::Failed, tr("实例目录已移除或不可用。"),
                     {}, {}, false};
 
+          InstanceModManager manager(gameDir.absoluteFilePath(), library,
+                                     instanceMods);
+          if (instanceMods.isInitialized()) {
+            if (auto held = manager.reserve(reservation); !held)
+              return {StepResult::Action::Failed, held.error()};
+          }
+          if (planned.enable) {
+            if (planned.enable->enabled || planned.file.hashes.isEmpty())
+              return {StepResult::Action::Failed,
+                      tr("禁用文件的安装计划已失效。")};
+            if (auto enabled =
+                    manager.setEnabled(*planned.enable, true, &planned.file);
+                !enabled)
+              return {StepResult::Action::Failed, enabled.error()};
+            return {StepResult::Action::Installed};
+          }
           std::optional<ModMetadata> downloadedMeta;
           QList<ModRemoval> extraRemovals;
-          bool sameNameReplace = allowSameNameReplace;
+          auto previous = replacing;
 
           // 对下载到暂存目录的新文件在入库前做真实 modId 确认。
           if (!downloaded.isEmpty()) {
@@ -167,12 +188,13 @@ private:
                   }
                   for (const auto &rec : unexpectedMatches) {
                     if (rec.fileName == planned.file.fileName)
-                      sameNameReplace = true;
+                      previous = rec;
                     extraRemovals.append(
                         {rec.fileName, rec.libraryEntry, rec.version,
                          rec.modIds,
                          tr("主模组升级替换（%1 → %2）")
-                             .arg(existingVer, planned.version)});
+                             .arg(existingVer, planned.version),
+                         rec});
                   }
                 } else {
                   const bool existingUsable =
@@ -188,12 +210,13 @@ private:
                   }
                   for (const auto &rec : unexpectedMatches) {
                     if (rec.fileName == planned.file.fileName)
-                      sameNameReplace = true;
+                      previous = rec;
                     extraRemovals.append(
                         {rec.fileName, rec.libraryEntry, rec.version,
                          rec.modIds,
                          tr("前置依赖升级替换（%1 → %2）")
-                             .arg(existingVer, planned.version)});
+                             .arg(existingVer, planned.version),
+                         rec});
                   }
                 }
               }
@@ -203,54 +226,85 @@ private:
           // 若目标路径已有同名旧文件在删除列表中，先移入临时备份；失败或需下载时还原。
           const QString targetPath =
               target.absoluteFilePath(planned.file.fileName);
-          QTemporaryDir backupDir;
-          QString backupPath;
-          if (sameNameReplace && QFileInfo::exists(targetPath)) {
-            if (!backupDir.isValid())
+          std::optional<QTemporaryDir> backupDir;
+          QString backupPath, oldEntry;
+          if (!previous.fileName.isEmpty()) {
+            if (previous.fileName != planned.file.fileName || !previous.enabled)
               return {StepResult::Action::Failed,
-                      tr("无法创建旧模组备份目录。"), {}, {}, false};
-            backupPath = backupDir.filePath(planned.file.fileName);
-            if (!QFile::rename(targetPath, backupPath))
+                      tr("待替换文件与安装计划不符。")};
+            const auto verified = manager.verify(previous);
+            if (!verified)
+              return {StepResult::Action::Failed, verified.error()};
+            oldEntry = *verified;
+            backupDir.emplace(target.filePath(".replace-XXXXXX"));
+            if (!backupDir->isValid())
               return {StepResult::Action::Failed,
-                      tr("无法替换现有模组文件：%1").arg(targetPath), {}, {},
-                      false};
+                      tr("无法创建旧模组备份目录。")};
+            backupPath = backupDir->filePath(previous.fileName);
+            if (!moveFileNoReplace(QFileInfo(targetPath).filesystemFilePath(),
+                                   QFileInfo(backupPath).filesystemFilePath()))
+              return {StepResult::Action::Failed,
+                      tr("无法备份旧模组：%1").arg(targetPath)};
           }
 
-          auto restoreBackup = [&] {
-            if (!backupPath.isEmpty() && QFileInfo::exists(backupPath) &&
-                !QFileInfo::exists(targetPath)) {
-              QFile::rename(backupPath, targetPath);
-            }
-          };
-
+          // 同名替换必须发布到原路径，不能把另一个改名的本地副本当成替换结果。
           const auto result = library.install(planned.ref, planned.file, target,
-                                              downloaded, true);
-          if (!result) {
-            restoreBackup();
-            return {StepResult::Action::Failed, result.error(), {}, {}, false};
-          }
-          if (result->status == ModLibrary::Status::NeedsDownload) {
-            restoreBackup();
-            return {StepResult::Action::NeedsDownload, {}, {}, {}, false};
+                                              downloaded, !backupDir);
+          if (!result || result->status == ModLibrary::Status::NeedsDownload) {
+            if (backupDir && !moveFileNoReplace(
+                                 QFileInfo(backupPath).filesystemFilePath(),
+                                 QFileInfo(targetPath).filesystemFilePath())) {
+              backupDir->setAutoRemove(false);
+              return {StepResult::Action::Failed,
+                      tr("旧模组还原失败，备份保留在 %1").arg(backupPath)};
+            }
+            if (!result)
+              return {StepResult::Action::Failed, result.error()};
+            return {StepResult::Action::NeedsDownload};
           }
 
           // 安装成功，若原文件来自本地缓存且未解析元数据，补读一次元数据写入实例索引。
           if (instanceMods.isInitialized()) {
-            if (!downloadedMeta && QFileInfo::exists(targetPath)) {
-              if (const auto parsed = readModMetadata(targetPath))
+            const auto actualPath =
+                result->existingFileName.isEmpty()
+                    ? targetPath
+                    : target.absoluteFilePath(result->existingFileName);
+            if (!downloadedMeta) {
+              if (const auto parsed = readModMetadata(actualPath))
                 downloadedMeta = *parsed;
             }
-            instanceMods.upsert(buildRecord(planned, targetPath,
-                                            result->entryName, downloadedMeta));
+            auto entry = result->entryName;
+            if (result->status == ModLibrary::Status::AlreadyPresent) {
+              const auto linked = library.linkedEntry(actualPath);
+              if (!linked)
+                return {StepResult::Action::Failed, linked.error()};
+              entry = *linked;
+            }
+            const auto saved = instanceMods.upsert(
+                buildRecord(planned, actualPath, entry, downloadedMeta));
+            if (backupDir && !oldEntry.isEmpty()) {
+              backupDir->setAutoRemove(false);
+              if (auto removed =
+                      library.uninstall(oldEntry, QDir(backupDir->path()));
+                  !removed)
+                return {StepResult::Action::Failed,
+                        removed.error() + " · " + backupPath};
+              backupDir->setAutoRemove(true);
+            }
+            if (!saved)
+              return {StepResult::Action::Failed, saved.error()};
           }
 
           return {StepResult::Action::Installed,
                   {},
                   {},
                   std::move(extraRemovals),
-                  !backupPath.isEmpty()};
+                  !backupPath.isEmpty(),
+                  result->existingFileName};
         })
-        .then(this, [this, fileName = planned.file.fileName](StepResult step) {
+        .then(this, [this, fileName = planned.enable ? planned.enable->fileName
+                                                     : planned.file.fileName](
+                        StepResult step) {
           if (step.action == StepResult::Action::Failed) {
             end(step.error);
             return;
@@ -279,12 +333,16 @@ private:
           }
           // Installed
           staging.reset();
-          installedFileNames.insert(fileName);
+          installedFileNames.insert(
+              step.reusedName.isEmpty() ? fileName : step.reusedName);
           if (step.replacedSameName) {
             ++outcome.removedCount;
             outcome.removedFiles.append(fileName);
           }
-          ++outcome.installedCount;
+          if (files.at(cursor).enable)
+            ++outcome.enabledCount;
+          else
+            ++outcome.installedCount;
           ++cursor;
           start();
         });
@@ -298,32 +356,35 @@ private:
     const auto removals = pendingRemovals;
     const auto installedNames = installedFileNames;
     (void)QtConcurrent::run([library = library, target = target, removals,
-                             installedNames,
-                             instanceMods = instanceMods] -> QStringList {
-      QStringList removed;
-      for (const auto &removal : removals) {
-        if (removal.fileName.isEmpty() ||
-            installedNames.contains(removal.fileName))
-          continue;
-        bool didRemove = false;
-        if (!removal.libraryEntry.isEmpty()) {
-          if (library.uninstall(removal.libraryEntry, target))
-            didRemove = true;
-        }
-        const QString path = target.absoluteFilePath(removal.fileName);
-        if (!didRemove && QFileInfo::exists(path))
-          didRemove = QFile::remove(path);
-        if (didRemove) {
-          removed.append(removal.fileName);
-          if (instanceMods.isInitialized())
-            instanceMods.removeByFileName(removal.fileName);
-        }
+                             installedNames, reservation = reservation,
+                             instanceMods = instanceMods] {
+      ModInstallOutcome result;
+      InstanceModManager manager(QFileInfo(target.absolutePath()).dir(),
+                                 library, instanceMods);
+      if (auto held = manager.reserve(reservation); !held) {
+        result.error = held.error();
+        return result;
       }
-      return removed;
-    }).then(this, [this](QStringList removed) {
-      outcome.removedCount += removed.size();
-      outcome.removedFiles.append(removed);
-      end({});
+      for (const auto &removal : removals) {
+        if (installedNames.contains(removal.fileName))
+          continue;
+        const auto &rec = removal.snapshot;
+        if (!rec.enabled || rec.fileName != removal.fileName ||
+            rec.libraryEntry != removal.libraryEntry) {
+          result.error = tr("旧模组的移除计划已失效：%1").arg(removal.fileName);
+          break;
+        }
+        if (auto removed = manager.uninstall(rec); !removed) {
+          result.error = removed.error();
+          break;
+        }
+        result.removedFiles.append(removal.fileName);
+      }
+      return result;
+    }).then(this, [this](ModInstallOutcome removed) {
+      outcome.removedCount += removed.removedFiles.size();
+      outcome.removedFiles.append(removed.removedFiles);
+      end(removed.error);
     });
   }
 
@@ -378,8 +439,9 @@ private:
               ? files.at(cursor).file.fileName + " · " + error
               : error;
     }
-    finished(std::move(outcome));
+    reservation.reset();
     deleteLater();
+    finished(std::move(outcome));
   }
 
   DownloadManager &downloads;
@@ -390,6 +452,7 @@ private:
   QSet<QString> plannedRemovalNames;
   QSet<QString> installedFileNames;
   InstanceModIndex instanceMods;
+  InstanceModLock::Ptr reservation;
   std::function<void(DownloadTaskPtr)> taskAdded;
   std::function<void(ModInstallOutcome)> finished;
   QTimer timer;
@@ -404,22 +467,40 @@ void installMods(DownloadManager &downloads, ModLibrary library, QDir target,
                  QList<PlannedMod> files,
                  std::function<void(DownloadTaskPtr)> taskAdded,
                  std::function<void(qsizetype, const QString &)> finished) {
-  installMods(
-      downloads, std::move(library), std::move(target), std::move(files), {},
-      {}, std::move(taskAdded),
-      [finished = std::move(finished)](ModInstallOutcome outcome) {
-        finished(outcome.installedCount, outcome.error);
-      });
+  installMods(downloads, std::move(library), std::move(target),
+              std::move(files), {}, {}, std::move(taskAdded),
+              [finished = std::move(finished)](ModInstallOutcome outcome) {
+                finished(outcome.installedCount + outcome.enabledCount,
+                         outcome.error);
+              });
 }
 
 void installMods(DownloadManager &downloads, ModLibrary library, QDir target,
                  QList<PlannedMod> files, QList<ModRemoval> removals,
                  InstanceModIndex instanceMods,
                  std::function<void(DownloadTaskPtr)> taskAdded,
-                 std::function<void(ModInstallOutcome)> finished) {
+                 std::function<void(ModInstallOutcome)> finished,
+                 InstanceModLock::Ptr reservation) {
+  const auto instance = QFileInfo(target.absolutePath()).dir();
+  if (!reservation) {
+    auto acquired = InstanceModLock::acquire(instance);
+    if (!acquired) {
+      ModInstallOutcome result;
+      result.error = acquired.error();
+      finished(std::move(result));
+      return;
+    }
+    reservation = std::move(*acquired);
+  }
+  if (!reservation->covers(instance) || target.dirName() != "mods") {
+    ModInstallOutcome result;
+    result.error = QObject::tr("无效的模组安装目录。");
+    finished(std::move(result));
+    return;
+  }
   auto *operation = new Operation(
       downloads, std::move(library), std::move(target), std::move(files),
-      std::move(removals), std::move(instanceMods), std::move(taskAdded),
-      std::move(finished));
+      std::move(removals), std::move(instanceMods), std::move(reservation),
+      std::move(taskAdded), std::move(finished));
   operation->start();
 }

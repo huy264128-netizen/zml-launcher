@@ -4,6 +4,10 @@ import java.util.HashMap;
 import java.util.Map;
 
 public final class OfflineFixture {
+    public static final class DynamicFeature {
+        public String toString() { return "REFLECTION_OK"; }
+    }
+
     public static void main(String[] args) throws Exception {
         if ((args.length & 1) != 0) throw new IllegalArgumentException("Expected argument pairs");
         Map<String, String> options = new HashMap<>();
@@ -21,7 +25,14 @@ public final class OfflineFixture {
             throw new AssertionError("Asset index is missing");
         System.out.println("AUTH_OK " + name + " " + expected);
         System.out.println("version=" + options.get("--version"));
+        if (options.containsKey("--quickPlayMultiplayer"))
+            System.out.println("JOIN=" + options.get("--quickPlayMultiplayer"));
         System.out.println("cwd=" + System.getProperty("user.dir"));
+        System.out.println("image=" + System.getProperty("org.graalvm.nativeimage.imagecode", "jvm"));
+        System.out.println("probe=" + System.getProperty("zml.probe", ""));
+        System.out.println("natives=" + System.getProperty("java.library.path"));
+        String feature = System.getProperty("zml.reflect");
+        if (feature != null) System.out.println(Class.forName(feature).getConstructor().newInstance());
         System.err.println("stderr-marker");
         if ("wait".equals(options.get("--test-mode"))) {
             System.out.println("READY");

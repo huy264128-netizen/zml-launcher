@@ -12,6 +12,7 @@ struct ModHashIndex::Table {
   QMutex mutex;
   QString library;
   QSet<QString> modDirectories;
+  QSet<QString> disabledDirectories;
   QHash<QString, Hashes> byPath;
   QHash<QString, QSet<QString>> byHash;
 
@@ -119,6 +120,11 @@ void ModHashIndex::State::start() {
         const auto mods = QDir(instance).absoluteFilePath("mods");
         result->modDirectories.insert(mods);
         paths.append(mods);
+        const auto disabled =
+            QDir(instance).absoluteFilePath("zml/disabled-mods");
+        result->disabledDirectories.insert(disabled);
+        if (realDirectory(QDir(instance).filePath("zml")))
+          paths.append(disabled);
       }
     }
     paths.removeDuplicates();
@@ -187,14 +193,18 @@ ModHashIndex::Locations ModHashIndex::find(const QString &hexDigest) const {
     QMutexLocker lock(&data->mutex);
     const auto paths = data->byHash.value(hexDigest.toLower());
     for (const auto &path : paths) {
-      auto &list = QFileInfo(path).absolutePath() == data->library
-                       ? result.libraryFiles
-                       : result.modFiles;
-      list.append(path);
+      const auto dir = QFileInfo(path).absolutePath();
+      if (dir == data->library)
+        result.libraryFiles.append(path);
+      else if (data->disabledDirectories.contains(dir))
+        result.disabledFiles.append(path);
+      else
+        result.modFiles.append(path);
     }
   }
   result.libraryFiles.sort();
   result.modFiles.sort();
+  result.disabledFiles.sort();
   return result;
 }
 
@@ -219,6 +229,17 @@ void ModHashIndex::record(const QString &stored, const QString &target,
     if (data->modDirectories.contains(mod.absolutePath()) &&
         indexableName(mod.fileName()))
       data->insert(mod.absoluteFilePath(), hashes);
+  }
+}
+
+void ModHashIndex::recordMod(const QString &path, const Hashes &hashes) const {
+  if (const auto data = table()) {
+    const QFileInfo file(path);
+    QMutexLocker lock(&data->mutex);
+    if (!hashes.isEmpty() &&
+        (data->modDirectories.contains(file.absolutePath()) ||
+         data->disabledDirectories.contains(file.absolutePath())))
+      data->insert(file.absoluteFilePath(), hashes);
   }
 }
 

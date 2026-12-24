@@ -1,6 +1,12 @@
+#include "GameRunner/JniProcessGameRunner.hpp"
+#include "GameRunner/NativeImageGameRunner.hpp"
 #include "Account/OAuth.hpp"
+#include "Agent/AssistantSettings.hpp"
 #include "AppContext/AppContext.hpp"
 #include "AppContext/JvmScanner.hpp"
+#include "AppContext/ServerBookmarks.hpp"
+#include <QListWidget>
+#include <QMessageBox>
 #include <QTcpServer>
 #include <QTcpSocket>
 #include "GameRunner/OfflineLaunchController.hpp"
@@ -8,7 +14,14 @@
 #include "InstallVersion/GameInstaller.hpp"
 #include <QTimer>
 #include "Gui/HomePage.hpp"
+#include "Gui/GraalVMPage.hpp"
 #include "Gui/InstanceManagementPage.hpp"
+#include "Gui/InstalledModsModel.hpp"
+#include "Gui/InstalledModsWidget.hpp"
+#include "Gui/ResourceDownloadPage.hpp"
+#include <QTableView>
+#include <QTabWidget>
+#include "InstallVersion/Modpack.hpp"
 #include "Gui/InstanceTreeWidget.hpp"
 #include "Gui/DownloadListWidget.hpp"
 #include <QStackedWidget>
@@ -31,9 +44,11 @@
 #include <QFileInfo>
 #include <QLabel>
 #include <QLineEdit>
+#include <QLockFile>
 #include <QPlainTextEdit>
 #include <QPushButton>
 #include <QSignalSpy>
+#include <QSpinBox>
 #include <QStackedLayout>
 #include <QTabBar>
 #include <QTemporaryDir>
@@ -210,13 +225,12 @@ private slots:
     }
 
 private:
-    void authenticateFixture(bool ownsGame, const QUuid &expectedId = {}) {
-        QTcpServer server;
+    void mockAuthentication(QTcpServer &server, MinecraftAuthSession &session, bool ownsGame, int expiresIn = 86400) {
         QVERIFY(server.listen(QHostAddress::LocalHost, 0));
-        connect(&server, &QTcpServer::newConnection, &server, [&] {
+        connect(&server, &QTcpServer::newConnection, &server, [&server, ownsGame, expiresIn] {
             while (auto *socket = server.nextPendingConnection()) {
                 auto buffer = std::make_shared<QByteArray>();
-                connect(socket, &QTcpSocket::readyRead, socket, [socket, buffer, &ownsGame] {
+                connect(socket, &QTcpSocket::readyRead, socket, [socket, buffer, ownsGame, expiresIn] {
                     buffer->append(socket->readAll());
                     const int headerEnd = buffer->indexOf("\r\n\r\n");
                     if (headerEnd < 0) return;
@@ -236,7 +250,7 @@ private:
                     } else if (path == "/xsts") {
                         body = R"({"Token":"xsts-tok","NotAfter":"2099-01-01T00:00:00.000Z","DisplayClaims":{"xui":[{"uhs":"uhs-123","xid":"xuid-999"}]}})";
                     } else if (path == "/mclogin") {
-                        body = R"({"access_token":"mc-jwt-token","expires_in":86400})";
+                        body = QJsonDocument(QJsonObject{{"access_token", "mc-jwt-token"}, {"expires_in", expiresIn}}).toJson();
                     } else if (path == "/entitlements") {
                         body = ownsGame
                             ? R"({"items":[{"name":"product_minecraft"},{"name":"game_minecraft"}]})"
@@ -255,9 +269,14 @@ private:
             }
         });
         const QString base = QStringLiteral("http://127.0.0.1:%1").arg(server.serverPort());
-        MinecraftAuthSession session;
         session.setEndpoints({QUrl(base + "/token"), QUrl(base + "/xbl"), QUrl(base + "/xsts"),
                               QUrl(base + "/mclogin"), QUrl(base + "/entitlements"), QUrl(base + "/profile")});
+    }
+
+    void authenticateFixture(bool ownsGame, const QUuid &expectedId = {}, int expiresIn = 86400) {
+        QTcpServer server;
+        MinecraftAuthSession session;
+        mockAuthentication(server, session, ownsGame, expiresIn);
 
         MicrosoftOnlineProfile seed;
         seed.uuid = expectedId;
@@ -856,6 +875,266 @@ private slots:
         QCOMPARE(read(minecraft->instanceNodesConfigPath()), saved);
     }
 
+    void launcherSettings() {
+        QVERIFY(context->requireInit);
+        context->jvmList = JvmScanner::scan({javaHome()});
+        HomePage page(*context, pageDownloads);
+        page.show();
+        QSignalSpy changed(&page, &HomePage::gameDirectorySaved);
+        page.openLauncherSettings();
+        QPointer<QDialog> dialog = page.findChild<QDialog *>("launcherSettingsDialog");
+        QVERIFY(dialog && dialog->isVisible());
+        auto *storage = dialog->findChild<QPushButton *>("manageStorageAccounts");
+        QVERIFY(storage);
+        storage->click();
+        QPointer<QDialog> storageDialog = dialog->findChild<QDialog *>("storageAccountsDialog");
+        QVERIFY(storageDialog && storageDialog->isVisible());
+        storageDialog->reject();
+        QTRY_VERIFY(!storageDialog);
+        QVERIFY(!QFileInfo::exists(context->launcherProfileDir.filePath("storageAccounts.json")));
+        dialog->reject();
+        QTRY_VERIFY(!dialog);
+        QVERIFY(context->requireInit);
+        QVERIFY(!QFileInfo::exists(context->launcherConfig));
+        page.openLauncherSettings();
+        dialog = page.findChild<QDialog *>("launcherSettingsDialog");
+        auto *path = dialog->findChild<QComboBox *>("defaultGameDirectory");
+        auto *java = dialog->findChild<QComboBox *>("defaultJavaSelector");
+        auto *accounts = dialog->findChild<QComboBox *>("defaultAccountSelector");
+        auto *save = dialog->findChild<QPushButton *>("saveLauncherSettings");
+        auto *scan = dialog->findChild<QCheckBox *>("scanJavaOnStartup");
+        QVERIFY(path && java && accounts && save && scan);
+        path->setEditText("relative/path");
+        save->click();
+        QVERIFY(dialog->isVisible());
+        QVERIFY(context->requireInit);
+        QCOMPARE(changed.size(), 0);
+        const auto newPath = root->filePath("new game 中文");
+        path->setEditText(newPath);
+        const auto selected = QDir(javaHome()).canonicalPath();
+        QVERIFY(java->findData(selected) > 0);
+        java->setCurrentIndex(java->findData(selected));
+        scan->setChecked(false);
+        accounts->setCurrentIndex(1);
+        dialog->findChild<QComboBox *>("defaultLaunchMode")->setCurrentIndex(1);
+        if (const auto screenshot = qEnvironmentVariable("ZML_SETUP_SCREENSHOT"); !screenshot.isEmpty()) {
+            QCoreApplication::processEvents();
+            QVERIFY(dialog->grab().save(screenshot));
+        }
+        save->click();
+        QCOMPARE(changed.size(), 1);
+        QVERIFY(!context->requireInit);
+        QCOMPARE(page.findChild<QLineEdit *>("gameDirectory")->text(), newPath);
+        QCOMPARE(page.findChild<QComboBox *>("backendSelector")->currentIndex(), 1);
+        QVERIFY(QDir(newPath).exists("instances"));
+        QVERIFY(QDir(newPath).exists("versions"));
+        const auto json = read(context->launcherConfig);
+        QVERIFY(!json.contains("refreshToken") && !json.contains("mc-jwt-token"));
+        QVERIFY(!QFileInfo::exists(context->launcherProfileDir.filePath("onlineProfiles.json")));
+        AppContext restored(context->launcherProfileDir);
+        QVERIFY(!restored.requireInit);
+        QCOMPARE(restored.settings.defaultAccount, profile.uuid.toString(QUuid::Id128));
+        QCOMPARE(restored.settings.preferredJava, selected);
+        QCOMPARE(restored.initialGameDirectory(), newPath);
+        QVERIFY(!restored.settings.scanJavaOnStartup);
+        QVERIFY(!restored.jvmList.isEmpty());
+        QCOMPARE(restored.settings.defaultLaunchMode, "jni");
+        QCOMPARE(DotMinecraft::open(minecraft->dotMinecraftDirectory, restored)->launchMode, "process");
+        QCOMPARE(DotMinecraft::create(QDir(root->filePath("third")), restored).launchMode, "jni");
+        const auto matched = restored.findCompatibleJvm(8);
+        QVERIFY(matched);
+        QCOMPARE(matched->path.canonicalPath(), selected);
+        QTRY_VERIFY(!dialog);
+        page.openLauncherSettings();
+        dialog = page.findChild<QDialog *>("launcherSettingsDialog");
+        dialog->findChild<QPushButton *>("removeRuntime")->click();
+        dialog->findChild<QPushButton *>("saveLauncherSettings")->click();
+        QVERIFY(QDir(selected).exists());
+        QVERIFY(context->settings.preferredJava.isEmpty());
+        QVERIFY(std::none_of(context->jvmList.cbegin(), context->jvmList.cend(),
+            [&](const jvmInfo &runtime) { return runtime.path.canonicalPath() == selected; }));
+    }
+
+    void assistantSettings() {
+        using zml::agent::AssistantSettings;
+        HomePage page(*context, pageDownloads);
+        page.show();
+        page.openLauncherSettings();
+        auto *launcher = page.findChild<QDialog *>("launcherSettingsDialog");
+        QVERIFY(launcher);
+        auto *open = launcher->findChild<QPushButton *>("openAssistantSettings");
+        auto *summary = launcher->findChild<QLabel *>("assistantSummary");
+        QVERIFY(open && summary);
+        auto &assistant = context->assistantSettings();
+        QCOMPARE(assistant.state(), AssistantSettings::State::Unloaded);
+        open->click();
+        QPointer<QDialog> dialog = launcher->findChild<QDialog *>("assistantSettingsDialog");
+        QVERIFY(dialog && dialog->isVisible());
+        auto *save = dialog->findChild<QPushButton *>("saveAssistantSettings");
+        QVERIFY(save && !save->isEnabled());
+        auto *url = dialog->findChild<QLineEdit *>("assistantBaseUrl");
+        auto *name = dialog->findChild<QLineEdit *>("assistantModelId");
+        auto *stream = dialog->findChild<QCheckBox *>("assistantStream");
+        auto *timeout = dialog->findChild<QSpinBox *>("assistantTimeout");
+        QVERIFY(url && name && stream && timeout);
+        name->setText("test-model");
+        QVERIFY(!save->isEnabled());
+        url->setText("http://127.0.0.1:8080/v1/");
+        stream->setChecked(false);
+        timeout->setValue(25);
+        QVERIFY(save->isEnabled());
+        if (const auto path = qEnvironmentVariable("ZML_ASSISTANT_SCREENSHOT"); !path.isEmpty()) {
+            QCoreApplication::processEvents();
+            QVERIFY(dialog->grab().save(path));
+        }
+        save->click();
+        QTRY_VERIFY(!dialog);
+        QVERIFY(assistant.configured());
+        QVERIFY(summary->text().contains("test-model"));
+        open->click();
+        dialog = launcher->findChild<QDialog *>("assistantSettingsDialog");
+        QVERIFY(dialog && dialog->isVisible());
+        QCOMPARE(dialog->findChild<QLineEdit *>("assistantModelId")->text(), "test-model");
+        dialog->findChild<QLineEdit *>("assistantModelId")->setText("unsaved");
+        dialog->reject();
+        launcher->reject();
+        QCOMPARE(assistant.current().model.name, "test-model");
+        QVERIFY(!QFileInfo::exists(context->launcherConfig));
+        QVERIFY(!QFileInfo::exists(context->launcherProfileDir.filePath("onlineProfiles.json")));
+        QVERIFY(context->requireInit);
+        AppContext restored(context->launcherProfileDir);
+        auto &saved = restored.assistantSettings();
+        saved.ensureLoaded();
+        QVERIFY(saved.configured());
+        QCOMPARE(saved.current().model.baseUrl, QUrl("http://127.0.0.1:8080/v1"));
+        QCOMPARE(saved.current().model.name, "test-model");
+        QCOMPARE(saved.current().options().timeoutMs, 25000);
+        QVERIFY(!saved.current().options().stream);
+    }
+
+    void editJvmArguments() {
+        HomePage page(*context, pageDownloads);
+        page.show();
+        configurePage(page);
+        page.findChild<QPushButton *>("launchSettings")->click();
+        page.findChild<QPushButton *>("editJvmArguments")->click();
+        auto *dialog = page.findChild<QDialog *>("jvmArgumentsDialog");
+        QVERIFY(dialog && dialog->isVisible());
+        auto *args = dialog->findChild<QPlainTextEdit *>("jvmArgumentText");
+        auto *maximum = dialog->findChild<QSpinBox *>("maximumHeap");
+        auto *minimum = dialog->findChild<QSpinBox *>("initialHeap");
+        auto *save = dialog->findChild<QPushButton *>("saveJvmArguments");
+        auto *gc = dialog->findChild<QComboBox *>("garbageCollector");
+        QVERIFY(args && maximum && minimum && save && gc);
+        args->setPlainText("-Xmx2G\n-Xmx4096M");
+        QVERIFY(!save->isEnabled());
+        args->setPlainText("--add-opens");
+        QVERIFY(!save->isEnabled());
+        args->setPlainText("-XX:+UseSerialGC\n-XX:+UseG1GC");
+        QVERIFY(!save->isEnabled());
+        args->setPlainText("-XX:+UseConcMarkSweepGC\n-Dkeep=value");
+        gc->setCurrentIndex(gc->findData("-XX:+UseParallelGC"));
+        QVERIFY(save->isEnabled());
+        QCOMPARE(args->toPlainText(), "-XX:+UseParallelGC\n-Dkeep=value");
+        gc->setCurrentIndex(0);
+        QCOMPARE(args->toPlainText(), "-Dkeep=value");
+        args->setPlainText("-Xmx2G\n-Dfixture.value=Some path 中文\n--add-opens\njava.base/java.lang=ALL-UNNAMED");
+        QCOMPARE(maximum->value(), 2048);
+        minimum->setValue(4096);
+        QVERIFY(!save->isEnabled());
+        minimum->setValue(64);
+        maximum->setValue(512);
+        gc->setCurrentIndex(1);
+        QVERIFY(save->isEnabled());
+        if (const auto screenshot = qEnvironmentVariable("ZML_JVM_SCREENSHOT"); !screenshot.isEmpty()) {
+            QCoreApplication::processEvents();
+            QVERIFY(dialog->grab().save(screenshot));
+        }
+        save->click();
+        QCOMPARE(dialog->result(), int(QDialog::Accepted));
+        page.findChild<QPushButton *>("saveLaunchSettings")->click();
+        auto instance = chosen();
+        instance.readConfig();
+        instance.readJvmArgsConfig();
+        QCOMPARE(instance.selectedJvm, javaHome());
+        QCOMPARE(instance.selectedOnlineAccount, profile.uuid.toString(QUuid::Id128));
+        const auto tokens = instance.getJvmArgs().toArgs();
+        QVERIFY(tokens.contains("-Xms64M") && tokens.contains("-Xmx512M") && !tokens.contains("-Xmx2G"));
+        QVERIFY(tokens.contains("-XX:+UseG1GC"));
+        QVERIFY(tokens.contains("-Dfixture.value=Some path 中文"));
+        QCOMPARE(instance.jvmArguments.last().arguments, (QStringList{"--add-opens", "java.base/java.lang=ALL-UNNAMED"}));
+        const auto plan = instance.generateBootArg(profile);
+        QVERIFY(plan && plan->jvmArguments.contains("-Xmx512M"));
+        auto *versions = page.findChild<QComboBox *>("versionSelector");
+        versions->setCurrentIndex(versions->findData("base"));
+        auto *java = page.findChild<QComboBox *>("javaSelector");
+        QCOMPARE(java->currentText(), java->itemText(0));
+        versions->setCurrentIndex(versions->findData("child"));
+        QCOMPARE(java->currentText(), javaHome());
+    }
+
+    void settingsFailures() {
+        QVERIFY(QDir().mkpath(context->launcherConfig));
+        GraalVMPage graal(*context);
+        auto *toggle = graal.findChild<QCheckBox *>("useGraalVM");
+        QSignalSpy changed(&graal, &GraalVMPage::settingsChanged);
+        toggle->click();
+        QVERIFY(!toggle->isChecked() && !context->settings.useGraalVM);
+        QVERIFY(!graal.findChild<QLabel *>("graalVMSaveError")->isHidden());
+        QVERIFY(changed.isEmpty());
+        auto preferences = context->settings;
+        preferences.defaultLaunchMode = "jni";
+        QVERIFY(!context->saveLauncherSettings(preferences));
+        QVERIFY(context->requireInit);
+        QCOMPARE(context->settings.defaultLaunchMode, "process");
+        auto changedRoot = *minecraft;
+        changedRoot.launchMode = "jni";
+        preferences.defaultDirectory = changedRoot.dotMinecraftDirectory.absolutePath();
+        const auto runtimes = JvmScanner::scan({javaHome()});
+        QVERIFY(!runtimes.isEmpty());
+        QVERIFY(!context->saveLauncherSetup(preferences, runtimes, changedRoot));
+        QVERIFY(!QFileInfo::exists(context->dotMinecraftConfig));
+        QVERIFY(!QFileInfo::exists(context->javaConfig));
+        QCOMPARE(context->minecraftDirs.first().launchMode, "process");
+        QVERIFY(context->requireInit);
+        QVERIFY(QDir().mkpath(context->javaConfig));
+        QVERIFY(!context->saveLauncherSetup(preferences, runtimes, changedRoot));
+        QVERIFY(context->jvmList.isEmpty());
+        auto instance = chosen();
+        QVERIFY(QDir().mkpath(instance.jvmArgsConfigPath()));
+        QVERIFY(!instance.saveJvmArguments({JvmArgConfig{{"-Xmx4G"}}}));
+        QVERIFY(instance.jvmArguments.isEmpty());
+        instance.selectedOnlineAccount = QUuid::createUuid().toString(QUuid::Id128);
+        QVERIFY(instance.saveConfig());
+        HomePage page(*context, pageDownloads);
+        configurePage(page);
+        QCOMPARE(page.findChild<QComboBox *>("onlineAccountSelector")->currentIndex(), -1);
+        QVERIFY(!page.findChild<QPushButton *>("launchGame")->isEnabled());
+        const auto before = read(instance.config);
+        QVERIFY(QDir().mkpath(context->dotMinecraftConfig));
+        page.findChild<QComboBox *>("onlineAccountSelector")->setCurrentIndex(0);
+        page.findChild<QPushButton *>("saveLaunchSettings")->click();
+        QVERIFY(page.findChild<QLabel *>("launchSettingsStatus")->text().contains("无法保存"));
+        QCOMPARE(read(instance.config), before);
+        QCOMPARE(context->minecraftDirs.first().launchMode, "process");
+
+        const auto first = root->filePath("existing.json");
+        const auto next = root->filePath("new.json");
+        const auto last = root->filePath("other.json");
+        QVERIFY(write(first, "original"));
+        ConfigWriteBatch batch;
+        QVERIFY(batch.stage(first, "replacement"));
+        QVERIFY(batch.stage(next, "new"));
+        QVERIFY(batch.stage(last, "proposed"));
+        QVERIFY(write(last, "concurrent"));
+        QVERIFY(!batch.commit());
+        QCOMPARE(read(first), "original");
+        QVERIFY(!QFileInfo::exists(next));
+        QCOMPARE(read(last), "concurrent");
+        ArrayConfigManager<MicrosoftOnlineProfile> accounts(last, context->OnlineProfiles);
+        QVERIFY(!accounts.stage(batch));
+    }
+
     void settingsPersistence() {
         auto instance = chosen();
         instance.selectedOfflineAccount = profile.launchAccount()->uuid.toString(QUuid::Id128);
@@ -897,7 +1176,7 @@ private slots:
 
     void launchInstance_data() {
         QTest::addColumn<QString>("scenario");
-        for (const auto &scenario : {"existing", "install", "independent-install", "custom-install", "fabric-install", "online-unavailable", "download-failure", "cancel", "loader", "bad-mode", "corrupt"})
+        for (const auto &scenario : {"existing", "install", "independent-install", "custom-install", "fabric-install", "cancel-loader", "online-unavailable", "download-failure", "cancel", "cancel-early", "loader", "bad-mode", "corrupt"})
             QTest::newRow(scenario) << QString(scenario);
     }
     void launchInstance() {
@@ -908,6 +1187,11 @@ private slots:
         QSignalSpy done(&controller, &OfflineLaunchController::finished);
         QSignalSpy errors(&controller, &OfflineLaunchController::failed);
         QSignalSpy installed(&installer, &GameInstaller::installationFinished);
+        QSignalSpy resolved(&controller, &OfflineLaunchController::instanceResolved);
+        if (scenario == "cancel-early")
+            connect(&controller, &OfflineLaunchController::phaseChanged, this, [&](auto phase) {
+                if (phase == OfflineLaunchController::Phase::Resolving) controller.stop();
+            });
         QByteArray output;
         connect(&controller, &OfflineLaunchController::sendLog, this, [&](const QByteArray &bytes) { output += bytes; });
         auto instance = chosen();
@@ -937,7 +1221,13 @@ private slots:
             }
             QVERIFY(QFile::remove(minecraft->dotMinecraftDirectory.filePath("assets/indexes/offline.json")));
             if (scenario == "download-failure") downloads.responses.remove("https://fixture.test/client");
-            if (scenario == "fabric-install") {
+            if (scenario == "fabric-install" || scenario == "cancel-loader") {
+                if (scenario == "cancel-loader") {
+                    connect(&installer, &GameInstaller::installationTaskAdded, &controller,
+                            [&](const QString &, const DownloadTaskPtr &task) {
+                        if (task->urls().first().startsWith("https://meta.fabricmc.net/")) controller.stop();
+                    });
+                }
                 instance.requiredVersion.fabricVersion = "0.16.0";
                 const QByteArray libBytes = QByteArrayLiteral("fabric-dummy-lib");
                 const auto libSha1 = QString::fromLatin1(QCryptographicHash::hash(libBytes, QCryptographicHash::Sha1).toHex());
@@ -975,13 +1265,16 @@ private slots:
         const bool success = scenario == "existing" || scenario == "install" || scenario == "independent-install" || scenario == "fabric-install";
         if (success) QVERIFY2(errors.isEmpty(), qPrintable(errors.isEmpty() ? QString::fromUtf8(output) : errors.first().first().toString()));
         QCOMPARE(done.first().first().toInt(), success ? 0 : -1);
-        QCOMPARE(errors.count(), success || scenario == "cancel" ? 0 : 1);
+        QCOMPARE(errors.count(), success || scenario.startsWith("cancel") ? 0 : 1);
         QVERIFY(!controller.isBusy());
         if (success) QVERIFY(output.contains("AUTH_OK Notch"));
         else QVERIFY(!output.contains("AUTH_OK"));
-        if (!missing || scenario == "loader") QVERIFY(downloads.requests.isEmpty());
-        if (scenario == "fabric-install") {
-            QCOMPARE(installed.count(), 2);
+        if (!missing || scenario == "loader" || scenario == "cancel-early") QVERIFY(downloads.requests.isEmpty());
+        QCOMPARE(resolved.size(), success && missing ? 1 : 0);
+        if (scenario == "fabric-install" || scenario == "cancel-loader") {
+            QTRY_COMPARE_WITH_TIMEOUT(installed.count(), 2, 10000);
+            QCOMPARE(done.count(), 1);
+            QVERIFY(!controller.isBusy());
             QCOMPARE(installed.last().first().toString(), "[Managed]base-Fabric-0.16.0");
             const auto path = minecraft->dotMinecraftDirectory.filePath("versions/[Managed]base-Fabric-0.16.0");
             QVERIFY(QFileInfo::exists(QDir(path).filePath("[Managed]base-Fabric-0.16.0.json")));
@@ -1005,6 +1298,185 @@ private slots:
         }
         if (scenario == "download-failure") QVERIFY(!QFileInfo::exists(minecraft->dotMinecraftDirectory.filePath("versions/[Managed]base/[Managed]base.json")));
         if (scenario == "cancel") { QTest::qWait(100); QCOMPARE(done.count(), 1); }
+    }
+
+    void modpackImport() {
+        const auto game = minecraft->dotMinecraftDirectory;
+        const QDir base(game.filePath("versions/[Managed]base"));
+        QVERIFY(write(base.filePath("[Managed]base.json"), QJsonDocument(metadata).toJson()));
+        QVERIFY(write(base.filePath("[Managed]base.jar"), read(clientPath())));
+        QVERIFY(write(base.filePath("zml/version.json"), R"({"managed":true,"minecraftVersion":"base"})"));
+
+        const QString url = "https://cdn.modrinth.com/example.jar";
+        const QJsonObject mod{{"path", "mods/example.jar"}, {"fileSize", 3}, {"hashes", descriptor("mod")},
+                              {"downloads", QJsonArray{url}}};
+        const QJsonObject server{{"env", QJsonObject{{"client", "unsupported"}}}};
+        QJsonObject index{{"formatVersion", 1}, {"game", "minecraft"}, {"name", "Demo"},
+                          {"dependencies", QJsonObject{{"minecraft", "base"}}}, {"files", QJsonArray{mod, server}}};
+        const auto file = root->filePath("demo.mrpack");
+        for (const QString path : {"overrides/../escape", "overrides/zml/config.json", "client-overrides/C:/bad"}) {
+            QVERIFY(write(file, archiveFiles({{"modrinth.index.json", QJsonDocument(index).toJson()}, {path, "bad"}})));
+            QVERIFY(!Modpack::unpack(file, game));
+        }
+        QVERIFY(write(file, archiveFiles({{"modrinth.index.json", QJsonDocument(index).toJson()},
+            {"client-overrides/config/test", "client"}, {"overrides/config/test", "common"},
+            {"server-overrides/other", "server"}})));
+        LaunchDownloads downloads;
+        GameInstaller service(downloads, nullptr, false);
+        service.completedManifests.set();
+        InstanceManagementPage page(*context, service);
+        QSignalSpy changed(&page, &InstanceManagementPage::instancesChanged);
+        QSignalSpy tasks(&page, &InstanceManagementPage::taskAdded);
+        auto *button = page.findChild<QPushButton *>("importModpack");
+        QVERIFY(button && button->isEnabled());
+        const QDir target(game.filePath("instances/Demo"));
+        downloads.responses[url] = "bad";
+        page.importModpack(file, "Demo");
+        QTRY_VERIFY(button->isEnabled());
+        QCOMPARE(tasks.count(), 1);
+        QVERIFY(!target.exists());
+        QCOMPARE(changed.count(), 0);
+        downloads.responses[url] = "mod";
+        page.importModpack(file, "Demo");
+        QTRY_VERIFY(button->isEnabled());
+        QVERIFY2(changed.count() == 1, qPrintable(page.findChild<QLabel *>("instanceManagementStatus")->text()));
+        QCOMPARE(read(target.filePath("mods/example.jar")), "mod");
+        QCOMPARE(read(target.filePath("config/test")), "client");
+        QVERIFY(!target.exists("other"));
+        QVERIFY(target.exists("zml/config.json"));
+        QCOMPARE(DotMinecraft::open(game, *context)->selectedInstance, "Demo");
+        page.importModpack(file, "Demo");
+        QTRY_VERIFY(button->isEnabled());
+        QCOMPARE(tasks.count(), 2);
+        QCOMPARE(changed.count(), 1);
+    }
+
+    void installedMods() {
+        const auto instance = chosen();
+        const auto jar = [](QString id, QString name) {
+            const QJsonObject metadata{{"id", id}, {"name", name}, {"version", "1.2.3"}};
+            return archiveFiles({{"fabric.mod.json", QJsonDocument(metadata).toJson()}});
+        };
+        const auto game = instance.directory;
+        QVERIFY(write(game.filePath("mods/first.jar"), jar("zml_sample", "星空渲染")));
+        QVERIFY(write(game.filePath("mods/second.jar"), jar("demo_world", "World Tools")));
+        QVERIFY(write(game.filePath("zml/disabled-mods/map.jar"), jar("demo_maps", "地图扩展")));
+        QVERIFY(write(game.filePath("zml/disabled-mods/unknown.jar"), "unrecognized"));
+        QVERIFY(minecraft->selectInstance("child"));
+        GameInstaller service(pageDownloads, nullptr, false);
+        service.completedManifests.set();
+        TabManager tabs;
+        auto *page = new InstanceManagementPage(*context, service);
+        tabs.createTab("首页", new QWidget);
+        tabs.createTab("实例管理", page);
+        auto *resources = new ResourceDownloadPage(*context, pageDownloads, [](DownloadTaskPtr) {});
+        tabs.createTab("资源下载", resources);
+        connect(page, &InstanceManagementPage::downloadModsRequested, resources, [&](const QString &dir) {
+            if (resources->selectInstance(dir)) tabs.selectTab(resources);
+        });
+        MainWindow window(tabs);
+        window.show();
+        tabs.selectTab(page);
+        auto *sub = page->findChild<QTabWidget *>("managementTabs");
+        auto *table = page->findChild<QTableView *>("installedModsTable");
+        auto *search = page->findChild<QLineEdit *>("installedModsSearch");
+        auto *filter = page->findChild<QComboBox *>("installedModsFilter");
+        auto *widget = page->findChild<InstalledModsWidget *>();
+        auto *refresh = page->findChild<QPushButton *>("refreshInstalledMods");
+        auto *status = page->findChild<QLabel *>("installedModsStatus");
+        QVERIFY(sub && table && search && filter && widget && refresh && status);
+        QVERIFY(sub->isTabEnabled(1));
+        sub->setCurrentIndex(1);
+        QTRY_COMPARE(table->model()->rowCount(), 4);
+        QVERIFY(table->isEnabled());
+        if (const auto path = qEnvironmentVariable("ZML_MODS_SCREENSHOT"); !path.isEmpty())
+            QVERIFY(window.grab().save(path));
+        filter->setCurrentIndex(3);
+        QCOMPARE(table->model()->rowCount(), 1);
+        filter->setCurrentIndex(1);
+        QCOMPARE(table->model()->rowCount(), 2);
+        table->sortByColumn(InstalledModsModel::Name, Qt::DescendingOrder);
+        search->setText("ZML_SAMPLE");
+        QCOMPARE(table->model()->rowCount(), 1);
+        QCOMPARE(table->model()->index(0, InstalledModsModel::File).data().toString(), "first.jar");
+        table->selectRow(0);
+        page->findChild<QPushButton *>("disableMods")->click();
+        QTRY_VERIFY(refresh->isEnabled());
+        QVERIFY(game.exists("zml/disabled-mods/first.jar") && game.exists("mods/second.jar"));
+        QCOMPARE(table->model()->rowCount(), 0);
+        QVERIFY(!instance.mods.modIds().contains("zml_sample"));
+        filter->setCurrentIndex(2);
+        QCOMPARE(table->model()->rowCount(), 1);
+        table->selectRow(0);
+        table->setFocus();
+        QTest::keyClick(table, Qt::Key_Space);
+        QTRY_VERIFY(refresh->isEnabled());
+        QVERIFY(game.exists("mods/first.jar"));
+        filter->setCurrentIndex(1);
+        search->clear();
+        table->selectAll();
+        page->findChild<QPushButton *>("disableMods")->click();
+        QTRY_COMPARE(table->model()->rowCount(), 0);
+        filter->setCurrentIndex(2);
+        QCOMPARE(table->model()->rowCount(), 4);
+        search->setText("second.jar");
+        QVERIFY(table->model()->setData(table->model()->index(0, 0), Qt::Checked, Qt::CheckStateRole));
+        QTRY_VERIFY(refresh->isEnabled());
+        QVERIFY(game.exists("mods/second.jar") && !game.exists("mods/first.jar"));
+        search->clear();
+        filter->setCurrentIndex(0);
+
+        const auto imported = root->filePath("added.jar");
+        QVERIFY(write(imported, jar("added", "Added")));
+        QMimeData mime;
+        mime.setUrls({QUrl::fromLocalFile(imported)});
+        QDragEnterEvent enter(QPoint(10, 10), Qt::CopyAction, &mime, Qt::LeftButton, Qt::NoModifier);
+        QApplication::sendEvent(widget, &enter);
+        QVERIFY(enter.isAccepted());
+        const auto reply = [](QMessageBox::StandardButton choice) {
+            QTimer::singleShot(0, [choice] {
+                if (auto *box = qobject_cast<QMessageBox *>(QApplication::activeModalWidget()))
+                    box->button(choice)->click();
+            });
+        };
+        QTimer acceptImport;
+        connect(&acceptImport, &QTimer::timeout, this, [&] {
+            if (auto *box = qobject_cast<QMessageBox *>(QApplication::activeModalWidget())) {
+                acceptImport.stop();
+                box->button(QMessageBox::Ok)->click();
+            }
+        });
+        acceptImport.start(10);
+        QDropEvent drop({10, 10}, Qt::CopyAction, &mime, Qt::LeftButton, Qt::NoModifier);
+        QApplication::sendEvent(widget, &drop);
+        QVERIFY(drop.isAccepted());
+        QTRY_COMPARE(table->model()->rowCount(), 5);
+        QVERIFY(game.exists("mods/added.jar") && QFile::exists(imported));
+        search->setText("added");
+        table->selectRow(0);
+        auto *remove = page->findChild<QPushButton *>("uninstallMods");
+        QVERIFY(remove->isEnabled());
+        reply(QMessageBox::Cancel);
+        remove->click();
+        QVERIFY(game.exists("mods/added.jar"));
+        reply(QMessageBox::Ok);
+        remove->click();
+        QTRY_COMPARE(table->model()->rowCount(), 0);
+        QVERIFY(!game.exists("mods/added.jar") && QFile::exists(imported));
+        QSignalSpy request(page, &InstanceManagementPage::downloadModsRequested);
+        page->findChild<QPushButton *>("downloadMods")->click();
+        QCOMPARE(request.size(), 1);
+        QCOMPARE(request.first().first().toString(), game.absolutePath());
+        QVERIFY(!page->isVisible() && resources->isVisible());
+        auto *picker = resources->findChild<QComboBox *>("resourceInstancePicker");
+        QVERIFY(picker && picker->currentText().contains("child"));
+        tabs.selectTab(page);
+        page->newInstance();
+        QVERIFY(!sub->isTabEnabled(1));
+        QCOMPARE(sub->currentIndex(), 0);
+        QThreadPool::globalInstance()->waitForDone();
+        QCoreApplication::processEvents();
+        QCOMPARE(table->model()->rowCount(), 0);
     }
 
     void instanceManagement() {
@@ -1121,7 +1593,7 @@ private slots:
         optifine->setCurrentIndex(optifine->findData("optifine-old"));
         QTest::mouseClick(apply, Qt::LeftButton);
         QCOMPARE(changed.count(), 3);
-        QVERIFY(message->text().contains(QStringLiteral("尚未实现")));
+        QVERIFY(message->text().contains(QStringLiteral("可信的本地安装包")));
         QVERIFY(pageDownloads.requests.isEmpty());
         AppContext restored(context->launcherProfileDir);
         auto persisted = DotMinecraft::open(minecraft->dotMinecraftDirectory, restored);
@@ -1248,6 +1720,7 @@ private slots:
         auto instance = chosen();
         controller.start(*minecraft, instance, profile);
         QCOMPARE(controller.phase(), OfflineLaunchController::Phase::Preparing);
+        QVERIFY(!InstanceModLock::acquire(instance.directory));
         controller.start(*minecraft, instance, profile); // 重复启动不能创建第二个任务。
         instance.selectedJvm = "/missing";
         minecraft->instances.clear(); // 活动任务持有自己的实例和版本快照。
@@ -1258,6 +1731,7 @@ private slots:
         QVERIFY(output.contains("version=child"));
         QVERIFY(output.contains("stderr-marker"));
         QVERIFY(!controller.isBusy());
+        QVERIFY(InstanceModLock::acquire(instance.directory));
         auto arguments = metadata["arguments"].toObject();
         auto game = arguments["game"].toArray();
         game.replace(game.size() - 1, "wait");
@@ -1270,10 +1744,182 @@ private slots:
         output.clear();
         controller.start(*minecraft, instance, profile);
         QTRY_VERIFY_WITH_TIMEOUT(output.contains("READY"), 10000);
+        QVERIFY(!InstanceModLock::acquire(instance.directory));
         controller.stop();
         QTRY_COMPARE_WITH_TIMEOUT(done.count(), 2, 10000);
         QVERIFY(done.last().first().toInt() != 0);
         QVERIFY(!controller.isBusy());
+
+        QSignalSpy samples(&controller, &OfflineLaunchController::metricsUpdated);
+        QSignalSpy snapshots(&controller, &OfflineLaunchController::threadSnapshotReady);
+        QVERIFY(!controller.requestThreadSnapshot());
+        output.clear();
+        controller.start(*minecraft, instance, profile, OfflineLaunchController::Backend::Jni);
+        QTRY_VERIFY_WITH_TIMEOUT(output.contains("READY") && !samples.isEmpty(), 10000);
+        QVERIFY(controller.requestThreadSnapshot());
+        QTRY_COMPARE_WITH_TIMEOUT(snapshots.size(), 1, 5000);
+        QVERIFY(!snapshots.first().first().toJsonObject()["threads"].toArray().isEmpty());
+        controller.stop();
+        QTRY_COMPARE_WITH_TIMEOUT(done.count(), 3, 5000);
+        QVERIFY(output.contains("INTERRUPTED"));
+        QVERIFY(!controller.requestThreadSnapshot());
+    }
+
+    void refreshDuringPreparation() {
+        const auto original = verified;
+        authenticateFixture(true, {}, 62);
+        const auto expiring = std::exchange(verified, original);
+        QVERIFY(expiring.launchAccount());
+        OfflineLaunchController retry(*context), cancel(*context), fail(*context), invalid(*context);
+        QSignalSpy done(&retry, &OfflineLaunchController::finished);
+        QSignalSpy stopped(&cancel, &OfflineLaunchController::finished);
+        QSignalSpy failed(&fail, &OfflineLaunchController::failed);
+        QSignalSpy rejected(&invalid, &OfflineLaunchController::failed);
+        QSignalSpy refresh(&retry, &OfflineLaunchController::refreshRequired);
+        QByteArray output;
+        connect(&retry, &OfflineLaunchController::sendLog, this, [&](const QByteArray &bytes) { output += bytes; });
+        connect(&cancel, &OfflineLaunchController::refreshRequired, &cancel, &OfflineLaunchController::stop);
+        connect(&fail, &OfflineLaunchController::refreshRequired, &fail, [&] { fail.failRefresh("fixture denied"); });
+        connect(&invalid, &OfflineLaunchController::refreshRequired, &invalid, [&] {
+            MicrosoftOnlineProfile unavailable;
+            invalid.resumeAfterRefresh(unavailable);
+        });
+        // 四条刷新路径同时准备，各用一个运行目录，避免先触发实例互斥锁。
+        int index = 0;
+        for (auto *controller : {&retry, &cancel, &fail, &invalid}) {
+            auto instance = chosen();
+            instance.directory = QDir(root->filePath(QStringLiteral("refresh-%1").arg(++index)));
+            QVERIFY(instance.directory.mkpath("."));
+            controller->start(*minecraft, instance, expiring);
+            QCOMPARE(controller->phase(), OfflineLaunchController::Phase::Preparing);
+        }
+        // 模拟 GUI 忙于处理其它事件，直到令牌进入启动前 60 秒的刷新窗口。
+        QTest::qSleep(2100);
+        QTRY_COMPARE(refresh.count(), 1);
+        QCOMPARE(refresh.first().first().toUuid(), original.uuid);
+        QCOMPARE(retry.phase(), OfflineLaunchController::Phase::Refreshing);
+        QVERIFY(done.isEmpty());
+        QVERIFY(output.isEmpty());
+        QTRY_COMPARE(stopped.count(), 1);
+        QCOMPARE(stopped.first().first().toInt(), -1);
+        QTRY_COMPARE(failed.count(), 1);
+        QCOMPARE(failed.first().first().toString(), "fixture denied");
+        QTRY_COMPARE(rejected.count(), 1);
+        for (auto *controller : {&cancel, &fail, &invalid}) {
+            controller->resumeAfterRefresh(original);
+            QVERIFY(!controller->isBusy());
+        }
+        retry.resumeAfterRefresh(original);
+        retry.resumeAfterRefresh(original);
+        QTRY_COMPARE_WITH_TIMEOUT(done.count(), 1, 10000);
+        QCOMPARE(done.first().first().toInt(), 0);
+        QCOMPARE(output.count("AUTH_OK"), 1);
+        QCOMPARE(refresh.count(), 1);
+    }
+
+    void cancelOnlineLaunch() {
+        QTcpServer waiting;
+        QVERIFY(waiting.listen(QHostAddress::LocalHost, 0));
+        context->OnlineProfiles.first().invalidateSession();
+        HomePage page(*context, pageDownloads);
+        configurePage(page);
+        QPointer<MinecraftAuthSession> previous = page.findChild<MinecraftAuthSession *>();
+        MinecraftAuthEndpoints endpoints;
+        endpoints.msTokenUrl = QUrl(QString("http://127.0.0.1:%1/token").arg(waiting.serverPort()));
+        previous->setEndpoints(endpoints);
+        auto *launch = page.findChild<QPushButton *>("launchGame");
+        auto *stop = page.findChild<QPushButton *>("stopGame");
+        auto *controller = page.findChild<OfflineLaunchController *>();
+        QSignalSpy done(controller, &OfflineLaunchController::finished);
+        launch->click();
+        QTRY_VERIFY(waiting.hasPendingConnections());
+        QVERIFY(previous->isBusy());
+        QVERIFY(!launch->isEnabled());
+        QVERIFY(stop->isEnabled());
+        stop->click();
+        QTRY_VERIFY(previous.isNull());
+        QVERIFY(launch->isEnabled());
+        QVERIFY(!stop->isEnabled());
+        QVERIFY(!context->OnlineProfiles.first().launchAccount());
+        QVERIFY(!QFile::exists(context->launcherProfileDir.filePath("onlineProfiles.json")));
+        context->OnlineProfiles.first().refreshToken.clear();
+        launch->click();
+        QVERIFY(page.findChild<QLabel *>("launchError")->text().contains("重新登录"));
+        QVERIFY(done.isEmpty());
+        QVERIFY(pageDownloads.requests.isEmpty());
+    }
+
+    // keychain.py 只在临时 HOME 和独立 D-Bus 中使用模拟账号。
+    void accountKeychain() {
+        const auto mode = qEnvironmentVariable("ZML_ACCOUNT_KEYCHAIN");
+        if (mode != "isolated" && mode != "unavailable") QSKIP("Use the isolated keychain test harness");
+        QVERIFY(QFileInfo::exists(QDir::home().filePath("zml-test-home")));
+        const auto file = context->launcherProfileDir.filePath("onlineProfiles.json");
+        const auto id = profile.uuid.toString(QUuid::Id128);
+        auto defaults = context->settings;
+        defaults.defaultAccount = id;
+        QVERIFY(context->saveLauncherSettings(defaults));
+        QVERIFY(context->saveGameDirectories());
+        context->OnlineProfiles.first().invalidateSession();
+        context->OnlineProfiles.first().refreshToken = "test-refresh-before-restart";
+        if (mode == "unavailable") {
+            HomePage page(*context, pageDownloads);
+            configurePage(page);
+            QTcpServer server;
+            mockAuthentication(server, *page.findChild<MinecraftAuthSession *>(), true);
+            QSignalSpy done(page.findChild<OfflineLaunchController *>(), &OfflineLaunchController::finished);
+            page.findChild<QPushButton *>("launchGame")->click();
+            QTRY_VERIFY(page.findChild<QLabel *>("launchError")->text().contains("钥匙串"));
+            QVERIFY(!QFileInfo::exists(file));
+            QVERIFY(!context->OnlineProfiles.first().launchAccount());
+            QCOMPARE(context->OnlineProfiles.first().refreshToken, "test-refresh-before-restart");
+            QVERIFY(done.isEmpty());
+            return;
+        }
+        int saves = 0;
+        context->saveOnlineProfiles([&](bool ok, const QString &error) {
+            ++saves;
+            QVERIFY2(ok, qPrintable(error));
+        });
+        QTRY_COMPARE(saves, 1);
+        const auto bytes = read(file);
+        QVERIFY(bytes.contains("Notch"));
+        QVERIFY(!bytes.contains("refreshToken") && !bytes.contains("test-refresh-before-restart"));
+
+        AppContext restored(context->launcherProfileDir);
+        HomePage page(restored, pageDownloads);
+        configurePage(page);
+        QTcpServer server;
+        mockAuthentication(server, *page.findChild<MinecraftAuthSession *>(), true);
+        auto *launch = page.findChild<QPushButton *>("launchGame");
+        QTRY_VERIFY(launch->isEnabled());
+        QCOMPARE(restored.OnlineProfiles.size(), 1);
+        QCOMPARE(restored.OnlineProfiles.first().refreshToken, "test-refresh-before-restart");
+        QVERIFY(!restored.OnlineProfiles.first().launchAccount());
+        QCOMPARE(page.findChild<QComboBox *>("onlineAccountSelector")->currentData().toString(), id);
+        QSignalSpy done(page.findChild<OfflineLaunchController *>(), &OfflineLaunchController::finished);
+        launch->click();
+        QTRY_COMPARE_WITH_TIMEOUT(done.size(), 1, 10000);
+        QCOMPARE(done.first().first().toInt(), 0);
+        QVERIFY(restored.OnlineProfiles.first().launchAccount());
+        QVERIFY(!read(file).contains("ms-refresh-rotated") && !read(file).contains("mc-jwt-token"));
+        AppContext refreshed(context->launcherProfileDir);
+        QTRY_COMPARE(refreshed.OnlineProfiles.size(), 1);
+        QCOMPARE(refreshed.OnlineProfiles.first().refreshToken, "ms-refresh-rotated");
+        QVERIFY(!refreshed.OnlineProfiles.first().launchAccount());
+
+        page.findChild<QPushButton *>("removeMicrosoft")->click();
+        QTRY_VERIFY(page.findChild<QLabel *>("microsoftAuthStatus")->text().contains("已移除"));
+        QVERIFY(restored.OnlineProfiles.isEmpty());
+        QVERIFY(restored.settings.defaultAccount.isEmpty());
+        QVERIFY(!launch->isEnabled());
+        QCOMPARE(QJsonDocument::fromJson(read(file)).array().size(), 0);
+        // 保留测试元数据验证已清理测试钥匙串中的对应字段。
+        QVERIFY(write(file, bytes));
+        AppContext removed(context->launcherProfileDir);
+        QTRY_COMPARE(removed.OnlineProfiles.size(), 1);
+        QVERIFY(removed.OnlineProfiles.first().refreshToken.isEmpty());
+        QVERIFY(removed.settings.defaultAccount.isEmpty());
     }
 
     void cancelPreparation() {
@@ -1333,6 +1979,62 @@ private slots:
         QCOMPARE(bar.currentIndex(), 0);
     }
 
+    void runtimeMonitor() {
+        auto arguments = metadata["arguments"].toObject();
+        auto game = arguments["game"].toArray();
+        game.replace(game.size() - 1, "wait");
+        arguments.insert("game", game);
+        metadata.insert("arguments", arguments);
+        QVERIFY(saveMetadata());
+        context->initializeInstances(*minecraft);
+        auto instance = chosen();
+        instance.selectedJvm = javaHome();
+        HomePage page(*context, pageDownloads);
+        configurePage(page);
+        page.resize(1100, 700);
+        page.show();
+        auto *tabs = page.findChild<QTabBar *>("homeTabs");
+        auto *controller = page.findChild<OfflineLaunchController *>();
+        auto *capture = page.findChild<QPushButton *>("runtimeCapture");
+        auto *threads = page.findChild<QTreeWidget *>("runtimeThreads");
+        auto *frames = page.findChild<QPlainTextEdit *>("runtimeFrames");
+        auto *heap = page.findChild<QLabel *>("runtimeHeapUsed");
+        auto *search = page.findChild<QLineEdit *>("runtimeThreadSearch");
+        auto *status = page.findChild<QLabel *>("runtimeStatus");
+        QVERIFY(tabs && controller && capture && threads && frames && heap && search && status);
+        QCOMPARE(tabs->tabText(2), QStringLiteral("运行监控"));
+        QTest::mouseClick(tabs, Qt::LeftButton, Qt::NoModifier, tabs->tabRect(2).center());
+        QVERIFY(capture->isVisible() && !capture->isEnabled());
+        QSignalSpy samples(controller, &OfflineLaunchController::metricsUpdated);
+        controller->start(*minecraft, instance, profile, OfflineLaunchController::Backend::Jni);
+        QTRY_VERIFY_WITH_TIMEOUT(samples.size() >= 2 && capture->isEnabled(), 10000);
+        QVERIFY(heap->text() != "—");
+        QTest::mouseClick(capture, Qt::LeftButton);
+        QVERIFY(!capture->isEnabled());
+        QTRY_VERIFY_WITH_TIMEOUT(threads->topLevelItemCount() > 0 && capture->isEnabled(), 5000);
+        search->setText("ZML game main");
+        QVERIFY(frames->toPlainText().contains("OfflineFixture.main"));
+        search->clear();
+        tabs->setCurrentIndex(1);
+        tabs->setCurrentIndex(2);
+        QVERIFY(frames->toPlainText().contains("OfflineFixture.main"));
+        const auto screenshot = qEnvironmentVariable("ZML_MONITOR_SCREENSHOT");
+        if (!screenshot.isEmpty()) QVERIFY(page.grab().save(screenshot));
+        search->setText("no_matching_thread_name");
+        QVERIFY(frames->toPlainText().isEmpty());
+        search->clear();
+        controller->stop();
+        QTRY_VERIFY_WITH_TIMEOUT(!controller->isBusy(), 5000);
+        QVERIFY(!capture->isEnabled() && threads->topLevelItemCount() > 0);
+        controller->start(*minecraft, instance, profile);
+        QTRY_COMPARE_WITH_TIMEOUT(controller->phase(), OfflineLaunchController::Phase::Running, 5000);
+        QVERIFY(!capture->isEnabled() && threads->topLevelItemCount() == 0);
+        QVERIFY(status->text().contains("JNI"));
+        QCOMPARE(heap->text(), QStringLiteral("—"));
+        controller->stop();
+        QTRY_VERIFY_WITH_TIMEOUT(!controller->isBusy(), 5000);
+    }
+
     void homeLayout() {
         QVERIFY(minecraft->createInstanceFolder("收藏"));
         QVERIFY(minecraft->moveInstanceNode("child", "收藏"));
@@ -1354,9 +2056,9 @@ private slots:
         QVERIFY(button->geometry().top() > panel->geometry().bottom());
         QVERIFY(panel->height() > 250);
         QCOMPARE(tabs->shape(), QTabBar::RoundedSouth);
-        QCOMPARE(tabs->count(), 2);
+        QCOMPARE(tabs->count(), 3);
         QCOMPARE(tabs->tabText(0), QStringLiteral("下载管理"));
-        QCOMPARE(stack->count(), 2);
+        QCOMPARE(stack->count(), 3);
         QCOMPARE(stack->currentWidget(), list);
         QVERIFY(!button->isEnabled());
         auto *tree = page.findChild<QTreeWidget *>("instanceTree");
@@ -1413,6 +2115,106 @@ private slots:
         }
     }
 
+    void serverBookmarks() {
+        for (const QString &bad : {"", "http://example.com", "user@example.net", "a/b", "a..b", ".",
+                                  "a:0", "a:", "a:65536", "a:abc", "-host", "999.1.1.1", "a --flag",
+                                  "a\nx", "[::1]:70000", "[::1]bad", "[::1", "[]", "[127.0.0.1]", "[ ::1 ]"})
+            QVERIFY2(!ServerBookmark::normalizeAddress(bad), qPrintable(bad));
+        QCOMPARE(*ServerBookmark::normalizeAddress(" LocalHost "), "localhost");
+        QCOMPARE(*ServerBookmark::normalizeAddress("127.0.0.1:25565"), "127.0.0.1:25565");
+        QCOMPARE(*ServerBookmark::normalizeAddress("::1"), "[::1]");
+        QCOMPARE(*ServerBookmark::normalizeAddress("[2001:db8::1]:12345"), "[2001:db8::1]:12345");
+        QVERIFY(ServerBookmark::normalizeAddress("测试.example")->startsWith("xn--"));
+        ServerBookmarks bookmarks(context->launcherProfileDir);
+        QVERIFY(bookmarks.load());
+        QVERIFY(bookmarks.entries().isEmpty());
+        QVERIFY(bookmarks.save({{"测试", "Example.test:25565"}}));
+        QVERIFY(!bookmarks.save({{"测试", "example.test:25565"}, {"重复", "EXAMPLE.test:25565"}}));
+        QCOMPARE(bookmarks.entries().size(), 1);
+        ServerBookmarks restored(context->launcherProfileDir);
+        QVERIFY(restored.load());
+        QCOMPARE(restored.entries().first().address, "example.test:25565");
+        const auto path = context->launcherProfileDir.filePath("servers.json");
+        QVERIFY(write(path, R"([{"name":"ok","address":"example.test"},false])"));
+        QVERIFY(!restored.load());
+        QCOMPARE(restored.entries().first().address, "example.test:25565");
+        QVERIFY(write(path, "bad"));
+        QVERIFY(!restored.load());
+        QCOMPARE(restored.entries().size(), 1);
+        HomePage page(*context, pageDownloads);
+        configurePage(page);
+        page.findChild<QPushButton *>("openServers")->click();
+        auto *dialog = page.findChild<QDialog *>("serverDialog");
+        QVERIFY(dialog);
+        QVERIFY(!dialog->findChild<QPushButton *>("saveServer")->isEnabled());
+        QVERIFY(!dialog->findChild<QPushButton *>("joinServer")->isEnabled());
+        QCOMPARE(read(path), "bad");
+        auto instance = chosen();
+        instance.quickPlayMultiplayer = "example.test";
+        const auto plan = instance.generateBootArg(profile);
+        QVERIFY(!plan);
+        QVERIFY(plan.error().message.contains("快速加入"));
+    }
+
+    void quickPlay() {
+        auto game = metadata["arguments"].toObject()["game"].toArray();
+        const QJsonObject rule{{"action", "allow"}, {"features", QJsonObject{{"is_quick_play_multiplayer", true}}}};
+        game.append(QJsonObject{{"rules", QJsonArray{rule}}, {"value", QJsonArray{"--quickPlayMultiplayer", "${quickPlayMultiplayer}"}}});
+        metadata.insert("arguments", QJsonObject{{"game", game}});
+        QVERIFY(saveMetadata());
+        HomePage page(*context, pageDownloads);
+        configurePage(page);
+        page.findChild<QPushButton *>("openServers")->click();
+        auto *dialog = page.findChild<QDialog *>("serverDialog");
+        QVERIFY(dialog);
+        auto *name = dialog->findChild<QLineEdit *>("serverName");
+        auto *address = dialog->findChild<QLineEdit *>("serverAddress");
+        auto *join = dialog->findChild<QPushButton *>("joinServer");
+        QVERIFY(join->isEnabled());
+        name->setText("测试服务器");
+        address->setText("test.EXAMPLE:1234");
+        dialog->findChild<QPushButton *>("saveServer")->click();
+        QCOMPARE(dialog->findChild<QListWidget *>("serverList")->count(), 1);
+        QCOMPARE(address->text(), "test.example:1234");
+        dialog->findChild<QPushButton *>("newServer")->click();
+        name->setText("第二个");
+        address->setText("localhost");
+        dialog->findChild<QPushButton *>("saveServer")->click();
+        address->setText("[::1]:9000");
+        dialog->findChild<QPushButton *>("saveServer")->click();
+        ServerBookmarks stored(context->launcherProfileDir);
+        QVERIFY(stored.load());
+        QCOMPARE(stored.entries().size(), 2);
+        QCOMPARE(stored.entries().last().address, "[::1]:9000");
+        for (auto choice : {QMessageBox::No, QMessageBox::Yes}) {
+            QTimer::singleShot(0, dialog, [choice] {
+                auto *question = qobject_cast<QMessageBox *>(QApplication::activeModalWidget());
+                QVERIFY(question);
+                question->button(choice)->click();
+            });
+            dialog->findChild<QPushButton *>("removeServer")->click();
+            QVERIFY(stored.load());
+            QCOMPARE(stored.entries().size(), choice == QMessageBox::Yes ? 1 : 2);
+        }
+        QCOMPARE(address->text(), "test.example:1234");
+        if (qEnvironmentVariableIsSet("ZML_SERVER_SCREENSHOT"))
+            QVERIFY(dialog->grab().save(qEnvironmentVariable("ZML_SERVER_SCREENSHOT")));
+        auto *controller = page.findChild<OfflineLaunchController *>();
+        auto *logs = page.findChild<QPlainTextEdit *>("gameLog");
+        QSignalSpy done(controller, &OfflineLaunchController::finished);
+        join->click();
+        QTRY_COMPARE_WITH_TIMEOUT(done.count(), 1, 10000);
+        QCOMPARE(done.first().first().toInt(), 0);
+        QVERIFY(logs->toPlainText().contains("JOIN=test.example:1234"));
+        page.findChild<QPushButton *>("launchGame")->click();
+        QTRY_COMPARE_WITH_TIMEOUT(done.count(), 2, 10000);
+        QCOMPARE(done.last().first().toInt(), 0);
+        QVERIFY(!logs->toPlainText().contains("JOIN="));
+        QVERIFY(!read(chosen().config).contains("test.example"));
+        QVERIFY(!QFileInfo::exists(chosen().directory.filePath("servers.dat")));
+        QVERIFY(pageDownloads.requests.isEmpty());
+    }
+
     void uiLaunch() {
         HomePage page(*context, pageDownloads);
         page.resize(1100, 700);
@@ -1444,6 +2246,79 @@ private slots:
         auto *directory = page.findChild<QLineEdit *>("gameDirectory");
         directory->setText(root->filePath("not-loaded"));
         QVERIFY(!button->isEnabled());
+    }
+
+    void launchDiagnostics() {
+        LaunchDownloads downloads;
+        const QString url = "https://fixture.test/repair-base.jar";
+        const auto client = read(clientPath());
+        auto file = descriptor(client);
+        file.insert("url", url);
+        metadata.insert("downloads", QJsonObject{{"client", file}});
+        QVERIFY(saveMetadata());
+        const auto child = minecraft->dotMinecraftDirectory.filePath("versions/child/child.json");
+        const auto original = read(child);
+        HomePage page(*context, downloads);
+        page.resize(1100, 700);
+        page.show();
+        configurePage(page);
+        QVERIFY(QFile::remove(clientPath()));
+        auto *controller = page.findChild<OfflineLaunchController *>();
+        auto *launch = page.findChild<QPushButton *>("launchGame");
+        auto *diagnose = page.findChild<QPushButton *>("openDiagnostics");
+        QSignalSpy done(controller, &OfflineLaunchController::finished);
+        launch->click();
+        QTRY_COMPARE(done.count(), 1);
+        controller->sendLog("access_token=fixture-secret java.lang.OutOfMemory");
+        controller->sendLog("Error: Java heap space\norg.example.Incompatible mods found");
+        page.findChild<QLineEdit *>("gameLogFilter")->setText("nothing-visible");
+        for (int attempt = 0; attempt < 3; ++attempt) {
+            diagnose->click();
+            QPointer<QDialog> dialog = page.findChild<QDialog *>("launchDiagnosticsDialog");
+            QVERIFY(dialog);
+            auto *report = dialog->findChild<QPlainTextEdit *>("diagnosticReport");
+            auto *check = dialog->findChild<QPushButton *>("checkVersionFiles");
+            auto *repair = dialog->findChild<QPushButton *>("repairVersionFiles");
+            QVERIFY(report->toPlainText().contains("内存耗尽"));
+            QVERIFY(report->toPlainText().contains("模组冲突"));
+            QVERIFY(report->toPlainText().contains("返回码    -1"));
+            QVERIFY(!report->toPlainText().contains("fixture-secret"));
+            QVERIFY(!report->toPlainText().contains("mc-jwt-token"));
+            QVERIFY(!repair->isEnabled());
+            check->click();
+            QTRY_VERIFY(check->isEnabled());
+            QCOMPARE(downloads.requests.size(), attempt);
+            if (attempt == 2) {
+                QVERIFY(!repair->isEnabled());
+                QVERIFY(report->toPlainText().contains("未发现缺失"));
+                dialog->close();
+                break;
+            }
+            QVERIFY2(repair->isEnabled(), qPrintable(report->toPlainText()));
+            QVERIFY(report->toPlainText().contains("versions/base/base.jar"));
+            if (attempt == 0 && qEnvironmentVariableIsSet("ZML_DIAGNOSTICS_SCREENSHOT"))
+                QVERIFY(dialog->grab().save(qEnvironmentVariable("ZML_DIAGNOSTICS_SCREENSHOT")));
+            downloads.responses[url] = attempt ? client : QByteArray("corrupt");
+            QTimer::singleShot(0, dialog, [] {
+                auto *question = qobject_cast<QMessageBox *>(QApplication::activeModalWidget());
+                QVERIFY(question);
+                question->button(QMessageBox::Yes)->click();
+            });
+            repair->click();
+            QVERIFY(!launch->isEnabled());
+            QTRY_VERIFY(dialog.isNull());
+            QTRY_VERIFY_WITH_TIMEOUT(launch->isEnabled(), 10000);
+            QCOMPARE(downloads.requests.last(), url);
+            QCOMPARE(read(child), original);
+            if (!attempt) {
+                QVERIFY(!QFile::exists(clientPath()));
+                QVERIFY(page.findChild<QLabel *>("launchStatus")->text().contains("失败"));
+            } else QCOMPARE(read(clientPath()), client);
+        }
+        launch->click();
+        QTRY_COMPARE_WITH_TIMEOUT(done.count(), 2, 10000);
+        QCOMPARE(done.last().first().toInt(), 0);
+        QCOMPARE(downloads.requests.size(), 2);
     }
 
     void uiMissingFiles() {
@@ -1557,15 +2432,281 @@ private slots:
         QVERIFY(top);
         const auto buttons = top->findChildren<QToolButton *>(QString{}, Qt::FindDirectChildrenOnly);
         QCOMPARE(buttons.size(), 2);
+        QCOMPARE(buttons.first()->accessibleName(), "最小化");
+        QCOMPARE(buttons.last()->accessibleName(), "关闭");
+        const auto minimizeIcon = buttons.first()->icon().pixmap(16, 16);
+        const auto closeIcon = buttons.last()->icon().pixmap(16, 16);
+        QVERIFY(!minimizeIcon.isNull() && !closeIcon.isNull());
+        QVERIFY(minimizeIcon.toImage() != closeIcon.toImage());
         QTest::mouseClick(buttons.first(), Qt::LeftButton);
         QVERIFY(window.isMinimized());
         window.showNormal();
         QTest::qWait(20);
-        // offscreen 只能检查拖动入口不崩溃，实际系统移动需桌面环境验证。
+        // offscreen 没有窗口管理器，检查手动拖动路径。
+        const auto beforeDrag = window.pos();
         QTest::mousePress(top, Qt::LeftButton, Qt::NoModifier, QPoint(700, 24));
+        const QPoint delta(22, 12);
+        const QPoint next = QPoint(700, 24) + delta;
+        QMouseEvent move(QEvent::MouseMove, next, top->mapToGlobal(next), Qt::NoButton, Qt::LeftButton, Qt::NoModifier);
+        QApplication::sendEvent(top, &move);
         QTest::mouseRelease(top, Qt::LeftButton, Qt::NoModifier, QPoint(700, 24));
+        if (QGuiApplication::platformName() == "offscreen") QCOMPARE(window.pos(), beforeDrag + delta);
         QTest::mouseClick(buttons.last(), Qt::LeftButton);
         QVERIFY(!window.isVisible());
+    }
+
+    void nativeImageModes() {
+        context->settings.scanJavaOnStartup = false;
+        TabManager tabs;
+        auto *page = new HomePage(*context, pageDownloads);
+        configurePage(*page);
+        auto *graal = new GraalVMPage(*context);
+        connect(graal, &GraalVMPage::settingsChanged, page, &HomePage::refreshLaunchOptions);
+        tabs.createTab("首页", page);
+        tabs.createTab("实例管理", new QWidget);
+        tabs.createTab("GraalVM", graal);
+        for (const auto &label : {"下载预览", "实例树预览", "资源下载", "依赖预览", "助手"})
+            tabs.createTab(label, new QWidget);
+        MainWindow window(tabs);
+        window.show();
+        auto *tabBar = window.findChild<QTabBar *>("launcherTabs");
+        auto *box = page->findChild<QComboBox *>("backendSelector");
+        auto *java = page->findChild<QComboBox *>("javaSelector");
+        auto *launch = page->findChild<QPushButton *>("launchGame");
+        auto *toggle = graal->findChild<QCheckBox *>("useGraalVM");
+        QVERIFY(tabBar && box && java && launch && toggle);
+        QCOMPARE(box->count(), 2);
+        QCOMPARE(box->itemData(0).toString(), "process");
+        QCOMPARE(box->itemData(1).toString(), "jni");
+        page->openLauncherSettings();
+        auto *defaults = page->findChild<QComboBox *>("defaultLaunchMode");
+        QVERIFY(defaults);
+        QCOMPARE(defaults->count(), box->count());
+        for (int i = 0; i < box->count(); ++i)
+            QCOMPARE(defaults->itemData(i), box->itemData(i));
+        page->findChild<QDialog *>("launcherSettingsDialog")->reject();
+        QVERIFY(!page->findChild<QCheckBox *>("useGraalVM"));
+        QCOMPARE(graal->findChildren<QAbstractButton *>().size(), 1);
+        QVERIFY(graal->findChildren<QComboBox *>().isEmpty());
+        QVERIFY(!toggle->isChecked());
+        java->setEditText({});
+        QVERIFY(!launch->isEnabled());
+        box->setCurrentIndex(1);
+        page->findChild<QPushButton *>("saveLaunchSettings")->click();
+        QCOMPARE(context->minecraftDirs.first().launchMode, "jni");
+        QTest::mouseClick(tabBar, Qt::LeftButton, Qt::NoModifier, tabBar->tabRect(2).center());
+        QVERIFY(graal->isVisible() && toggle->isVisible());
+        QTest::mouseClick(toggle, Qt::LeftButton);
+        QVERIFY(toggle->isChecked() && context->settings.useGraalVM);
+        QVERIFY(context->requireInit);
+        QVERIFY(launch->isEnabled());
+        QCOMPARE(box->currentIndex(), 1);
+        for (auto *line : graal->findChildren<QLabel *>()) {
+            if (line->isVisible()) QVERIFY2(line->height() >= line->heightForWidth(line->width()), qPrintable(line->text()));
+        }
+        const auto screenshot = qEnvironmentVariable("ZML_NATIVE_SCREENSHOT");
+        if (!screenshot.isEmpty()) {
+            QCoreApplication::processEvents();
+            QVERIFY(window.grab().save(screenshot));
+        }
+        AppContext restored(context->launcherProfileDir);
+        QVERIFY(restored.settings.useGraalVM && restored.requireInit);
+        QCOMPARE(restored.settings.defaultLaunchMode, "process");
+        QCOMPARE(restored.minecraftDirs.first().launchMode, "jni");
+        GraalVMPage reopened(restored);
+        QVERIFY(reopened.findChild<QCheckBox *>("useGraalVM")->isChecked());
+        toggle->click();
+        QVERIFY(!launch->isEnabled());
+        QVERIFY(!AppContext(context->launcherProfileDir).settings.useGraalVM);
+        QTest::mouseClick(tabBar, Qt::LeftButton, Qt::NoModifier, tabBar->tabRect(0).center());
+        QVERIFY(page->isVisible());
+
+        // 旧配置保留原本的进程类型，不能再把首次/后续写回选单。
+        auto bad = context->settings;
+        bad.defaultLaunchMode = "native-process-build";
+        QVERIFY(!context->saveLauncherSettings(bad));
+        QVERIFY(write(context->launcherConfig, R"({"defaultLaunchMode":"native-process-build"})"));
+        context->minecraftDirs.first().launchMode = "native-jni";
+        QVERIFY(context->saveGameDirectories());
+        AppContext legacy(context->launcherProfileDir);
+        QCOMPARE(legacy.settings.defaultLaunchMode, "process");
+        QCOMPARE(legacy.minecraftDirs.first().launchMode, "jni");
+        QVERIFY(!legacy.settings.useGraalVM);
+    }
+
+    void nativeImageErrors() {
+        using Mode = OfflineLaunchController::Backend;
+        OfflineLaunchController controller(*context);
+        QSignalSpy done(&controller, &OfflineLaunchController::finished);
+        QSignalSpy errors(&controller, &OfflineLaunchController::failed);
+        auto instance = chosen();
+        instance.selectedJvm.clear();
+        context->settings.useGraalVM = true;
+        context->settings.scanJavaOnStartup = false;
+        context->jvmList.clear();
+        for (const auto mode : {Mode::Jni, Mode::Process}) {
+            controller.start(*minecraft, instance, profile, mode);
+            QTRY_COMPARE_WITH_TIMEOUT(done.size(), 1, 10000);
+            QCOMPARE(done.takeFirst().first().toInt(), -1);
+            QCOMPARE(errors.size(), 1);
+            const auto message = errors.takeFirst().first().toString();
+            QVERIFY2(message.contains("GraalVM") && message.contains("native-image"), qPrintable(message));
+            QVERIFY(!controller.isBusy());
+        }
+        controller.start(*minecraft, instance, OfflineProfile{}, Mode::Process);
+        QCOMPARE(done.size(), 1);
+        QCOMPARE(errors.size(), 1);
+        QVERIFY(!errors.first().first().toString().contains("GraalVM"));
+    }
+
+    void nativeImageRoundTrip_data() {
+        QTest::addColumn<QString>("mode");
+        QTest::newRow("external") << QString("process");
+        QTest::newRow("embedded") << QString("jni");
+    }
+
+    void nativeImageRoundTrip() {
+        QFETCH(QString, mode);
+        const auto graal = qEnvironmentVariable("ZML_GRAALVM_HOME");
+        if (graal.isEmpty()) QSKIP("Set ZML_GRAALVM_HOME to run the Native Image integration test");
+        QVERIFY(!JvmScanner::nativeImageBuilder(QDir(graal)).isEmpty());
+        context->jvmList = JvmScanner::scan({javaHome(), graal});
+        context->settings.scanJavaOnStartup = false;
+        context->settings.preferredJava = javaHome();
+        auto instance = chosen();
+        const JvmArgConfig reflect{{"-Dzml.reflect=OfflineFixture$DynamicFeature"}};
+        QVERIFY(instance.saveJvmArguments({JvmArgConfig{{"-Dzml.probe=training"}}, reflect}));
+        HomePage page(*context, pageDownloads);
+        configurePage(page);
+        GraalVMPage graalPage(*context);
+        connect(&graalPage, &GraalVMPage::settingsChanged, &page, &HomePage::refreshLaunchOptions);
+        auto *toggle = graalPage.findChild<QCheckBox *>("useGraalVM");
+        auto *selector = page.findChild<QComboBox *>("backendSelector");
+        auto *launch = page.findChild<QPushButton *>("launchGame");
+        auto *java = page.findChild<QComboBox *>("javaSelector");
+        toggle->click();
+        selector->setCurrentIndex(selector->findData(mode));
+        QVERIFY(context->settings.useGraalVM && launch->isEnabled());
+        auto &controller = *page.findChild<OfflineLaunchController *>();
+        QSignalSpy done(&controller, &OfflineLaunchController::finished);
+        QSignalSpy errors(&controller, &OfflineLaunchController::failed);
+        QByteArray output;
+        connect(&controller, &OfflineLaunchController::sendLog, this, [&](const QByteArray &bytes) { output += bytes; });
+        connect(&controller, &OfflineLaunchController::failed, this, [&](const QString &message, const QString &path) {
+            output += (message + path).toUtf8();
+        });
+        bool building = false;
+        connect(&controller, &OfflineLaunchController::phaseChanged, this, [&](OfflineLaunchController::Phase phase) {
+            if (phase == OfflineLaunchController::Phase::Building) building = true;
+        });
+        launch->click();
+        QVERIFY(!launch->isEnabled());
+        QTRY_COMPARE_WITH_TIMEOUT(done.size(), 1, 480000);
+        QVERIFY2(done.takeFirst().first().toInt() == 0, output.constData());
+        QVERIFY2(building && errors.isEmpty(), output.constData());
+        QVERIFY(output.contains("image=jvm") && output.contains("probe=training") && output.contains("REFLECTION_OK"));
+        QVERIFY(!output.contains("mc-jwt-token"));
+        QCOMPARE(context->minecraftDirs.first().launchMode, mode);
+        QCOMPARE(QJsonDocument::fromJson(read(instance.config)).object()["selectedJvm"].toString(), javaHome());
+        QVERIFY(context->settings.useGraalVM);
+        QVERIFY(page.findChild<QLabel *>("launchStatus")->text().contains("自动复用"));
+        const auto trained = output;
+        const QDir images(context->launcherProfileDir.filePath("native-images"));
+        const auto keys = images.entryList(QDir::Dirs | QDir::NoDotAndDotDot);
+        QCOMPARE(keys.size(), 1);
+        const QDir cache(images.filePath(keys.first() + (mode == "jni" ? "/shared" : "/process")));
+        const auto manifest = read(cache.filePath("current.json"));
+        const auto generation = QJsonDocument::fromJson(manifest).object()["directory"].toString();
+        QVERIFY(generation.startsWith("image-"));
+        const QDir entry(cache.filePath(generation));
+        const auto paths = read(entry.filePath("classpath.args"));
+        QVERIFY(paths.contains("base.jar"));
+        for (const auto &secret : {"mc-jwt-token", "--accessToken", "Notch", "zml.probe", "zml/natives/"}) {
+            QVERIFY(!paths.contains(secret));
+            QVERIFY(!manifest.contains(secret));
+        }
+
+        // 修改模组会自动触发采集。取消编译不得丢失原有镜像。
+        QVERIFY(write(instance.directory.filePath("mods/changed.jar"), "changed"));
+        output.clear();
+        launch->click();
+        QTRY_COMPARE_WITH_TIMEOUT(controller.phase(), OfflineLaunchController::Phase::Building, 15000);
+        QVERIFY(output.contains("模组") && output.contains("image=jvm"));
+        QTest::qWait(350);
+        page.findChild<QPushButton *>("stopGame")->click();
+        QTRY_COMPARE_WITH_TIMEOUT(done.size(), 1, 10000);
+        QCOMPARE(done.takeFirst().first().toInt(), -1);
+        QCOMPARE(read(cache.filePath("current.json")), manifest);
+        QCOMPARE(cache.entryList({"image-*"}, QDir::Dirs), QStringList{generation});
+        QVERIFY(QFile::remove(instance.directory.filePath("mods/changed.jar")));
+
+        output.clear();
+        building = false;
+        context->settings.preferredJava.clear();
+        context->jvmList.clear();
+        QVERIFY(instance.saveJvmArguments({JvmArgConfig{{"-Dzml.probe=原生 启动"}}, JvmArgConfig{{"-XX:InvalidForHotspot"}}, reflect}));
+        page.reloadDirectory(minecraft->dotMinecraftDirectory.absolutePath());
+        java->setEditText({});
+        QCOMPARE(selector->currentData().toString(), mode);
+        QVERIFY(launch->isEnabled());
+        launch->click();
+        QTRY_COMPARE_WITH_TIMEOUT(done.size(), 1, 20000);
+        QVERIFY2(done.takeFirst().first().toInt() == 0, output.constData());
+        QVERIFY2(!building && errors.isEmpty(), output.constData());
+        QVERIFY2(output.contains("image=runtime") && output.contains("probe=原生 启动"), output.constData());
+        QVERIFY(output.contains("AUTH_OK Notch") && output.contains("stderr-marker") && output.contains("REFLECTION_OK"));
+        const auto natives = QString::fromUtf8(output).split('\n').filter("natives=");
+        QCOMPARE(natives.size(), 1);
+        QVERIFY(natives.first().contains("zml/natives/launch-"));
+        QVERIFY(!trained.contains(natives.first().trimmed().toUtf8()));
+
+        // 同一个实例的可执行文件和共享库不能交叉复用。
+        selector->setCurrentIndex(selector->findData(mode == "jni" ? "process" : "jni"));
+        launch->click();
+        QTRY_COMPARE_WITH_TIMEOUT(done.size(), 1, 10000);
+        QCOMPARE(done.takeFirst().first().toInt(), -1);
+        QCOMPARE(errors.size(), 1);
+        QVERIFY(errors.takeFirst().first().toString().contains("还没有可用的原生镜像"));
+        selector->setCurrentIndex(selector->findData(mode));
+
+        // 占用时必须保留已有产物，不能并发启动或构建。
+        QLockFile lock(cache.filePath("image.lock"));
+        QVERIFY(lock.tryLock());
+        launch->click();
+        QTRY_COMPARE_WITH_TIMEOUT(done.size(), 1, 10000);
+        QCOMPARE(done.takeFirst().first().toInt(), -1);
+        QCOMPARE(errors.size(), 1);
+        QVERIFY(errors.takeFirst().first().toString().contains("锁定"));
+        lock.unlock();
+        QCOMPARE(read(cache.filePath("current.json")), manifest);
+
+        // 即使原生文件损坏，也由同一个启动按钮完成重建和后续复用。
+        const auto binaries = entry.entryList({"game", "game.exe", "game.so", "game.dll"}, QDir::Files);
+        QCOMPARE(binaries.size(), 1);
+        QVERIFY(write(entry.filePath(binaries.first()), "damaged"));
+        QVERIFY(instance.saveJvmArguments({reflect}));
+        page.reloadDirectory(minecraft->dotMinecraftDirectory.absolutePath());
+        java->setEditText(graal);
+        output.clear();
+        launch->click();
+        QTRY_COMPARE_WITH_TIMEOUT(done.size(), 1, 480000);
+        QVERIFY2(done.takeFirst().first().toInt() == 0, output.constData());
+        QVERIFY(output.contains("校验失败") && output.contains("image=jvm") && building);
+        QVERIFY(read(cache.filePath("current.json")) != manifest && !entry.exists());
+        output.clear();
+        building = false;
+        launch->click();
+        QTRY_COMPARE_WITH_TIMEOUT(done.size(), 1, 20000);
+        QVERIFY2(done.takeFirst().first().toInt() == 0, output.constData());
+        QVERIFY(!building && output.contains("image=runtime"));
+        toggle->click();
+        java->setEditText(javaHome());
+        output.clear();
+        launch->click();
+        QTRY_COMPARE_WITH_TIMEOUT(done.size(), 1, 20000);
+        QVERIFY2(done.takeFirst().first().toInt() == 0, output.constData());
+        QVERIFY(!building && output.contains("image=jvm") && errors.isEmpty());
+        QVERIFY(!controller.isBusy());
     }
 
     void jniLaunch() {
@@ -1582,12 +2723,20 @@ private slots:
         QVERIFY(output.contains("AUTH_OK Notch"));
         minecraft->launchInstance(chosen(), profile, controller, installer);
         QTRY_COMPARE_WITH_TIMEOUT(done.count(), 2, 15000);
-        QCOMPARE(done.last().first().toInt(), -1);
-        QVERIFY(output.contains("Only one JVM creation attempt"));
+        QCOMPARE(done.last().first().toInt(), 0);
+        QCOMPARE(output.count("AUTH_OK Notch"), 2);
         QVERIFY(!controller.isBusy());
     }
 
 };
 
-QTEST_MAIN(OfflineTest)
+int main(int argc, char *argv[]) {
+    if (NativeImageGameRunner::isHost(argc, argv))
+        return NativeImageGameRunner::runHost(argc, argv);
+    if (JniProcessGameRunner::isHost(argc, argv))
+        return JniProcessGameRunner::runHost(argc, argv);
+    QApplication app(argc, argv);
+    OfflineTest test;
+    return QTest::qExec(&test, argc, argv);
+}
 #include "OfflineTest.moc"

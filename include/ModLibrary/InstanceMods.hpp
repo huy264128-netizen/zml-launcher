@@ -1,12 +1,22 @@
 #pragma once
 
+#include "File/HardLink.hpp"
 #include <QDir>
 #include <QFuture>
 #include <QList>
 #include <QSet>
-#include <QString>
 #include <QStringList>
+#include <functional>
 #include <memory>
+#include <optional>
+
+enum class ModScope { Enabled, Disabled, All };
+
+[[nodiscard]] inline QDir instanceModDirectory(const QDir &instance,
+                                               bool enabled) {
+  return QDir(
+      instance.absoluteFilePath(enabled ? "mods" : "zml/disabled-mods"));
+}
 
 // 单个已安装模组文件的检测记录，持久化到 <实例目录>/zml/mods.json。
 struct InstalledModRecord {
@@ -21,36 +31,57 @@ struct InstalledModRecord {
   QString projectId;
   QString releaseId;
   QString libraryEntry;
+  bool enabled = true;
 
+  // 仅运行时使用。操作前复核，防止按旧列表操作同名替换文件。
+  std::optional<FileIdentity> identity;
   bool operator==(const InstalledModRecord &) const = default;
 };
 
-// 单个实例的已安装模组运行时索引。副本共享扫描结果与后续增删状态。
+// 同一进程内，一个实例的启动、安装和批量修改互斥。最后一个持有者释放后可再次申请。
+class InstanceModLock {
+public:
+  using Ptr = std::shared_ptr<const InstanceModLock>;
+  static std::expected<Ptr, QString> acquire(const QDir &instance);
+  [[nodiscard]] bool covers(const QDir &instance) const;
+
+private:
+  explicit InstanceModLock(QString key) : key(std::move(key)) {}
+  QString key;
+};
+
+// 同一实例的各页面共享扫描结果。查询和修改会等待扫描完成，应在后台调用。
 class InstanceModIndex {
 public:
-  // 以 instanceDirectory/mods 为扫描目录，configFilePath 为持久化 JSON 路径
-  // （默认 instanceDirectory/zml/mods.json）。扫描不创建 mods/ 目录。
+  // 扫描 mods/ 和 zml/disabled-mods/，不创建这两个目录。
   void initialize(const QDir &instanceDirectory,
                   const QString &configFilePath = {});
-  // 外部程序增删 mods/ 文件后，触发增量重扫并同步到磁盘记录。
   void rebuild();
   [[nodiscard]] bool isInitialized() const { return static_cast<bool>(state); }
   [[nodiscard]] QFuture<void> ready() const;
+  [[nodiscard]] QString error() const;
+  [[nodiscard]] bool isFor(const QDir &directory) const;
 
-  // 以下查询均会等待当前扫描完成。
-  [[nodiscard]] QList<InstalledModRecord> records() const;
-  [[nodiscard]] QSet<QString> modIds() const;
+  // 依赖解析和助手默认只看启用项，管理界面显式请求 All。
   [[nodiscard]] QList<InstalledModRecord>
-  findByModId(const QString &modId) const;
+  records(ModScope scope = ModScope::Enabled) const;
+  [[nodiscard]] QSet<QString> modIds(ModScope scope = ModScope::Enabled) const;
   [[nodiscard]] QList<InstalledModRecord>
-  findByProject(const QString &sourceId, const QString &projectId) const;
+  findByModId(const QString &modId, ModScope scope = ModScope::Enabled) const;
+  [[nodiscard]] QList<InstalledModRecord>
+  findByProject(const QString &sourceId, const QString &projectId,
+                ModScope scope = ModScope::Enabled) const;
 
-  // 更新或新增一条模组记录并持久化到 mods.json。
-  void upsert(InstalledModRecord record) const;
-  // 按文件名移除记录并持久化到 mods.json。
-  void removeByFileName(const QString &fileName) const;
+  // 文件操作成功后更新内存。持久化失败时返回错误，下一次扫描重试写入。
+  std::expected<void, QString> upsert(InstalledModRecord record,
+                                      bool moved = false) const;
+  std::expected<void, QString> removeByFileName(const QString &fileName,
+                                                bool enabled = true) const;
 
 private:
+  friend class InstanceModManager;
+  std::expected<void, QString>
+  batch(const std::function<void(InstanceModIndex)> &edit) const;
   struct Table;
   struct State;
   std::shared_ptr<State> state;

@@ -164,7 +164,7 @@ ModLibrary::install(const ModRef &ref, const ModFile &file,
                            existing.filesystemFilePath());
     if (!same || !*same) {
       if (reuseByHash && !file.hashes.isEmpty() && checkFile(target, file))
-        return InstallResult{{}, Status::AlreadyPresent};
+        return InstallResult{{}, Status::AlreadyPresent, file.fileName};
       return std::unexpected(
           QStringLiteral("Mod target already occupied: %1").arg(target));
     }
@@ -176,7 +176,7 @@ ModLibrary::install(const ModRef &ref, const ModFile &file,
         if (local.absolutePath() == targetDirectory.absolutePath() &&
             local.suffix().compare("jar", Qt::CaseInsensitive) == 0 &&
             checkFile(path, file))
-          return InstallResult{{}, Status::AlreadyPresent};
+          return InstallResult{{}, Status::AlreadyPresent, local.fileName()};
       }
   }
   QString inputPath = downloadedPath;
@@ -272,6 +272,76 @@ ModLibrary::uninstall(const QString &entryName,
     return std::unexpected(cleanup.error());
   else if (*cleanup)
     index.forget(stored);
+  return {};
+}
+
+Result<QString> ModLibrary::linkedEntry(const QString &path,
+                                        const QString &claimed) const {
+  const QFileInfo target(path);
+  const QFileInfo storage(library.path());
+  if (!validTarget(target.dir(), library) || !target.isFile() ||
+      target.isSymLink() || target.isJunction() || storage.isSymLink() ||
+      storage.isJunction())
+    return std::unexpected(
+        QStringLiteral("模组或共享库路径不可用：%1").arg(path));
+  const auto matches = [&](const QString &key) {
+    return originalName(key) == target.fileName() &&
+           isSameFile(target.filesystemFilePath(),
+                      QFileInfo(library.filePath(key)).filesystemFilePath()) ==
+               true;
+  };
+  if (!claimed.isEmpty()) {
+    if (matches(claimed))
+      return claimed;
+    return std::unexpected(
+        QStringLiteral("共享库链接已改变，已停止操作：%1").arg(path));
+  }
+
+  const auto count = hardLinkCount(target.filesystemFilePath());
+  if (!count)
+    return std::unexpected(QStringLiteral("无法读取链接数：%1").arg(path));
+  if (*count > 1) {
+    // mods.json 被删除或由外部工具导入时，仍可按文件身份恢复关联。
+    const auto digest = index.hashes(path).value("sha256");
+    if (!digest.isEmpty()) {
+      for (const auto &candidate : index.find(digest).libraryFiles) {
+        const auto key = QFileInfo(candidate).fileName();
+        if (matches(key))
+          return key;
+      }
+    }
+    for (const auto &key :
+         library.entryList(QDir::Files | QDir::Hidden | QDir::NoSymLinks))
+      if (matches(key))
+        return key;
+  }
+  return QString{};
+}
+
+Result<void> ModLibrary::moveMod(const QString &fileName, const QDir &from,
+                                 const QDir &to,
+                                 const QString &entryName) const {
+  if (!validFileName(fileName) || !validTarget(from, library) ||
+      !validTarget(to, library))
+    return std::unexpected(QStringLiteral("无效的模组文件名或目录。"));
+  const auto source = from.absoluteFilePath(fileName);
+  const auto dest = to.absoluteFilePath(fileName);
+  if (const auto link = linkedEntry(source, entryName); !link)
+    return std::unexpected(link.error());
+  if (!to.mkpath("."))
+    return std::unexpected(QStringLiteral("无法创建目录：%1").arg(to.path()));
+  const auto hashes = index.hashes(source);
+  const auto moved = moveFileNoReplace(QFileInfo(source).filesystemFilePath(),
+                                       QFileInfo(dest).filesystemFilePath());
+  if (!moved)
+    return std::unexpected(
+        QStringLiteral("无法移动 %1：%2")
+            .arg(fileName, QString::fromStdString(moved.error().message())));
+  index.forget(source);
+  if (!hashes.isEmpty())
+    index.recordMod(dest, hashes);
+  else if (const auto actual = ModHashIndex::hashFile(dest))
+    index.recordMod(dest, *actual);
   return {};
 }
 

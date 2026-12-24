@@ -1,6 +1,11 @@
 public final class RunnerFixture {
     public static void main(String[] args) throws Exception {
         switch (args[0]) {
+            case "pipes":
+                new java.io.FileOutputStream(java.io.FileDescriptor.out)
+                        .write("native-ZML1abcd".getBytes("UTF-8"));
+                System.out.print(args[1]);
+                return;
             case "normal":
                 System.out.println("cwd=" + System.getProperty("user.dir"));
                 System.out.println("contextLoader=" + (Thread.currentThread().getContextClassLoader()
@@ -11,6 +16,15 @@ public final class RunnerFixture {
                 return;
             case "exception":
                 throw new IllegalStateException("fixture failure 中文");
+            case "ignore-stop":
+                System.out.println("WAITING_FOR_KILL");
+                for (;;) {
+                    try {
+                        Thread.sleep(60000);
+                    } catch (InterruptedException ignored) {
+                        System.out.println("IGNORED_STOP");
+                    }
+                }
             case "wait":
             case "wait-hold":
             case "background-wait":

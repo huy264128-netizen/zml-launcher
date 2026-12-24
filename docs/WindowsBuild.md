@@ -52,6 +52,7 @@ cmake --build build/windows-x64 -j4
 
 `JAVA_HOME` 和 `Java_JAVAC_EXECUTABLE` 指向构建机 Linux JDK；
 `ZML_TARGET_JAVA_HOME` 只提供目标 JNI 头文件，不能把两者混用。
+精简 SDK 缺少 `jvmti.h` 时，CMake 单独复制宿主 JDK 的平台无关 JVMTI 声明，仍使用目标 JNI 头和调用约定。
 也可以指定解压后的 Windows JDK，包含 `include/jni.h` 和 `include/win32/jni_md.h` 即可。
 构建不依赖 `jvm.lib`，程序运行时动态加载用户选择的 `jvm.dll`。
 

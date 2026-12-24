@@ -2,6 +2,71 @@
 #include <QFileInfo>
 #include <utility>
 
+namespace {
+bool matchesFile(const QString &path, const std::optional<QByteArray> &expected) {
+  QFile file(path);
+  if (!expected) return !file.exists();
+  return file.open(QIODevice::ReadOnly) && file.size() == expected->size()
+      && file.read(expected->size()) == *expected && file.error() == QFileDevice::NoError;
+}
+}
+
+std::expected<void, QString> ConfigWriteBatch::stage(const QString &path, QByteArray json) {
+  const QFileInfo info(path);
+  if (path.isEmpty() || !info.absoluteDir().mkpath("."))
+    return std::unexpected(QStringLiteral("无法创建配置目录 %1").arg(info.absolutePath()));
+  const QString target = info.absoluteFilePath();
+  for (const auto &entry : files)
+    if (entry.file->fileName() == target)
+      return std::unexpected(QStringLiteral("重复的配置文件 %1").arg(target));
+  std::optional<QByteArray> previous;
+  if (info.exists()) {
+    QFile source(target);
+    if (!info.isFile() || info.size() > 16 * 1024 * 1024 || !source.open(QIODevice::ReadOnly))
+      return std::unexpected(QStringLiteral("无法读取原配置 %1").arg(target));
+    previous = source.readAll();
+    if (source.error() != QFileDevice::NoError)
+      return std::unexpected(QStringLiteral("读取原配置失败 %1").arg(target));
+    if (*previous == json) return {};
+  }
+  auto file = std::make_unique<QSaveFile>(target);
+  if (!file->open(QIODevice::WriteOnly) || file->write(json) != json.size() || !file->flush())
+    return std::unexpected(QStringLiteral("%1，%2").arg(target, file->errorString()));
+  files.push_back({std::move(file), std::move(previous), std::move(json)});
+  return {};
+}
+
+std::expected<void, QString> ConfigWriteBatch::commit(const std::atomic_bool *cancelled) {
+  auto pending = std::exchange(files, {});
+  for (auto it = pending.begin(); it != pending.end(); ++it) {
+    const auto path = it->file->fileName();
+    QString error;
+    if (cancelled && *cancelled)
+      error = QStringLiteral("已取消保存 %1").arg(path);
+    else if (!matchesFile(path, it->previous))
+      error = QStringLiteral("配置文件已被其他操作更改，请重新加载 %1").arg(path);
+    else if (!it->file->commit())
+      error = QStringLiteral("%1，%2").arg(path, it->file->errorString());
+    else
+      continue;
+    // 仅恢复本批次刚写入的内容，保留意外发生的其他修改。
+    while (it != pending.begin()) {
+      --it;
+      const auto name = it->file->fileName();
+      if (matchesFile(name, it->replacement)) {
+        if (!it->previous && QFile::remove(name)) continue;
+        QSaveFile restore(name);
+        if (it->previous && restore.open(QIODevice::WriteOnly)
+            && restore.write(*it->previous) == it->previous->size() && restore.commit())
+          continue;
+      }
+      error += QStringLiteral("\n原配置未能恢复，请检查 %1").arg(name);
+    }
+    return std::unexpected(error);
+  }
+  return {};
+}
+
 KVConfigManager::KVConfigManager(QString configFilePath)
     : File{std::move(configFilePath)} {}
 
@@ -93,6 +158,11 @@ void KVConfigManager::initialize() {
 }
 
 void KVConfigManager::write() {
+  if (const auto result = save(); !result)
+    qWarning() << "Failed to save config file" << File << result.error();
+}
+
+QByteArray KVConfigManager::makeJson() const {
   // 按当前变量值重建整个 JSON 对象，旧文件中的未绑定键不会保留。
   QJsonObject object;
   for (const auto &[key, value] : intConfigs) {
@@ -105,18 +175,20 @@ void KVConfigManager::write() {
     object.insert(key, value.get());
   }
 
+  return QJsonDocument(object).toJson();
+}
+
+std::expected<void, QString> KVConfigManager::stage(ConfigWriteBatch &batch) const {
+  return batch.stage(File, makeJson());
+}
+
+std::expected<void, QString> KVConfigManager::save() const {
   const QDir parent = QFileInfo(File).absoluteDir();
-  if (!parent.mkpath(".")) {
-    qWarning() << "Failed to create config directory" << parent.absolutePath();
-    return;
-  }
-  QFile file(File);
-  if (!file.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
-    qWarning() << "Failed to open config file for writing" << File
-               << file.errorString();
-    return;
-  }
-  if (file.write(QJsonDocument(object).toJson()) == -1) {
-    qWarning() << "Failed to write config file" << File << file.errorString();
-  }
+  if (File.isEmpty() || !parent.mkpath("."))
+    return std::unexpected(QStringLiteral("Cannot create configuration directory: %1").arg(parent.absolutePath()));
+  QSaveFile file(File);
+  const auto bytes = makeJson();
+  if (!file.open(QIODevice::WriteOnly) || file.write(bytes) != bytes.size() || !file.commit())
+    return std::unexpected(file.errorString());
+  return {};
 }

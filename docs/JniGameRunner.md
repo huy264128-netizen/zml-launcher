@@ -1,4 +1,62 @@
-# 同进程 JNI 启动
+# JNI 独立宿主启动
+
+启动器的 `launchMode = "jni"` 通过 `JniProcessGameRunner` 每次运行同一可执行文件
+`zml --jni-worker`，工作目录为实例目录。宿主只初始化 QCoreApplication 和 JniRuntime，
+不创建主窗口，不读取账号配置，也不调用 java 可执行程序。每个宿主只创建一次 JVM。
+关闭游戏后可直接再次启动。多个 Runner 可并行运行，首页仍一次管理一个游戏。
+
+## 父子进程通信
+
+父进程持有 LaunchPlan 和 natives 租约直到宿主退出。两个方向都用
+[PacketStream](PacketStream.md) 分包。每包依次为 4 字节小端无符号总长（含包头）、
+1 字节类型和正文。父子进程使用同一个可执行文件，不兼容旧的逐行输入和退出码尾标。
+
+| 方向 | 类型 | 正文 |
+| --- | --- | --- |
+| 父 → 宿主 | 1 Launch | UTF-8 JSON，含类型最多 16 MiB。字段为 java、main、jvm 和 game，后两者为字符串数组 |
+| 父 → 宿主 | 2 Stop | 空，协作式请求停止 |
+| 宿主 → 父 | 3 Log | 最多 64 KiB 的原始日志字节，分包可跨行或跨 UTF-8 字符 |
+| 宿主 → 父 | 4 Exit | 4 字节小端有符号游戏退出码，整个会话的最后一包 |
+| 宿主 → 父 | 5 Metrics | UTF-8 JSON，约每秒一次 |
+| 父 → 宿主 | 6 SnapshotRequest | 空，请求一次平台线程快照 |
+| 宿主 → 父 | 7 Snapshot | UTF-8 JSON，快照或错误对象，最多 2 MiB |
+
+宿主保留原 stdin/stdout 管道用于协议，启动 JVM 前将标准输入切到空设备，
+原生 stdout 重定向到 stderr。父进程将 stderr 作为独立日志流处理。启动参数可能
+含访问令牌，不应写入命令行或日志。
+
+父进程先发送一次 Launch，保持写端打开。Stop 或父端断开均请求中断游戏线程组。
+发出停止请求 3 秒后仍未退出，父进程强制结束宿主。销毁 Runner 会直接结束宿主，
+未保存的游戏进度可能丢失。父进程仅在宿主正常退出、进程退出码为零且完整收到
+合法的响应流和唯一末包 Exit 时采纳游戏退出码，否则返回 -1。
+
+GUI 进程与 JVM 分离，宿主崩溃时启动器可以继续运行。Windows 下宿主与主程序使用
+同一 EXE 的独显偏好导出，实际显卡选择仍需实机验证。
+
+## JVM 监控与按需线程快照
+
+JNI 独立宿主在创建 JVM 后通过 GetEnv 获取 JVMTI 1.2。无需额外 agent。
+采集由独立 Java 守护线程执行，Qt 线程只传递请求和结果。普通外部 Java 进程及
+直接使用的 JniGameRunner 不启用这套监控。JniProcessGameRunner 和 JNI 模式下的
+OfflineLaunchController 均提供以下接口。
+
+- `metricsUpdated(const QJsonObject &)` 返回 Java Management API 读数。时间单位为毫秒，
+  内存为字节。字段有 uptimeMs、heapUsed、heapCommitted、heapMax、nonHeapUsed、
+  threads、loadedClasses、gcCount、gcTimeMs 和布尔值 jvmti。GC 值是支持该指标的
+  收集器累计值，全部不支持时为 -1。heapMax 为 -1 表示上限未定义。
+- `requestThreadSnapshot()` 返回是否提交成功。每次仅允许一个未完成请求。
+  停止或退出时可能没有回包，消费者应在结束信号中清除等待状态。
+- `threadSnapshotReady(const QJsonObject &)` 返回 total、threads 和 truncated。
+  每项含 name、state、JVMTI 原始 stateBits、由栈顶向下的 frames 和 depthLimitReached。
+  方法以类名和方法名表示，名称最多 512 个 UTF-16 单元。最多发送 256 个平台线程，
+  每个线程最多 32 帧。JVMTI 不可用或抓栈失败时返回含 error 的对象，游戏继续运行。
+
+GetAllStackTraces 可能短暂停顿 JVM，仅按需调用。采集依赖 JVM 仍能响应，不保证
+完全卡死时能返回。监控不读取局部变量或方法参数，也不会将快照写入游戏日志。
+
+## 底层同进程接口
+
+以下说明针对直接使用 JniGameRunner 的调用方。独立宿主复用其底层 JniRuntime。
 
 `JniGameRunner` 继承 `AbstractGameRunner`，在启动器进程中的专用工作线程里动态加载
 `jvm.dll` / `libjvm.so`，调用 `JNI_CreateJavaVM`，再调用 Java 主类的
@@ -53,7 +111,7 @@ Java 主类异常输出完整堆栈。通过 JVM 的 `vfprintf` 钩子也接收�
 配置错误、JVM/主类错误、普通异常或没有显式退出码的停止请求返回 `-1`。
 配置错误会立即发信号，所以应先连接信号再启动。
 
-每个启动器进程只允许一个 Runner 尝试创建 JVM，销毁后也不重建。
+每个宿主进程只允许一个 Runner 尝试创建 JVM，销毁后也不重建。
 在调用 `JNI_CreateJavaVM` 前发生的配置/动态库加载错误可修正后重试。
 JVM 库在销毁后仍保持加载，不能在它可能仍有 native 线程时卸载。
 
@@ -98,7 +156,7 @@ Windows 启动器通过 `src/Main/win/GpuPreference.cpp` 在主 EXE 中导出
 该文件由现有 CMake Windows 平台源码规则直接编入可执行文件，使用 C 链接和
 `__declspec(dllexport)` 保留未修饰的导出名称，无须运行时调用初始化函数。
 
-JNI 模式的游戏与启动器处于同一进程，使用该进程的显卡选择策略；独立 Java 进程模式
+JNI 模式的游戏使用宿主进程的显卡选择策略；独立 Java 进程模式
 仍由 `java.exe` / `javaw.exe` 自身的策略决定，不会继承启动器的导出表。
 这是显卡偏好请求，驱动中优先级更高的策略可以覆盖它，最终效果需在 Windows Optimus 设备上验证。
 参见 [NVIDIA Optimus 渲染策略](https://developer.download.nvidia.com/devzone/devcenter/gamegraphics/files/OptimusRenderingPolicies.pdf)。

@@ -13,6 +13,9 @@ add_compile_definitions(ZML_FIXTURE_TESTS)
 
 add_executable(jni_runner_test JniGameRunnerTest.cpp
     ../../src/GameRunner/AbstractGameRunner.cpp
+    ../../include/GameRunner/JniProcessGameRunner.hpp
+    ../../src/GameRunner/JniProcessGameRunner.cpp
+    ../../src/IO/PacketStream.cpp
     ../../src/GameRunner/JniGameRunner.cpp
     ../../src/GameInstance/version.cpp
     ../../src/GameInstance/VersionLaunch.cpp
@@ -43,7 +46,7 @@ add_custom_target(jni_fixture DEPENDS "${CMAKE_CURRENT_BINARY_DIR}/fixture.jar")
 add_dependencies(jni_runner_test jni_fixture)
 
 # 每项独立进程，因为嵌入式 JVM 只能初始化一次。
-foreach(case normal exception missingClass cooperativeStop backgroundThreads stopAfterMainReturns invalidOptions validation
+foreach(case monitoring host hostPackets hostControl hostInvalid hostTimeout normal exception missingClass cooperativeStop backgroundThreads stopAfterMainReturns invalidOptions validation
              destruction systemExit guardedExit)
     add_test(NAME jni_${case} COMMAND jni_runner_test ${case})
     set_tests_properties(jni_${case} PROPERTIES TIMEOUT 20)

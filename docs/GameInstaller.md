@@ -1,7 +1,7 @@
 # 版本清单与游戏安装
 
-`GameInstaller` 已实现版本清单、原版安装、JSON 修复，以及 Forge/NeoForge 客户端安装。
-其他加载器安装接口仍为预留。首页展示安装任务，但完整加载器选择/安装界面及启动时自动安装加载器尚未接入。
+`GameInstaller` 提供原版安装、已有 JSON 依赖修复和七种客户端加载器的安装入口。
+实例管理与启动补装共用 `ManagedInstall`，下载任务显示在首页。每次安装可选一个加载器。
 
 ## 原版安装
 
@@ -50,7 +50,7 @@ native JAR、资源和日志配置。父版本 JSON 必须已经存在，沿用�
 独立实例引用还要求目录名称以 `[Managed]` 开头。`DotMinecraft::launchInstance()` 的自动安装
 统一使用 `[Managed]<Minecraft 版本号>` 作为 versionName 并传入 managed=true；
 显式调用 installVanilla/installJson 时不会擅自重命名调用方指定的版本，调用方需要同时满足命名与标志条件。
-`Version::loadJson()` 会恢复该标志。独立托管实例的完整管理流程仍未实现。
+`Version::loadJson()` 会恢复该标志。独立实例还要求版本目录名以 `[Managed]` 开头。
 
 ## 安装任务与失败行为
 
@@ -61,7 +61,8 @@ native JAR、资源和日志配置。父版本 JSON 必须已经存在，沿用�
 - `isInstalling()`：此安装器是否有在途安装。同一安装器只接受一个安装；同一游戏目录另有跨安装器/进程的非阻塞锁。
 
 安装与启动共用 `Version::installationPlan()` 的规则、路径和 native 分类，按当前 Windows/Linux
-平台筛选依赖。旧 Maven 描述缺少 artifact URL 时使用库的 `url` 或官方库地址推导路径。
+平台筛选依赖。旧 Maven 描述缺少 artifact URL 字段时使用库的 `url` 或官方库地址推导路径。
+显式声明空 URL 的安装器内置文件或本地补丁不推导下载地址。
 资源按内容 hash 去重，相同 hash 但冲突的大小元数据会失败。
 
 现有文件先在后台校验，有声明的大小和 SHA-1 都会检查；只有缺失/不匹配的文件才下载。
@@ -73,12 +74,46 @@ native JAR、资源和日志配置。父版本 JSON 必须已经存在，沿用�
 不会先删除旧文件；错误内容不发布到正式位置。写路径拒绝目录跳转、根目录外路径和根目录内的链接。
 文件校验、复制及资源计划生成在 Qt Concurrent 线程池执行，不跨线程读写下载任务对象。
 
-失败保留已经验证的共享文件以供重试，不回滚缓存；配置与版本 JSON 是分别原子写入，不提供多文件事务。
+失败保留已经验证的共享文件以供重试。配置与版本 JSON 全部暂存成功后逐个原子替换，最后发布版本 JSON。
+正常提交途中失败或取消会尝试恢复本次替换的配置，无法恢复时返回具体路径。进程崩溃或断电时不保证跨文件原子性。
 安装器提前销毁后停止新任务和后续发布；由于下载后端接口没有取消操作，已发出的下载仍可继续。
 其临时目录保留到后端任务结束，不能在请求失败时立即删除。
 
 安装只下载 native 压缩包；实际解压和旧资源映射由 `Version::prepareLaunch()` 在启动前执行，
 保持 [Version.md](Version.md) 的独立 native 目录生命周期。安装不要求先选择 Java 或账号。
+
+## 托管安装与本地检查
+
+实例管理先查找匹配的托管版本。找不到时，`ManagedInstall` 以 `[Managed]<Minecraft>` 为原版名称，
+加载器目标另加 `-<加载器名>-<加载器版本>` 后缀，例如 `[Managed]1.21.1-Fabric-0.16.0`。
+原版成功后再安装加载器。失败时保留已验证的原版，重试可以继续安装。已有目标的版本要求或托管标志不匹配时拒绝覆盖。
+只有最终版本可重新加载且符合要求时，才更新实例关联或将其交给启动控制器。
+
+`GameInstaller::checkInstallation(root, version, cancelled)` 使用不可变版本快照、游戏根目录和共享的取消标志，
+同步返回文件总数、异常数、无下载来源的异常数以及最多 8 条相对路径。首页诊断在工作线程调用它，
+不联网、不修改磁盘。用户确认修复后，首页通过 `installJson()` 重查并替换缺失或校验不符的依赖。
+修复使用已有版本的托管标志，不重写本地 Minecraft 版本 JSON。
+
+## Fabric、LiteLoader、Rift、CleanroomLoader 和 OptiFine
+
+以下接口和 Forge、NeoForge 一样，需要一个干净的原版目标。传入的 `Version` 不能在安装期间移动或销毁。
+
+| 接口 | 安装来源与处理方式 |
+| --- | --- |
+| `installFabric()` | 读取 [Fabric Meta](https://meta.fabricmc.net/) 的客户端 profile，核对游戏和加载器版本，合并启动参数及 Maven 依赖。 |
+| `installLiteLoader()` | 使用 BMCLAPI 的 LiteLoader 构建清单与 JAR。按清单的 MD5 检查所选构建，随后记录实际大小与 SHA-1。旧 Ivy 路径可能只保留最后一个构建，摘要不符时拒绝安装。 |
+| `installRift()` | 从 [Rift 原项目发布页](https://github.com/DimensionalDevelopment/Rift/releases) 获取客户端 JAR，校验包内 profile、目标版本和 Tweaker。保留所选发布包作为运行库。历史依赖仍需 [DimDev 仓库](https://github.com/DimensionalDevelopment/Rift/blob/master/build.gradle) 可用，缺失时会报告失败。 |
+| `installCleanroomLoader()` | 仅面向 Minecraft 1.12.2。使用 [Cleanroom 官方 Maven](https://maven.cleanroommc.com/com/cleanroommc/cleanroom/) 的 installer 及 SHA-1，读取包内声明的 Java 最低版本。完整客户端清单替换旧版原版库列表，避免混用 LWJGL 2 和 3。 |
+| `installOptiFine()` | 将用户选定的可信本地 JAR 绝对路径填入 `optifineInstaller`，核对版本标识和原版客户端摘要，在暂存目录的副本上运行 `optifine.Patcher`。检查结果中的 Tweaker，并处理自带的 LaunchWrapper。 |
+
+OptiFine 版本清单不提供可校验安装包来源的可信摘要。请自行确认本地安装包来源，版本匹配不能证明代码可信。
+启动时缺少该加载器，请在实例管理中选择安装包后重新安装。不会自动执行从镜像取得的未知补丁程序。
+LiteLoader 的旧 MD5 和 Rift 包内的结构检查也不能证明发布者身份。
+
+历史依赖可从可信备份恢复到游戏目录，随后重试安装。
+
+- LiteLoader 先核对 `libraries/com/mumfrey/liteloader/<构建号>/liteloader-<构建号>.jar` 的清单 MD5 和启动入口，匹配时可跳过下载 JAR。仍需能获取构建清单。如果旧仓库只提供最新构建，选择更早构建时可能校验失败。
+- Rift 的部分构建依赖 `libraries/org/dimdev/mixin/0.7.11-SNAPSHOT/mixin-0.7.11-SNAPSHOT.jar`。历史仓库不可用时，错误消息会指出待恢复的具体文件。该旧依赖缺少上游摘要，使用前请核对备份来源。
 
 ## Forge / NeoForge 客户端
 
@@ -214,7 +249,7 @@ QObject::connect(&installer, &GameInstaller::manifestFetchFailed,
 | Rift | [原项目 GitHub Releases](https://github.com/DimensionalDevelopment/Rift/releases) | 去掉标签的 `v` 前缀，仅包含带对应普通 JAR 的发布 |
 | CleanroomLoader | [官方 Maven 元数据](https://maven.cleanroommc.com/com/cleanroommc/cleanroom/maven-metadata.xml) | Maven `version` 字段 |
 
-Rift 只查询已归档原项目的 Minecraft 1.13 构建，不包含第三方 1.13.2 分支。
+Rift 查询已归档原项目的发布包。`1.0.4-106` 的包内 profile 指向 Minecraft 1.13.2，其余候选按 1.13 展示，安装时再次检查实际的 `inheritsFrom`。
 CleanroomLoader 清单只写入 Minecraft 1.12.2 的分组。
 
 NeoForge 的一次逻辑获取会下载两份完整 XML，因为官方将 Minecraft 1.20.1 的构建单独放在
@@ -239,7 +274,7 @@ NeoForge 按前缀规则分组：`20.2.*` 对应 `1.20.2`，`21.0.*` 对应 `1.2
 这不会取消后端下载。临时目录保留到任务结束再删除，安装器销毁后也不会中途删除下载文件。
 未结束的辅助对象由下载管理器持有，随管理器销毁而清理。
 
-加载器清单保存的是版本号列表，未缓存完整安装元数据；加载器安装仍需另行实现。
+加载器清单保存版本号列表。安装时按所选构建读取对应的客户端配置或安装包。
 
 ## 离线测试
 
@@ -250,6 +285,11 @@ ctest --test-dir build/installer-tests --output-on-failure
 ```
 
 清单测试使用内存下载后端。安装测试默认也不访问网络；仅显式启用的 aria2 集成检查使用本机网络。
+
+`install_test additionalLoaders` 使用本地构造的清单、归档和 Java 补丁夹具，覆盖成功安装、缓存复用、版本不匹配、摘要不符和加载器依赖失败。可选的发布包检查可通过 `ZML_LOADER_ARCHIVES` 指定本地目录，无需执行其中的第三方类。
+
+- `install_test releaseLoaderProfiles` 读取 `lite.json`、`liteloader-1.7.10_04.jar`、`liteloader-1.12.2-SNAPSHOT.jar`、`Rift-<版本>.jar` 和 Cleanroom 0.7.21-alpha 的 `cleanroom.jar`，检查包结构和客户端依赖计划。
+- `install_test releaseFabric` 读取 Minecraft 1.21.1 对应 Fabric Loader 0.16.0 的 `fabric.json` 与 `fabric/` 下的依赖 JAR，配合临时客户端校验安装及启动计划。
 
 加载器自动测试使用可执行的 Java 处理器夹具，覆盖现代 Forge/NeoForge、旧版 universal、内嵌依赖、
 映射下载、错误包/路径、处理器失败、产物校验失败、Java 缺失，以及销毁安装器时终止处理器。

@@ -3,6 +3,13 @@
 #include "InstallVersion/GameInstaller.hpp"
 #include "Gui/InstanceTreeWidget.hpp"
 #include "Gui/DownloadListWidget.hpp"
+#include "Gui/GameLogWidget.hpp"
+#include "Gui/RuntimeMonitorWidget.hpp"
+#include "Gui/LauncherSettingsDialog.hpp"
+#include "Gui/LaunchModeSelector.hpp"
+#include "Gui/JvmArgumentsDialog.hpp"
+#include "Gui/ServerDialog.hpp"
+#include "Gui/LaunchDiagnosticsDialog.hpp"
 #include <QDialog>
 #include <QStackedWidget>
 #include <QTabBar>
@@ -14,10 +21,8 @@
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QLineEdit>
-#include <QPlainTextEdit>
 #include <QPushButton>
 #include <QSignalBlocker>
-#include <QTextCursor>
 #include <QVBoxLayout>
 #include <algorithm>
 #include <limits>
@@ -75,25 +80,24 @@ HomePage::HomePage(AppContext &context, DownloadManager &downloads, QWidget *par
     downloadList = new DownloadListWidget(&downloads, right);
     downloadList->setObjectName("homeDownloads");
     contentTabs.createTab(tr("下载管理"), downloadList);
-    auto *logPage = new QWidget(right);
-    logPage->setObjectName("homeGameLog");
-    auto *logLayout = new QVBoxLayout(logPage);
-    auto *logNotice = plainLabel(logPage, "gameLogNotice");
-    logNotice->setText(tr("日志查看器为临时实现，目前仅提供日志文本显示和清空。"));
-    logLayout->addWidget(logNotice);
-    auto *clear = new QPushButton(tr("清空日志"), logPage);
-    clear->setObjectName("clearGameLog");
-    logLayout->addWidget(clear, 0, Qt::AlignRight);
-    // 临时日志查看器；后续替换为独立的日志组件。
-    logs = new QPlainTextEdit(logPage);
-    logs->setObjectName("gameLog");
-    logs->setReadOnly(true);
-    logs->setMaximumBlockCount(10000);
-    logLayout->addWidget(logs, 1);
-    contentTabs.createTab(tr("游戏日志"), logPage);
+    logs = new GameLogWidget(right);
+    logs->setObjectName("homeGameLog");
+    contentTabs.createTab(tr("游戏日志"), logs);
+    contentTabs.createTab(tr("运行监控"), new RuntimeMonitorWidget(*controller, right));
     contentTabs.setupTabView(tabs, stack);
     rightLayout->addWidget(stack, 1);
-    rightLayout->addWidget(tabs);
+    auto *tools = new QHBoxLayout;
+    tools->addWidget(tabs);
+    tools->addStretch();
+    auto *servers = new QPushButton(tr("服务器"), right);
+    servers->setObjectName("openServers");
+    tools->addWidget(servers);
+    connect(servers, &QPushButton::clicked, this, &HomePage::openServers);
+    auto *diagnostics = new QPushButton(tr("启动诊断"), right);
+    diagnostics->setObjectName("openDiagnostics");
+    tools->addWidget(diagnostics);
+    connect(diagnostics, &QPushButton::clicked, this, &HomePage::openDiagnostics);
+    rightLayout->addLayout(tools);
     layout->addWidget(right, 2);
 
     settingsDialog = new QDialog(this);
@@ -165,15 +169,33 @@ HomePage::HomePage(AppContext &context, DownloadManager &downloads, QWidget *par
     form->addRow(tr("Java"), javaRow);
     javaAutoHint = plainLabel(settings, "javaAutoHint");
     form->addRow(QString{}, javaAutoHint);
+    editArguments = new QPushButton(tr("编辑内存、垃圾收集器和 JVM 参数…"), settings);
+    editArguments->setObjectName("editJvmArguments");
+    form->addRow(tr("实例参数"), editArguments);
+    connect(editArguments, &QPushButton::clicked, this, &HomePage::editJvmArguments);
     backend = new QComboBox(settings);
     backend->setObjectName("backendSelector");
-    backend->addItem(tr("独立 JVM"), int(OfflineLaunchController::Backend::Process));
-    backend->addItem(tr("内嵌 JVM"), int(OfflineLaunchController::Backend::Jni));
+    populateLaunchModes(backend);
     form->addRow(tr("运行方式"), backend);
-    backendNote = plainLabel(settings);
+    backendNote = plainLabel(settings, "backendNote");
     form->addRow(QString{}, backendNote);
+    settingsStatus = plainLabel(settingsDialog, "launchSettingsStatus");
+    settingsLayout->addWidget(settingsStatus);
+    auto *settingsButtons = new QHBoxLayout;
+    cancelLogin = new QPushButton(tr("取消登录"), settingsDialog);
+    cancelLogin->setObjectName("cancelMicrosoftLogin");
+    settingsButtons->addWidget(cancelLogin);
+    connect(cancelLogin, &QPushButton::clicked, this, &HomePage::cancelAuthentication);
+    settingsButtons->addStretch();
     auto *settingsClose = new QPushButton(tr("关闭"), settingsDialog);
-    settingsLayout->addWidget(settingsClose);
+    saveSettings = new QPushButton(tr("保存启动设置"), settingsDialog);
+    saveSettings->setObjectName("saveLaunchSettings");
+    settingsButtons->addWidget(settingsClose);
+    settingsButtons->addWidget(saveSettings);
+    settingsLayout->addLayout(settingsButtons);
+    connect(saveSettings, &QPushButton::clicked, this, [this] {
+        if (saveLaunchSettings()) settingsStatus->setText(tr("已保存当前实例的 Java、账号和本目录的运行方式。"));
+    });
     connect(settingsClose, &QPushButton::clicked, settingsDialog, &QDialog::hide);
 
     launch = new QPushButton(tr("启动游戏"), sidebar);
@@ -187,10 +209,14 @@ HomePage::HomePage(AppContext &context, DownloadManager &downloads, QWidget *par
     stop = new QPushButton(tr("停止"), sidebar);
     stop->setObjectName("stopGame");
     actions->addWidget(configure);
+    openDefaults = new QPushButton(tr("全局设置"), sidebar);
+    openDefaults->setObjectName("launcherSettings");
+    actions->addWidget(openDefaults);
+    connect(openDefaults, &QPushButton::clicked, this, &HomePage::openLauncherSettings);
     actions->addWidget(stop);
     left->addLayout(actions);
     status = plainLabel(sidebar, "launchStatus");
-    status->setText(tr("双击选择实例，在启动设置中登录微软账号并选择 Java。"));
+    status->setText(tr("双击选择实例，在启动设置中登录微软账号。"));
     left->addWidget(status);
     error = plainLabel(sidebar, "launchError");
     error->setTextInteractionFlags(Qt::TextSelectableByMouse);
@@ -198,6 +224,7 @@ HomePage::HomePage(AppContext &context, DownloadManager &downloads, QWidget *par
     left->addWidget(error);
 
     connect(configure, &QPushButton::clicked, this, [this] {
+        settingsStatus->clear();
         settingsDialog->show();
         settingsDialog->raise();
         settingsDialog->activateWindow();
@@ -213,79 +240,79 @@ HomePage::HomePage(AppContext &context, DownloadManager &downloads, QWidget *par
     connect(gameRoot, &QLineEdit::textChanged, this, &HomePage::updateActions);
     connect(versions, &QComboBox::currentIndexChanged, this, &HomePage::selectVersion);
     connect(onlineAccounts, &QComboBox::currentIndexChanged, this, &HomePage::updatePlayer);
+    connect(onlineAccounts, &QComboBox::currentIndexChanged, settingsStatus, &QLabel::clear);
+    connect(java, &QComboBox::currentTextChanged, settingsStatus, &QLabel::clear);
+    connect(backend, &QComboBox::currentIndexChanged, settingsStatus, &QLabel::clear);
     connect(signInOnline, &QPushButton::clicked, this, &HomePage::signInMicrosoftAccount);
     connect(refreshOnline, &QPushButton::clicked, this, &HomePage::refreshMicrosoftAccount);
     connect(removeOnline, &QPushButton::clicked, this, &HomePage::removeMicrosoftAccount);
-    connect(java, &QComboBox::currentTextChanged, this, [this] {
-        updateJavaHint();
-        updateActions();
-    });
+    connect(java, &QComboBox::currentTextChanged, this, &HomePage::refreshLaunchOptions);
     connect(browseJava, &QPushButton::clicked, this, [this] {
         const auto path = QFileDialog::getExistingDirectory(this, tr("选择 Java 安装目录"), effectiveJavaSelection());
         if (!path.isEmpty()) java->setEditText(path);
     });
-    connect(scan, &QPushButton::clicked, this, &HomePage::scanJava);
+    connect(scan, &QPushButton::clicked, this, [this] { refreshJava(true); });
 
-    connect(authSession, &MinecraftAuthSession::stageChanged, this, [this](const QString &msg) {
-        authStatus->setText(msg);
-        if (pendingOnlineLaunch)
-            status->setText(msg);
-    });
-    connect(authSession, &MinecraftAuthSession::authenticated, this,
-            [this](MicrosoftOnlineProfile profile) {
-        savingAccounts = true;
-        const auto previous = this->context.OnlineProfiles;
-        auto existing = std::find_if(this->context.OnlineProfiles.begin(), this->context.OnlineProfiles.end(),
-            [&](const MicrosoftOnlineProfile &entry) { return entry.uuid == profile.uuid; });
-        if (existing == this->context.OnlineProfiles.end())
-            this->context.OnlineProfiles.append(profile);
-        else
-            *existing = profile;
-        refreshOnlineAccounts(profile.uuid);
-        const bool shouldLaunch = pendingOnlineLaunch;
-        pendingOnlineLaunch = false;
-        QPointer<HomePage> guard(this);
-        this->context.saveOnlineProfiles([guard, previous, profile, shouldLaunch](bool ok, const QString &err) {
-            if (!guard) return;
-            guard->savingAccounts = false;
-            if (!ok) {
-                guard->context.OnlineProfiles = previous;
-                guard->refreshOnlineAccounts();
-                guard->authStatus->setText(tr("无法将微软账号保存到系统钥匙串：%1").arg(err));
-                guard->showError(tr("无法保存微软账号（钥匙串不可用，不会回退明文）：%1").arg(err));
-                guard->updateActions();
-                return;
-            }
-            guard->authStatus->setText(tr("已登录并保存：%1").arg(profile.username));
-            guard->updatePlayer();
-            guard->updateActions();
-            if (shouldLaunch)
-                guard->launchWithOnlineProfile(profile);
-        });
-    });
-    connect(authSession, &MinecraftAuthSession::failed, this, [this](const QString &msg) {
-        const bool wasLaunch = pendingOnlineLaunch;
-        pendingOnlineLaunch = false;
-        authStatus->setText(msg);
-        if (wasLaunch)
-            showError(msg);
-        updateActions();
-    });
+    connectAuthentication();
     const auto updateBackendNote = [this] {
-        backendNote->setText(backend->currentIndex() == 1
-            ? tr("内嵌模式每次打开启动器只能创建一次 JVM；拦截 Java 主动退出，停止需要游戏响应。JVM 或本地库崩溃仍会影响启动器。")
-            : tr("游戏在独立进程中运行，退出后可以再次启动。"));
+        const auto mode = LaunchModes::parse(backend->currentData().toString());
+        if (!mode)
+            backendNote->setText(tr("未知运行方式，请重新选择。"));
+        else
+            backendNote->setText(*mode == LaunchModes::Backend::Jni
+                ? tr("每次启动使用独立的 ZML 宿主进程，游戏退出后可以再次启动。")
+                : tr("游戏在独立进程中运行，退出后可以再次启动。"));
+        updateActions();
     };
     connect(backend, &QComboBox::currentIndexChanged, this, updateBackendNote);
     updateBackendNote();
-    connect(launch, &QPushButton::clicked, this, &HomePage::launchGame);
-    connect(stop, &QPushButton::clicked, controller, &OfflineLaunchController::stop);
-    connect(clear, &QPushButton::clicked, logs, &QPlainTextEdit::clear);
-    connect(controller, &OfflineLaunchController::sendLog, this, &HomePage::appendLog);
+    connect(launch, &QPushButton::clicked, this, [this] { launchGame(); });
+    connect(stop, &QPushButton::clicked, this, [this] {
+        if (authSession->isBusy()) cancelAuthentication();
+        else controller->stop();
+    });
+    connect(controller, &OfflineLaunchController::refreshRequired, this, [this](const QUuid &id) {
+        const int index = onlineAccounts->currentIndex();
+        if (index < 0 || this->context.OnlineProfiles.at(index).uuid != id ||
+            authSession->isBusy() || loadingAccounts || savingAccounts) {
+            controller->failRefresh(tr("无法刷新原启动账号，请重新登录后启动。"));
+            return;
+        }
+        auto &account = this->context.OnlineProfiles[index];
+        account.invalidateSession();
+        refreshOnlineAccounts(id);
+        authSession->refresh(account);
+        updateActions();
+    });
+    connect(controller, &OfflineLaunchController::instanceResolved, this, [this](const Instance &resolved) {
+        if (!minecraft || !resolved.usingVersion || resolved.minecraftDirectory != minecraft->dotMinecraftDirectory)
+            return;
+        const auto update = [&](DotMinecraft &root) {
+            for (auto &instance : root.instances) {
+                if (instance.directory != resolved.directory || instance.requiredVersion != resolved.requiredVersion)
+                    continue;
+                instance.usingVersion = resolved.usingVersion;
+                instance.versionDirectory = resolved.versionDirectory;
+                instance.versionError.reset();
+                auto cached = std::find_if(root.versions.begin(), root.versions.end(),
+                    [&](const Version &version) { return version.directory == resolved.versionDirectory; });
+                if (cached == root.versions.end()) root.versions.append(*resolved.usingVersion);
+                else *cached = *resolved.usingVersion;
+                break;
+            }
+        };
+        update(*minecraft);
+        for (auto &root : this->context.minecraftDirs)
+            if (root.dotMinecraftDirectory == resolved.minecraftDirectory) update(root);
+        updateJavaHint();
+    });
+    connect(controller, &OfflineLaunchController::sendLog, logs, &GameLogWidget::appendLog);
+    connect(controller, &OfflineLaunchController::finished, logs, &GameLogWidget::finish);
+    connect(controller, &OfflineLaunchController::finished, this, [this](int code) { lastExit = code; });
     connect(controller, &OfflineLaunchController::statusChanged, status, &QLabel::setText);
     connect(controller, &OfflineLaunchController::failed, this, &HomePage::showError);
     connect(controller, &OfflineLaunchController::phaseChanged, this, [this] { updateActions(); });
-    scanJava();
+    refreshJava(context.settings.scanJavaOnStartup);
     QPointer<HomePage> guard(this);
     context.whenOnlineProfilesReady([guard](bool ok, const QString &err) {
         if (!guard) return;
@@ -296,16 +323,9 @@ HomePage::HomePage(AppContext &context, DownloadManager &downloads, QWidget *par
         guard->selectVersion();
     });
     updatePlayer();
-    if (!context.minecraftDirs.isEmpty()) {
-        gameRoot->setText(context.minecraftDirs.first().dotMinecraftDirectory.absolutePath());
-    } else {
-#ifdef Q_OS_WIN
-        gameRoot->setText(QDir(qEnvironmentVariable("APPDATA", QDir::homePath())).filePath(".minecraft"));
-#else
-        gameRoot->setText(QDir::home().filePath(".minecraft"));
-#endif
-    }
+    gameRoot->setText(context.initialGameDirectory());
     if (QDir(gameRoot->text()).exists()) loadDirectory();
+    else status->setText(tr("请在“全局设置”中创建游戏目录，或浏览并加载已有目录。"));
     updateActions();
 }
 
@@ -321,6 +341,48 @@ void HomePage::reloadDirectory(const QString &path) {
     loadDirectory();
 }
 void HomePage::addDownloadTask(DownloadTaskPtr task) { downloadList->addTask(task); }
+
+void HomePage::openLauncherSettings() {
+    if (isBusy()) return;
+    if (launcherSettings) {
+        launcherSettings->raise();
+        launcherSettings->activateWindow();
+        return;
+    }
+    auto *dialog = new LauncherSettingsDialog(context, this);
+    launcherSettings = dialog;
+    dialog->setAttribute(Qt::WA_DeleteOnClose);
+    connect(dialog, &LauncherSettingsDialog::loginRequested, this, [this] {
+        if (authSession->isBusy()) cancelAuthentication();
+        else signInMicrosoftAccount();
+    });
+    if (!loadingAccounts) dialog->updateAccounts();
+    dialog->setLoginState(loadingAccounts, isBusy(), authStatus->text());
+    connect(dialog, &QDialog::accepted, this, [this] {
+        refreshJava(false);
+        reloadDirectory(context.initialGameDirectory());
+        emit gameDirectorySaved(context.initialGameDirectory());
+    });
+    dialog->open();
+}
+
+void HomePage::editJvmArguments() {
+    if (isBusy() || !minecraft || versions->currentIndex() < 0) return;
+    auto *dialog = new JvmArgumentsDialog(minecraft->instances.at(versions->currentIndex()), settingsDialog);
+    dialog->setAttribute(Qt::WA_DeleteOnClose);
+    connect(dialog, &QDialog::accepted, this, [this, dialog] {
+        const auto &edited = dialog->instance();
+        const auto update = [&](DotMinecraft &root) {
+            for (auto &instance : root.instances)
+                if (instance.config == edited.config) instance.jvmArguments = edited.jvmArguments;
+        };
+        if (minecraft) update(*minecraft);
+        for (auto &root : context.minecraftDirs)
+            if (root.dotMinecraftDirectory == edited.minecraftDirectory) update(root);
+        settingsStatus->setText(tr("已保存 %1 的 JVM 参数。").arg(edited.name()));
+    });
+    dialog->open();
+}
 
 void HomePage::loadDirectory() {
     if (controller->isBusy()) return;
@@ -338,7 +400,7 @@ void HomePage::loadDirectory() {
     }
     minecraft = DotMinecraft::open(QDir(path), context);
     if (minecraft) {
-        backend->setCurrentIndex(minecraft->launchMode == "jni" ? 1 : 0);
+        backend->setCurrentIndex(backend->findData(minecraft->launchMode));
         instanceTree = new InstanceTreeWidget(*minecraft, treeContainer);
         treeLayout->addWidget(instanceTree, 1);
         instanceTree->show();
@@ -363,13 +425,19 @@ void HomePage::loadDirectory() {
             if (versions->itemData(i).toString() == minecraft->selectedInstance) selected = i;
     versions->setCurrentIndex(selected);
     if (versions->count() == 0)
-        showError(tr("没有找到本地版本。请选择已有 versions、libraries 和 assets 的完整游戏目录。"), path);
+        status->setText(tr("还没有游戏实例，请到“实例管理”创建或导入整合包。"));
+    else
+        status->setText(tr("双击选择实例，可在启动设置中更改账号和 Java。"));
     selectVersion();
 }
 
 void HomePage::selectVersion() {
+    settingsStatus->clear();
     if (!minecraft || versions->currentIndex() < 0) {
         workingDirectory->clear();
+        if (!context.settings.defaultAccount.isEmpty())
+            onlineAccounts->setCurrentIndex(onlineAccounts->findData(context.settings.defaultAccount));
+        updateJavaHint();
         updateActions();
         return;
     }
@@ -391,12 +459,13 @@ void HomePage::selectVersion() {
     } else {
         const QSignalBlocker blocker(java);
         java->setCurrentIndex(0);
+        java->setEditText(java->itemText(0));
     }
     updateJavaHint();
-    if (!instance.selectedOnlineAccount.isEmpty()) {
-        const int onlineIdx = onlineAccounts->findData(instance.selectedOnlineAccount);
-        if (onlineIdx >= 0) onlineAccounts->setCurrentIndex(onlineIdx);
-    }
+    const auto account = instance.selectedOnlineAccount.isEmpty() ? context.settings.defaultAccount : instance.selectedOnlineAccount;
+    // 已保存的账号被移除时要求明确重选，避免误用列表中的另一个账号。
+    onlineAccounts->setCurrentIndex(account.isEmpty() ? (onlineAccounts->count() ? 0 : -1)
+                                                      : onlineAccounts->findData(account));
     updatePlayer();
     if (instance.versionError) showError(instance.versionError->message, instance.versionError->path);
     else error->hide();
@@ -410,7 +479,16 @@ QString HomePage::effectiveJavaSelection() const {
     return text;
 }
 
+void HomePage::refreshLaunchOptions() {
+    updateJavaHint();
+    updateActions();
+}
+
 void HomePage::updateJavaHint() {
+    if (context.settings.useGraalVM) {
+        javaAutoHint->setText(tr("启动时会自动检查本机镜像，需要构建时才匹配兼容的 Java。"));
+        return;
+    }
     const QString selected = effectiveJavaSelection();
     if (!selected.isEmpty()) {
         javaAutoHint->setText(tr("已手动指定 Java：%1").arg(selected));
@@ -436,10 +514,10 @@ void HomePage::updateJavaHint() {
     }
 }
 
-void HomePage::scanJava() {
+void HomePage::refreshJava(bool scan) {
     if (controller->isBusy()) return;
     const auto previous = effectiveJavaSelection();
-    context.scanJvm();
+    if (scan) context.scanJvm();
     const QSignalBlocker blocker(java);
     java->clear();
     java->addItem(tr("自动按版本匹配"), QString{});
@@ -467,15 +545,15 @@ void HomePage::refreshOnlineAccounts(const QUuid &selectUuid) {
         onlineAccounts->addItem(tr("%1（%2）").arg(profile.username, state), id);
     }
     if (!previous.isEmpty()) {
-        const int idx = onlineAccounts->findData(previous);
-        if (idx >= 0) onlineAccounts->setCurrentIndex(idx);
+        onlineAccounts->setCurrentIndex(onlineAccounts->findData(previous));
     }
+    if (launcherSettings && !loadingAccounts && !savingAccounts) launcherSettings->updateAccounts();
     updatePlayer();
     updateActions();
 }
 
 bool HomePage::isBusy() const {
-    return controller->isBusy() || authSession->isBusy() || savingAccounts;
+    return controller->isBusy() || authSession->isBusy() || savingAccounts || repairTarget;
 }
 
 void HomePage::updatePlayer() {
@@ -485,9 +563,81 @@ void HomePage::updatePlayer() {
     updateActions();
 }
 
+void HomePage::connectAuthentication() {
+    connect(authSession, &MinecraftAuthSession::stageChanged, this, [this](const QString &msg) {
+        authStatus->setText(msg);
+        if (launcherSettings) launcherSettings->setLoginState(loadingAccounts, true, msg, authSession->isBusy());
+        if (pendingOnlineLaunch || controller->phase() == OfflineLaunchController::Phase::Refreshing)
+            status->setText(msg);
+    });
+    connect(authSession, &MinecraftAuthSession::authenticated, this,
+            [this](MicrosoftOnlineProfile profile) {
+        savingAccounts = true;
+        const auto previous = this->context.OnlineProfiles;
+        const auto previousId = QUuid::fromRfc4122(QByteArray::fromHex(onlineAccounts->currentData().toString().toLatin1()));
+        auto existing = std::find_if(this->context.OnlineProfiles.begin(), this->context.OnlineProfiles.end(),
+            [&](const MicrosoftOnlineProfile &entry) { return entry.uuid == profile.uuid; });
+        if (existing == this->context.OnlineProfiles.end())
+            this->context.OnlineProfiles.append(profile);
+        else
+            *existing = profile;
+        refreshOnlineAccounts(profile.uuid);
+        const auto shouldLaunch = std::exchange(pendingOnlineLaunch, std::nullopt);
+        QPointer<HomePage> guard(this);
+        this->context.saveOnlineProfiles([guard, previous, previousId, profile, shouldLaunch](bool ok, const QString &err) {
+            if (!guard) return;
+            guard->savingAccounts = false;
+            if (!ok) {
+                guard->context.OnlineProfiles = previous;
+                guard->refreshOnlineAccounts(previousId);
+                guard->authStatus->setText(tr("无法将微软账号保存到系统钥匙串：%1").arg(err));
+                const auto message = tr("无法保存微软账号（钥匙串不可用，不会回退明文）：%1").arg(err);
+                if (guard->controller->phase() == OfflineLaunchController::Phase::Refreshing)
+                    guard->controller->failRefresh(message);
+                else guard->showError(message);
+                guard->updateActions();
+                return;
+            }
+            guard->authStatus->setText(tr("已登录并保存：%1").arg(profile.username));
+            if (guard->launcherSettings)
+                guard->launcherSettings->updateAccounts(profile.uuid.toString(QUuid::Id128));
+            guard->updatePlayer();
+            guard->updateActions();
+            if (guard->controller->phase() == OfflineLaunchController::Phase::Refreshing)
+                guard->controller->resumeAfterRefresh(profile);
+            else if (shouldLaunch)
+                guard->launchWithOnlineProfile(profile, *shouldLaunch);
+        });
+    });
+    connect(authSession, &MinecraftAuthSession::failed, this, [this](const QString &msg) {
+        const bool wasLaunch = pendingOnlineLaunch.has_value();
+        pendingOnlineLaunch.reset();
+        authStatus->setText(msg);
+        if (controller->phase() == OfflineLaunchController::Phase::Refreshing)
+            controller->failRefresh(msg);
+        else if (wasLaunch)
+            showError(msg);
+        updateActions();
+    });
+}
+
+void HomePage::cancelAuthentication() {
+    if (!authSession->isBusy()) return;
+    // 每次取消都丢弃整个会话，旧浏览器回调、超时和网络回复不能落入下一次登录。
+    disconnect(authSession, nullptr, this, nullptr);
+    authSession->deleteLater();
+    authSession = new MinecraftAuthSession(this);
+    connectAuthentication();
+    if (controller->phase() == OfflineLaunchController::Phase::Refreshing) controller->stop();
+    if (pendingOnlineLaunch) status->setText(tr("已取消登录刷新及后续启动。"));
+    pendingOnlineLaunch.reset();
+    authStatus->setText(tr("已取消微软登录。"));
+    updateActions();
+}
+
 void HomePage::signInMicrosoftAccount() {
     if (isBusy() || loadingAccounts) return;
-    pendingOnlineLaunch = false;
+    pendingOnlineLaunch.reset();
     authSession->signIn();
     updateActions();
 }
@@ -496,7 +646,7 @@ void HomePage::refreshMicrosoftAccount() {
     if (isBusy() || loadingAccounts) return;
     const auto index = onlineAccounts->currentIndex();
     if (index < 0) return;
-    pendingOnlineLaunch = false;
+    pendingOnlineLaunch.reset();
     // 主动刷新失败（例如已失去所有权）后不得继续使用旧会话。
     auto &profile = context.OnlineProfiles[index];
     profile.invalidateSession();
@@ -516,16 +666,23 @@ void HomePage::removeMicrosoftAccount() {
     });
     refreshOnlineAccounts();
     QPointer<HomePage> guard(this);
-    context.saveOnlineProfiles([guard, previous](bool ok, const QString &err) {
+    context.saveOnlineProfiles([guard, previous, id](bool ok, const QString &err) {
         if (!guard) return;
         guard->savingAccounts = false;
         if (!ok) {
             guard->context.OnlineProfiles = previous;
-            guard->refreshOnlineAccounts();
+            guard->refreshOnlineAccounts(QUuid::fromRfc4122(QByteArray::fromHex(id.toLatin1())));
             guard->authStatus->setText(tr("移除微软账号失败：%1").arg(err));
+            guard->updateActions();
             return;
         }
         guard->authStatus->setText(tr("已移除所选微软账号。"));
+        if (guard->context.settings.defaultAccount == id) {
+            auto settings = guard->context.settings;
+            settings.defaultAccount.clear();
+            if (auto saved = guard->context.saveLauncherSettings(settings); !saved)
+                guard->authStatus->setText(tr("已移除账号，但未能清除全局默认选择。%1").arg(saved.error()));
+        }
         guard->updateActions();
     });
 }
@@ -533,6 +690,9 @@ void HomePage::removeMicrosoftAccount() {
 void HomePage::updateActions() {
     const auto busy = isBusy();
     settings->setEnabled(!busy);
+    openDefaults->setEnabled(!busy);
+    if (launcherSettings) launcherSettings->setLoginState(loadingAccounts, busy, authStatus->text(), authSession->isBusy());
+    cancelLogin->setVisible(authSession->isBusy());
     directoryControls->setEnabled(!busy);
     treeContainer->setEnabled(!busy);
     signInOnline->setEnabled(!loadingAccounts);
@@ -542,7 +702,11 @@ void HomePage::updateActions() {
     bool loadedPath = false;
     if (minecraft)
         loadedPath = QFileInfo(gameRoot->text().trimmed()).canonicalFilePath() == minecraft->dotMinecraftDirectory.canonicalPath();
-    bool javaReady = !effectiveJavaSelection().isEmpty();
+    editArguments->setEnabled(loadedPath && versions->currentIndex() >= 0);
+    saveSettings->setEnabled(!busy && !loadingAccounts && loadedPath && versions->currentIndex() >= 0);
+    const auto mode = LaunchModes::parse(backend->currentData().toString());
+    // 已构建的镜像不依赖 Java，是否需要工具链由准备线程确定。
+    bool javaReady = context.settings.useGraalVM || !effectiveJavaSelection().isEmpty();
     if (!javaReady && loadedPath && versions->currentIndex() >= 0) {
         const auto &inst = minecraft->instances.at(versions->currentIndex());
         if (!inst.usingVersion)
@@ -555,9 +719,10 @@ void HomePage::updateActions() {
         (minecraft->instances.at(versions->currentIndex()).usingVersion ||
          (!minecraft->instances.at(versions->currentIndex()).versionAsInstance &&
           !minecraft->instances.at(versions->currentIndex()).requiredVersion.minecraftVersion.isEmpty())) &&
-        accountReady && javaReady;
+        accountReady && javaReady && mode.has_value();
     launch->setEnabled(!busy && ready);
-    stop->setEnabled(controller->isBusy());
+    stop->setText(authSession->isBusy() ? tr("取消登录") : tr("停止"));
+    stop->setEnabled(controller->isBusy() || authSession->isBusy());
 }
 
 void HomePage::showError(const QString &message, const QString &path) {
@@ -566,21 +731,124 @@ void HomePage::showError(const QString &message, const QString &path) {
     status->setText(tr("无法启动，请检查下方提示。"));
 }
 
-void HomePage::appendLog(const QByteArray &bytes) {
-    auto cursor = logs->textCursor();
-    cursor.movePosition(QTextCursor::End);
-    cursor.insertText(logDecoder.decode(bytes));
-    logs->setTextCursor(cursor);
-    logs->ensureCursorVisible();
+bool HomePage::saveLaunchSettings() {
+    if (isBusy() || loadingAccounts || !minecraft || versions->currentIndex() < 0) return false;
+    const auto fail = [this](const QString &message) {
+        settingsStatus->setText(message);
+        showError(message);
+        return false;
+    };
+    const auto mode = LaunchModes::parse(backend->currentData().toString());
+    if (!mode) return fail(tr("请先选择运行方式。"));
+    auto directory = *minecraft;
+    auto &candidate = directory.instances[versions->currentIndex()];
+    candidate.selectedJvm = effectiveJavaSelection();
+    if (onlineAccounts->currentIndex() >= 0)
+        candidate.selectedOnlineAccount = onlineAccounts->currentData().toString();
+    candidate.selectedAccountType = candidate.selectedOnlineAccount.isEmpty() ? QString{} : QStringLiteral("online");
+    ConfigWriteBatch batch;
+    if (auto saved = candidate.saveConfig(&batch); !saved)
+        return fail(tr("无法保存实例设置，%1").arg(saved.error()));
+    const bool known = std::any_of(context.minecraftDirs.cbegin(), context.minecraftDirs.cend(), [this](const DotMinecraft &saved) {
+        return saved.dotMinecraftDirectory.canonicalPath() == minecraft->dotMinecraftDirectory.canonicalPath();
+    });
+    directory.launchMode = backend->currentData().toString();
+    if (auto saved = context.rememberGameDirectory(directory, &batch); !saved)
+        return fail(tr("无法保存启动设置，%1").arg(saved.error()));
+    minecraft->instances = directory.instances;
+    minecraft->launchMode = directory.launchMode;
+    if (!known) emit gameDirectorySaved(minecraft->dotMinecraftDirectory.absolutePath());
+    return true;
 }
 
-void HomePage::launchGame() {
+GameInstaller &HomePage::homeInstaller() {
+    if (installer) return *installer;
+    installer = new GameInstaller(downloads, this, false);
+    connect(installer, &GameInstaller::installationTaskAdded, downloadList,
+            [this](const QString &, const DownloadTaskPtr &task) { downloadList->addTask(task); });
+    connect(installer, &GameInstaller::installationFinished, this, [this](const QString &name) {
+        if (!repairTarget || repairTarget->directory.dirName() != name) return;
+        repairTarget.reset();
+        error->hide();
+        status->setText(tr("已修复版本依赖，可以重新启动游戏。"));
+        updateActions();
+    });
+    connect(installer, &GameInstaller::installationFailed, this, [this](const QString &name, const QString &reason) {
+        if (!repairTarget || repairTarget->directory.dirName() != name) return;
+        repairTarget.reset();
+        error->setText(reason);
+        error->show();
+        status->setText(tr("依赖修复失败。"));
+        updateActions();
+    });
+    return *installer;
+}
+
+void HomePage::openDiagnostics() {
+    const auto index = versions->currentIndex();
+    const auto *instance = minecraft && index >= 0 ? &minecraft->instances.at(index) : nullptr;
+    LaunchDiagnosticsDialog::Input input;
+    input.javaHome = effectiveJavaSelection();
+    input.mode = backend->currentData().toString();
+    input.modeLabel = backend->currentText();
+    input.busy = isBusy() || (installer && installer->isInstalling());
+    const int account = onlineAccounts->currentIndex();
+    if (loadingAccounts) input.accountState = tr("正在读取或系统钥匙串不可用。");
+    else if (account < 0) input.accountState = tr("请在启动设置中登录并选择账号。");
+    else input.accountState = context.OnlineProfiles.at(account).launchAccount()
+            ? tr("已验证游戏权益和玩家资料。") : tr("启动前需要刷新登录并重新验证。");
+    if (instance && lastLaunchDirectory == instance->directory.absolutePath()) {
+        input.recentLog = logs->recentText();
+        input.exitCode = lastExit;
+    }
+    auto *dialog = new LaunchDiagnosticsDialog(context, instance, input, this);
+    dialog->setAttribute(Qt::WA_DeleteOnClose);
+    if (instance && instance->usingVersion && !input.busy) {
+        connect(dialog, &QDialog::accepted, this, [this, snapshot = instance->usingVersion] {
+            if (isBusy() || !minecraft || versions->currentIndex() < 0 || homeInstaller().isInstalling()) return;
+            const auto &target = minecraft->instances.at(versions->currentIndex());
+            auto version = std::make_shared<Version>(*snapshot);
+            if (target.usingVersion != snapshot || !version->loadJson() || version->spec != snapshot->spec ||
+                version->resolvedJson() != snapshot->resolvedJson()) {
+                showError(tr("版本已改变，请重新加载游戏目录后再检查。"));
+                return;
+            }
+            repairTarget = std::move(version);
+            error->hide();
+            status->setText(tr("正在修复版本依赖，请在下载管理中查看进度。"));
+            updateActions();
+            installer->installJson(*minecraft, *repairTarget, repairTarget->spec.managed);
+        });
+    }
+    dialog->open();
+}
+
+void HomePage::openServers() {
+    QString reason, target;
+    if (isBusy()) reason = tr("启动器正忙。你仍可编辑收藏或复制地址。");
+    else if (!minecraft || versions->currentIndex() < 0) reason = tr("请先在首页选择实例。");
+    else {
+        const auto &instance = minecraft->instances.at(versions->currentIndex());
+        target = instance.name();
+        if (instance.usingVersion && !instance.usingVersion->supportsQuickPlayMultiplayer())
+            reason = tr("「%1」不支持快速加入。请复制地址，在游戏内手动加入。").arg(target);
+        else if (!launch->isEnabled())
+            reason = tr("请先在启动设置中确认当前实例、微软账号和 Java。");
+    }
+    auto *dialog = new ServerDialog(context.launcherProfileDir, target, reason, this);
+    dialog->setAttribute(Qt::WA_DeleteOnClose);
+    connect(dialog, &QDialog::accepted, this, [this, dialog] {
+        if (!dialog->selectedAddress().isEmpty() && launch->isEnabled()) launchGame(dialog->selectedAddress());
+    });
+    dialog->open();
+}
+
+void HomePage::launchGame(const QString &server) {
     if (isBusy() || loadingAccounts || !minecraft || versions->currentIndex() < 0) return;
     if (QFileInfo(gameRoot->text().trimmed()).canonicalFilePath() != minecraft->dotMinecraftDirectory.canonicalPath()) {
         showError(tr("游戏目录已更改，请先加载版本。"));
         return;
     }
-    auto &instance = minecraft->instances[versions->currentIndex()];
     const QString id = onlineAccounts->currentData().toString();
     const auto found = std::find_if(context.OnlineProfiles.cbegin(), context.OnlineProfiles.cend(),
         [&](const MicrosoftOnlineProfile &entry) {
@@ -590,43 +858,25 @@ void HomePage::launchGame() {
         showError(tr("请先登录微软正版账号。"));
         return;
     }
-    instance.selectedJvm = effectiveJavaSelection();
-    instance.selectedOnlineAccount = id;
-    instance.selectedAccountType = QStringLiteral("online");
-    instance.writeConfig();
-    minecraft->launchMode = backend->currentIndex() == 1 ? "jni" : "process";
-    const auto previousDirectories = context.minecraftDirs;
-    context.minecraftDirs.removeIf([this](const DotMinecraft &entry) {
-        return entry.dotMinecraftDirectory.canonicalPath() == minecraft->dotMinecraftDirectory.canonicalPath();
-    });
-    context.minecraftDirs.prepend(*minecraft);
-    const auto savedDirectory = context.saveGameDirectories();
-    if (!savedDirectory) {
-        context.minecraftDirs = previousDirectories;
-        showError(tr("无法保存游戏目录：%1").arg(savedDirectory.error()));
-        return;
-    }
+    if (!saveLaunchSettings()) return;
     if (!found->launchAccount()) {
         error->hide();
-        pendingOnlineLaunch = true;
+        pendingOnlineLaunch = server;
         status->setText(tr("正在刷新微软登录并验证游戏所有权…"));
         authSession->refresh(*found);
         updateActions();
         return;
     }
-    launchWithOnlineProfile(*found);
+    launchWithOnlineProfile(*found, server);
 }
 
-void HomePage::launchWithOnlineProfile(const MicrosoftOnlineProfile &profile) {
+void HomePage::launchWithOnlineProfile(const MicrosoftOnlineProfile &profile, const QString &server) {
     if (controller->isBusy() || !minecraft || versions->currentIndex() < 0) return;
-    auto &instance = minecraft->instances[versions->currentIndex()];
+    auto instance = minecraft->instances.at(versions->currentIndex());
+    instance.quickPlayMultiplayer = server;
+    lastLaunchDirectory = instance.directory.absolutePath();
+    lastExit.reset();
     error->hide();
     logs->clear();
-    logDecoder.resetState();
-    if (!installer) {
-        installer = new GameInstaller(downloads, this, false);
-        connect(installer, &GameInstaller::installationTaskAdded, downloadList,
-            [this](const QString &, const DownloadTaskPtr &task) { downloadList->addTask(task); });
-    }
-    minecraft->launchInstance(instance, profile, *controller, *installer);
+    minecraft->launchInstance(instance, profile, *controller, homeInstaller());
 }

@@ -79,7 +79,8 @@ static const std::array loaders{
     Loader{&GameInstaller::fetchOptiFineManifest, GameInstaller::OptiFine, &GameInstaller::optifine},
     Loader{&GameInstaller::fetchLiteLoaderManifest, GameInstaller::LiteLoader, &GameInstaller::liteloader},
     Loader{&GameInstaller::fetchRiftManifest, GameInstaller::Rift, &GameInstaller::rift},
-    Loader{&GameInstaller::fetchCleanroomLoaderManifest, GameInstaller::CleanroomLoader, &GameInstaller::cleanroomLoader}};
+    Loader{&GameInstaller::fetchCleanroomLoaderManifest, GameInstaller::CleanroomLoader, &GameInstaller::cleanroomLoader},
+    Loader{&GameInstaller::fetchQuiltManifest, GameInstaller::Quilt, &GameInstaller::quilt}};
 
 static QByteArray maven(const QString &group, const QString &artifact, const QStringList &versions) {
   QByteArray bytes;
@@ -119,6 +120,7 @@ static bool finishStartup(MemoryDownloads &manager, GameInstaller &installer) {
   manager.responses.append({R"({"versions":{}})"});
   manager.responses.append({"[]"});
   manager.responses.append({maven("com.cleanroommc", "cleanroom", {})});
+  manager.responses.append({R"({"game":[],"loader":[]})"});
   if (!QTest::qWaitFor([&] { return installer.completedManifests.all(); }, 2000))
     return false;
   QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
@@ -150,6 +152,7 @@ private slots:
     manager.responses.append({R"({"versions":{}})"});
     manager.responses.append({"[]"});
     manager.responses.append({maven("com.cleanroommc", "cleanroom", {})});
+    manager.responses.append({R"({"game":[],"loader":[]})"});
     bool stateVisibleInEverySignal = true;
     std::bitset<GameInstaller::ManifestCount> signalled;
     connect(&installer, &GameInstaller::ready, &installer, [&](int type) {
@@ -162,7 +165,7 @@ private slots:
     });
     QSignalSpy ready(&installer, &GameInstaller::ready);
     QSignalSpy failed(&installer, &GameInstaller::manifestFetchFailed);
-    // 构造函数已经启动八种获取；此处不再手动调用 fetch。
+    // 构造函数已经启动九种获取；此处不再手动调用 fetch。
     QVERIFY(manager.requests.isEmpty());
     QVERIFY(installer.completedManifests.none());
     QTRY_COMPARE(ready.count(), int(GameInstaller::ManifestCount));
@@ -170,7 +173,7 @@ private slots:
     QVERIFY(stateVisibleInEverySignal);
     QVERIFY(signalled.all());
     QVERIFY(installer.completedManifests.all());
-    QCOMPARE(manager.requests.size(), 9); // NeoForge 两份固定完整 XML。
+    QCOMPARE(manager.requests.size(), 10); // NeoForge 两份固定完整 XML。
   }
 
   void refreshResetsOnlyItsCompletionBit() {
@@ -251,6 +254,9 @@ private slots:
                     {"1.21.1", {"21.1.1"}}, {"26.1", {"26.1.0.1-beta"}}, {"26.1.2", {"26.1.2.125"}},
                     {"26.1-snapshot-1", {"26.1.0.0-alpha.4+snapshot-1"}},
                     {"25w14craftmine", {"0.25w14craftmine.3-beta"}}};
+    QTest::newRow("quilt-game-includes-unmapped") << 7
+        << QByteArray(R"({"game":[{"version":"1.20.1"},{"version":"26.1"}],"hashed":[{"version":"1.20.1"}],"loader":[{"version":"0.28.1"},{"version":"0.28.1"}]})")
+        << Versions{{"1.20.1", {"0.28.1"}}, {"26.1", {"0.28.1"}}};
     QTest::newRow("fabric-full-database") << 2
         << QByteArray(R"({"intermediary":[{"version":"1.20.1"},{"version":"1.21.1"}],"loader":[{"version":"0.16.10"},{"version":"0.16.9"},{"version":"0.16.10"}]})")
         << Versions{{"1.20.1", {"0.16.10", "0.16.9"}}, {"1.21.1", {"0.16.10", "0.16.9"}}};
@@ -262,7 +268,7 @@ private slots:
         << Versions{{"1.12.2", {"1.12.2", "1.12.2-SNAPSHOT"}}, {"1.10.2", {"1.10.2"}}};
     QTest::newRow("rift") << 5
         << QByteArray(R"([{"tag_name":"v1.0.4-106","draft":false,"assets":[{"name":"Rift-1.0.4-106-dev.jar"},{"name":"Rift-1.0.4-106.jar"}]},{"tag_name":"v1.0.4-105","draft":true,"assets":[{"name":"Rift-1.0.4-105.jar"}]},{"tag_name":"v1.0.4-66","draft":false,"assets":[{"name":"Rift-1.0.4-66-sources.jar"}]}])")
-        << Versions{{"1.13", {"1.0.4-106"}}};
+        << Versions{{"1.13.2", {"1.0.4-106"}}};
     QTest::newRow("cleanroom") << 6
         << maven("com.cleanroommc", "cleanroom", {"0.3.16-alpha", "0.3.16-alpha"})
         << Versions{{"1.12.2", {"0.3.16-alpha"}}};
@@ -292,6 +298,8 @@ private slots:
     QCOMPARE(installer.*loader.cache, expected);
     const auto requestCount = loaderIndex == 1 ? 2 : 1;
     QCOMPARE(manager.requests.size(), requestCount);
+    if (loader.type == GameInstaller::Quilt)
+      QCOMPARE(manager.requests.first().task->urls().first(), "https://meta.quiltmc.org/v3/versions");
     // 查询任意游戏版本只访问内存，不再下载清单。
     for (const auto &game : {"1.20.1", "1.21.1", "1.99"})
       (void)(installer.*loader.cache).value(game);
@@ -313,6 +321,8 @@ private slots:
         << QByteArray(R"({"1.20.1":["1.20.1-47.1.1"],"1.21":["wrong-prefix"]})");
     QTest::newRow("neoforge-unknown-prefix") << 1
         << maven("net.neoforged", "neoforge", {"21.1.1", "unknown"});
+    QTest::newRow("quilt-one-bad-game") << 7
+        << QByteArray(R"({"game":[{"version":"1.21.1"},{}],"loader":[{"version":"0.28.1"}]})");
     QTest::newRow("fabric-one-bad-game") << 2
         << QByteArray(R"({"intermediary":[{"version":"1.20.1"},{}],"loader":[{"version":"0.16.10"}]})");
     QTest::newRow("optifine-missing-patch") << 3
@@ -352,6 +362,7 @@ private slots:
     QTest::addColumn<QByteArray>("body");
     QTest::newRow("forge") << 0 << QByteArray("{}");
     QTest::newRow("neoforge") << 1 << maven("net.neoforged", "neoforge", {});
+    QTest::newRow("quilt") << 7 << QByteArray(R"({"game":[],"loader":[]})");
     QTest::newRow("fabric") << 2 << QByteArray(R"({"intermediary":[],"loader":[]})");
     QTest::newRow("optifine") << 3 << QByteArray("[]");
     QTest::newRow("liteloader") << 4 << QByteArray(R"({"versions":{}})");

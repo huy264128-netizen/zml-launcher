@@ -1,0 +1,267 @@
+#include "Agent/Model.hpp"
+#include <QHostAddress>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QRegularExpression>
+#include <algorithm>
+
+namespace zml::agent {
+namespace {
+using Object = QJsonObject;
+using Array = QJsonArray;
+
+QString scope(const Model &model) {
+  return QString::number(int(model.protocol)) + "|" +
+         model.endpoint().toString(QUrl::FullyEncoded) + "|" + model.name;
+}
+
+QString roleName(Role role) {
+  switch (role) {
+  case Role::System:
+    return "system";
+  case Role::Developer:
+    return "developer";
+  case Role::User:
+    return "user";
+  case Role::Assistant:
+    return "assistant";
+  case Role::Tool:
+    return "tool";
+  }
+  Q_UNREACHABLE();
+}
+
+void appendContent(Array &contents, const QString &role, Array parts) {
+  // Gemini 的同批工具结果必须在同一条 user 消息中。
+  if (!contents.isEmpty() && contents.last().toObject()["role"] == role) {
+    auto previous =
+        contents.takeAt(contents.size() - 1).toObject()["parts"].toArray();
+    for (const auto &part : std::as_const(parts))
+      previous.append(part);
+    parts = previous;
+  }
+  contents.append(Object{{"role", role}, {"parts", parts}});
+}
+} // namespace
+
+QUrl Model::defaultBaseUrl(Protocol protocol) {
+  return protocol == Protocol::Gemini
+             ? QUrl("https://generativelanguage.googleapis.com/v1beta")
+             : QUrl("https://api.openai.com/v1");
+}
+
+std::expected<void, QString> Model::validate() const {
+  if (protocol != Protocol::Responses && protocol != Protocol::Gemini)
+    return std::unexpected(QStringLiteral("请选择支持的模型协议。"));
+  const auto path = baseUrl.adjusted(QUrl::StripTrailingSlash).path();
+  if (!baseUrl.isValid() || baseUrl.host().isEmpty() || baseUrl.port() == 0 ||
+      baseUrl.authority().contains('@') || baseUrl.hasQuery() ||
+      baseUrl.hasFragment() || path.contains('\\') ||
+      path.contains(QRegularExpression(R"((^|/)\.{1,2}(/|$)|[\x00-\x1f\x7f])")))
+    return std::unexpected(QStringLiteral(
+        "请填写完整的 API 根地址，不含账号、密码、查询参数或片段。"));
+  if (baseUrl.scheme() != "https" &&
+      !(baseUrl.scheme() == "http" && QHostAddress(baseUrl.host()).isLoopback()))
+    return std::unexpected(QStringLiteral(
+        "请使用 HTTPS。仅 127.0.0.1、[::1] 等数字回环地址允许 HTTP。"));
+  if (path.endsWith("/responses") || path.endsWith("/chat/completions") ||
+      path.endsWith(":generateContent") || path.endsWith(":streamGenerateContent") ||
+      (protocol == Protocol::Gemini && path.endsWith("/models")))
+    return std::unexpected(QStringLiteral(
+        "请只填写带版本的 API 根地址，启动器会自动补全请求路径。"));
+  if (name.isEmpty() || std::ranges::any_of(name, [](QChar c) {
+        return c.isSpace() || !c.isPrint();
+      }))
+    return std::unexpected(QStringLiteral("请填写模型 ID，不能包含空格或控制字符。"));
+  if (!endpoint().isValid())
+    return std::unexpected(QStringLiteral(
+        "Gemini 模型 ID 只能包含字母、数字、点、下划线和短横线，可带 models/ 前缀。"));
+  if (std::ranges::any_of(apiKey, [](unsigned char c) {
+        return c < 0x21 || c > 0x7e;
+      }))
+    return std::unexpected(QStringLiteral("密钥含有空白或无效字符，请只粘贴密钥本身。"));
+  return {};
+}
+
+QUrl Model::endpoint(bool stream) const {
+  auto url = baseUrl.adjusted(QUrl::StripTrailingSlash);
+  QString id = name;
+  if (id.startsWith("models/"))
+    id.remove(0, 7);
+  if (protocol == Protocol::Gemini &&
+      !QRegularExpression("^[a-zA-Z0-9_-][a-zA-Z0-9._-]*$")
+           .match(id)
+           .hasMatch())
+    return {};
+  url.setPath(url.path(QUrl::FullyEncoded) +
+                  (protocol == Protocol::Responses
+                       ? QString("/responses")
+                       : "/models/" + id +
+                             (stream ? ":streamGenerateContent" : ":generateContent")),
+              QUrl::StrictMode);
+  return url;
+}
+
+std::expected<Object, QString> Model::encode(const Request &request) const {
+  const bool gemini = protocol == Protocol::Gemini;
+  Object body;
+  Array declarations, input, instructions;
+  QHash<QString, ToolCall> pending;
+  for (const auto &tool : request.tools) {
+    auto schema = QJsonDocument::fromJson(tool.parametersSchema.toUtf8());
+    if (!schema.isObject())
+      return std::unexpected(QStringLiteral("工具参数定义必须是 JSON 对象"));
+    Object def{{"name", tool.name}, {"description", tool.description}};
+    def[gemini ? "parametersJsonSchema" : "parameters"] = schema.object();
+    if (!gemini) {
+      def["type"] = "function";
+      def["strict"] = false;
+    }
+    declarations.append(def);
+  }
+  if (!declarations.isEmpty())
+    body["tools"] = gemini
+                        ? Array{Object{{"functionDeclarations", declarations}}}
+                        : declarations;
+  if (!request.requiredTool.isEmpty()) {
+    if (gemini)
+      body["toolConfig"] = Object{
+          {"functionCallingConfig",
+           Object{{"mode", "ANY"},
+                  {"allowedFunctionNames", Array{request.requiredTool}}}}};
+    else
+      body["tool_choice"] =
+          Object{{"type", "function"}, {"name", request.requiredTool}};
+  }
+
+  for (const auto &m : request.messages) {
+    if (m.role == Role::Tool) {
+      if (!pending.contains(m.resultFor))
+        return std::unexpected(QStringLiteral("工具结果没有对应调用"));
+      const auto call = pending.take(m.resultFor);
+      if (gemini) {
+        Object result{{"name", call.name},
+                      {"response", Object{{"output", m.text}}}};
+        if (!call.localId)
+          result["id"] = call.id;
+        appendContent(input, "user",
+                      Array{Object{{"functionResponse", result}}});
+      } else {
+        input.append(Object{{"type", "function_call_output"},
+                            {"call_id", call.id},
+                            {"output", m.text}});
+      }
+      continue;
+    }
+    if (!pending.isEmpty())
+      return std::unexpected(QStringLiteral("工具调用尚未完成"));
+    for (const auto &call : m.calls)
+      pending.insert(call.id, call);
+    if (m.role == Role::Assistant && !m.replay.isEmpty() &&
+        m.replayScope == scope(*this)) {
+      const auto items = QJsonDocument::fromJson(m.replay).array();
+      if (gemini)
+        appendContent(input, "model", items);
+      else
+        for (const auto &item : items)
+          input.append(item);
+      continue;
+    }
+    if (!gemini) {
+      if (!m.text.isEmpty() || m.calls.isEmpty())
+        input.append(Object{{"role", roleName(m.role)}, {"content", m.text}});
+      for (const auto &call : m.calls)
+        input.append(Object{{"type", "function_call"},
+                            {"name", call.name},
+                            {"call_id", call.id},
+                            {"arguments", call.arguments}});
+      continue;
+    }
+    if (m.role == Role::System || m.role == Role::Developer) {
+      instructions.append(Object{{"text", m.text}});
+      continue;
+    }
+    Array parts;
+    if (!m.text.isEmpty())
+      parts.append(Object{{"text", m.text}});
+    for (const auto &call : m.calls) {
+      auto args = QJsonDocument::fromJson(call.arguments.toUtf8());
+      if (!args.isObject())
+        return std::unexpected(QStringLiteral("工具参数格式错误"));
+      Object fc{{"name", call.name}, {"args", args.object()}};
+      if (!call.localId)
+        fc["id"] = call.id;
+      parts.append(Object{{"functionCall", fc}});
+    }
+    appendContent(input, m.role == Role::Assistant ? "model" : "user", parts);
+  }
+  if (!pending.isEmpty())
+    return std::unexpected(QStringLiteral("工具调用尚未完成"));
+  if (gemini) {
+    body["contents"] = input;
+    if (!instructions.isEmpty())
+      body["systemInstruction"] = Object{{"parts", instructions}};
+  } else {
+    body["model"] = name;
+    body["input"] = input;
+    body["store"] = false;
+    body["include"] = Array{"reasoning.encrypted_content"};
+  }
+  return body;
+}
+
+std::expected<Message, QString> Model::decode(const Object &response) const {
+  Message out{Role::Assistant};
+  const bool gemini = protocol == Protocol::Gemini;
+  const auto candidate = response["candidates"].toArray().at(0).toObject();
+  if ((response.contains("error") && !response["error"].isNull()) ||
+      (gemini ? candidate["finishReason"] != "STOP"
+              : response["status"] != "completed"))
+    return std::unexpected(QStringLiteral("模型响应失败或未完成"));
+  const auto items = gemini ? candidate["content"].toObject()["parts"].toArray()
+                            : response["output"].toArray();
+  QSet<QString> ids;
+  bool replay = false;
+  for (const auto &item : items) {
+    auto part = item.toObject();
+    const auto type = part["type"].toString();
+    replay |= gemini ? part.contains("thoughtSignature") : type == "reasoning";
+    if (gemini ? part.contains("functionCall") : type == "function_call") {
+      auto fc = gemini ? part["functionCall"].toObject() : part;
+      ToolCall call;
+      call.name = fc["name"].toString();
+      call.id = fc[gemini ? "id" : "call_id"].toString();
+      if (gemini && call.id.isEmpty()) {
+        call.id = QUuid::createUuid().toString(QUuid::WithoutBraces);
+        call.localId = true;
+      }
+      if (gemini && fc.contains("args") && !fc["args"].isObject())
+        return std::unexpected(QStringLiteral("模型返回的工具参数无效"));
+      call.arguments =
+          gemini ? QString::fromUtf8(QJsonDocument(fc["args"].toObject())
+                                         .toJson(QJsonDocument::Compact))
+                 : fc["arguments"].toString();
+      if (call.id.isEmpty() || call.name.isEmpty() || ids.contains(call.id))
+        return std::unexpected(QStringLiteral("工具调用无效或 ID 重复"));
+      ids.insert(call.id);
+      out.calls.append(call);
+    } else if (gemini && !part["thought"].toBool()) {
+      out.text += part["text"].toString();
+    } else if (!gemini && type == "message") {
+      const auto content = part["content"].toArray();
+      for (const auto &value : content) {
+        auto block = value.toObject();
+        out.text +=
+            block[block["type"] == "refusal" ? "refusal" : "text"].toString();
+      }
+    }
+  }
+  if (out.text.isEmpty() && out.calls.isEmpty())
+    return std::unexpected(QStringLiteral("模型未返回文本或工具调用"));
+  if (replay) {
+    out.replayScope = scope(*this);
+    out.replay = QJsonDocument(items).toJson(QJsonDocument::Compact);
+  }
+  return out;
+}
+} // namespace zml::agent

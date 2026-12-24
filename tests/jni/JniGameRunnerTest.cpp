@@ -1,3 +1,4 @@
+#include "GameRunner/JniProcessGameRunner.hpp"
 #include "../FixtureAccount.hpp"
 #include "GameRunner/JniGameRunner.hpp"
 
@@ -10,6 +11,7 @@
 #include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QtTest>
+#include <QtEndian>
 
 // 测试无需访问用户配置或 Keychain。
 AppContext::AppContext() {}
@@ -26,7 +28,7 @@ class JniGameRunnerTest : public QObject {
     LaunchPlan makePlan(const QStringList &jvm, const QString &main, const QStringList &game) const {
         return {instance.selectedJvm, instance.directory, jvm, main, game, {}, {}};
     }
-    void record(JniGameRunner &runner) {
+    void record(AbstractGameRunner &runner) {
         connect(&runner, &AbstractGameRunner::sendLog, this,
                 [this](const QByteArray &bytes) { output += bytes; });
     }
@@ -40,6 +42,135 @@ private slots:
                            directory.filePath("RunnerFixture.class")));
         instance.directory = QDir(directory.path());
         instance.selectedJvm = qEnvironmentVariable("ZML_TEST_JAVA_HOME", ZML_TEST_JAVA_HOME);
+    }
+
+    void host() {
+        JniProcessGameRunner waiting(context, minecraft, instance, makePlan(options(), "RunnerFixture", {"wait"}));
+        record(waiting);
+        QSignalSpy stopped(&waiting, &AbstractGameRunner::streamFinished);
+        waiting.launch();
+        QTRY_VERIFY_WITH_TIMEOUT(output.contains("MAIN_READY"), 10000);
+        JniProcessGameRunner other(context, minecraft, instance, makePlan(options(), "RunnerFixture", {"exit", "-7"}));
+        record(other);
+        QSignalSpy done(&other, &AbstractGameRunner::streamFinished);
+        for (int i = 1; i <= 2; ++i) {
+            other.launch();
+            other.launch();
+            QTRY_COMPARE_WITH_TIMEOUT(done.count(), i, 10000);
+            QCOMPARE(done.last().first().toInt(), -7);
+        }
+        QVERIFY(stopped.isEmpty());
+        waiting.terminate();
+        QTRY_COMPARE_WITH_TIMEOUT(stopped.count(), 1, 5000);
+        QCOMPARE(stopped.first().first().toInt(), -1);
+        QVERIFY(output.contains("MAIN_INTERRUPTED"));
+    }
+
+    void hostPackets() {
+        const auto text = QStringLiteral("中文😀\nZML1").repeated(12000);
+        JniProcessGameRunner runner(context, minecraft, instance,
+            makePlan(options(), "RunnerFixture", {"pipes", text}));
+        record(runner);
+        QSignalSpy done(&runner, &AbstractGameRunner::streamFinished);
+        runner.launch();
+        QTRY_COMPARE_WITH_TIMEOUT(done.count(), 1, 10000);
+        QCOMPARE(done.first().first().toInt(), 0);
+        QVERIFY(output.contains("native-ZML1abcd"));
+        output.replace("native-ZML1abcd", "");
+        QVERIFY(output.contains(text.toUtf8()));
+    }
+
+    void hostControl() {
+        const auto json = QJsonDocument(QJsonObject{{"java", instance.selectedJvm},
+            {"main", "RunnerFixture"}, {"jvm", QJsonArray::fromStringList(options())},
+            {"game", QJsonArray{"wait"}}}).toJson(QJsonDocument::Compact);
+        QByteArray launch(5, '\1');
+        qToLittleEndian(quint32(json.size() + 5), launch.data());
+        launch += json;
+        const auto stop = QByteArray::fromHex("0500000002");
+        for (int split : {4, 5}) {
+            QProcess child;
+            child.setWorkingDirectory(directory.path());
+            child.start(QCoreApplication::applicationFilePath(), {"--jni-worker"});
+            QVERIFY(child.waitForStarted());
+            child.write(launch + stop.left(split));
+            if (split == 4) {
+                QVERIFY(child.waitForReadyRead(5000));
+                QVERIFY(!child.waitForFinished(250));
+                child.write(stop.mid(split));
+            }
+            QVERIFY(child.waitForFinished(5000));
+            QCOMPARE(child.exitStatus(), QProcess::NormalExit);
+            QCOMPARE(child.exitCode(), 0);
+            QVERIFY(child.readAllStandardOutput().endsWith(QByteArray::fromHex("0900000004ffffffff")));
+        }
+    }
+
+    void hostInvalid() {
+        for (const char *hex : {"03000000", "ffffffff", "0500000002", "09000000017b"}) {
+            QProcess child;
+            child.start(QCoreApplication::applicationFilePath(), {"--jni-worker"});
+            child.write(QByteArray::fromHex(hex));
+            child.closeWriteChannel();
+            QVERIFY(child.waitForFinished(5000));
+            QCOMPARE(child.exitStatus(), QProcess::NormalExit);
+            QCOMPARE(child.exitCode(), 2);
+            QVERIFY(child.readAllStandardOutput().isEmpty());
+        }
+    }
+
+    void monitoring() {
+        JniProcessGameRunner runner(context, minecraft, instance,
+            makePlan(options(), "RunnerFixture", {"wait"}));
+        QSignalSpy metrics(&runner, &JniProcessGameRunner::metricsUpdated);
+        QSignalSpy snapshots(&runner, &JniProcessGameRunner::threadSnapshotReady);
+        QSignalSpy done(&runner, &AbstractGameRunner::streamFinished);
+        record(runner);
+        QVERIFY(!runner.requestThreadSnapshot());
+        runner.launch();
+        QTRY_VERIFY_WITH_TIMEOUT(output.contains("MAIN_READY"), 5000);
+        QTRY_VERIFY_WITH_TIMEOUT(metrics.size() >= 2, 5000);
+        const auto sample = metrics.last().first().toJsonObject();
+        QVERIFY(sample["jvmti"].toBool());
+        QVERIFY(sample["heapUsed"].toInteger(-1) >= 0);
+        QVERIFY(sample["heapCommitted"].toInteger() > 0);
+        QVERIFY(sample["heapCommitted"].toInteger() >= sample["heapUsed"].toInteger());
+        QVERIFY(sample["uptimeMs"].toInteger() > metrics.first().first().toJsonObject()["uptimeMs"].toInteger());
+        QVERIFY(sample["threads"].toInt() > 0);
+        QVERIFY(sample["loadedClasses"].toInt() > 0);
+        QVERIFY(sample.contains("gcTimeMs"));
+        for (int n = 1; n <= 2; ++n) {
+            QVERIFY(runner.requestThreadSnapshot());
+            QVERIFY(!runner.requestThreadSnapshot());
+            QTRY_COMPARE_WITH_TIMEOUT(snapshots.size(), n, 5000);
+            const auto snapshot = snapshots.last().first().toJsonObject();
+            QVERIFY2(!snapshot.contains("error"), qPrintable(snapshot["error"].toString()));
+            bool found = false;
+            for (const auto &thread : snapshot["threads"].toArray()) {
+                auto item = thread.toObject();
+                if (item["name"] != "ZML game main") continue;
+                QVERIFY(item["frames"].toArray().contains("RunnerFixture.main"));
+                QCOMPARE(item["state"].toString(), "TIMED_WAITING");
+                found = true;
+            }
+            QVERIFY(found);
+        }
+        runner.terminate();
+        QTRY_COMPARE_WITH_TIMEOUT(done.size(), 1, 5000);
+        QVERIFY(output.contains("MAIN_INTERRUPTED"));
+        QVERIFY(!runner.requestThreadSnapshot());
+    }
+
+    void hostTimeout() {
+        JniProcessGameRunner runner(context, minecraft, instance, makePlan(options(), "RunnerFixture", {"ignore-stop"}));
+        record(runner);
+        QSignalSpy done(&runner, &AbstractGameRunner::streamFinished);
+        runner.launch();
+        QTRY_VERIFY_WITH_TIMEOUT(output.contains("WAITING_FOR_KILL"), 10000);
+        runner.terminate();
+        QTRY_COMPARE_WITH_TIMEOUT(done.count(), 1, 6000);
+        QCOMPARE(done.first().first().toInt(), -1);
+        QVERIFY(output.contains("IGNORED_STOP"));
     }
 
     void normal() {
@@ -270,5 +401,11 @@ private slots:
     }
 };
 
-QTEST_GUILESS_MAIN(JniGameRunnerTest)
+int main(int argc, char *argv[]) {
+    if (JniProcessGameRunner::isHost(argc, argv))
+        return JniProcessGameRunner::runHost(argc, argv);
+    QCoreApplication app(argc, argv);
+    JniGameRunnerTest test;
+    return QTest::qExec(&test, argc, argv);
+}
 #include "JniGameRunnerTest.moc"

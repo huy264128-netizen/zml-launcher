@@ -45,8 +45,8 @@ QString singleTokenIdentity(const QString &token) {
 }
 } // namespace
 
-JvmArgs parseJvmArgs(const QStringList &arguments) {
-  JvmArgs result;
+QList<JvmArg> parseJvmArgList(const QStringList &arguments) {
+  QList<JvmArg> result;
   for (qsizetype index = 0; index < arguments.size(); ++index) {
     const QString &token = arguments[index];
     bool matched = false;
@@ -68,9 +68,9 @@ JvmArgs parseJvmArgs(const QStringList &arguments) {
       if (option.repeatable) {
         // 内联值与分开的值使用同一去重 ID，同时保留原始 argv 写法。
         const JvmArg canonical(QStringList{QString::fromLatin1(option.identity), value});
-        result.addArg(JvmArg(canonical.identity, content));
+        result.append(JvmArg(canonical.identity, content));
       } else {
-        result.addArg(JvmArg(QString::fromLatin1(option.identity), content));
+        result.append(JvmArg(QString::fromLatin1(option.identity), content));
       }
       matched = true;
       break;
@@ -78,7 +78,15 @@ JvmArgs parseJvmArgs(const QStringList &arguments) {
     if (matched)
       continue;
     const QString identity = singleTokenIdentity(token);
-    result.addArg(identity.isEmpty() ? JvmArg(token) : JvmArg(identity, token));
+    result.append(identity.isEmpty() ? JvmArg(token) : JvmArg(identity, token));
+  }
+  return result;
+}
+
+JvmArgs parseJvmArgs(const QStringList &arguments) {
+  JvmArgs result;
+  for (const auto &argument : parseJvmArgList(arguments)) {
+    result.addArg(argument);
   }
   return result;
 }

@@ -15,6 +15,6 @@ struct ModMetadata {
 [[nodiscard]] QString normalizeModId(const QString &id);
 
 // 从单个 JAR（ZIP）读取顶层模组清单中的 modId 与基础元信息。
-// 文件无法打开、非 ZIP 或不包含已知模组清单时返回错误。
+// allowUnknown 允许无已知清单的有效 JAR，仍拒绝损坏的归档。
 [[nodiscard]] std::expected<ModMetadata, QString>
-readModMetadata(const QString &jarPath);
+readModMetadata(const QString &jarPath, bool allowUnknown = false);

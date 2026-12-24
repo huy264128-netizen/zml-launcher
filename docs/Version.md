@@ -37,7 +37,7 @@ if (!prepared) {
 }
 
 auto *runner = new JvmGameRunner(appContext, minecraft, instance, *prepared, owner);
-// 也可以 new JniGameRunner(appContext, minecraft, instance, *prepared, owner)。
+// 也可以 new JniProcessGameRunner(appContext, minecraft, instance, *prepared, owner)。
 // 先连接 sendLog 和 streamFinished，再调用 runner->launch()。
 ```
 

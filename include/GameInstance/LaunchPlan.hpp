@@ -57,6 +57,8 @@ struct LaunchPlatform {
     QHash<QString, bool> features;
 };
 
+enum class LaunchTarget { Jvm, NativeImage };
+
 struct LaunchContext {
     QDir minecraftDirectory;
     QDir gameDirectory;
@@ -67,6 +69,7 @@ struct LaunchContext {
     QSize resolution{854, 480};
     QHash<QString, QString> extraPlaceholders; // 例如 quickPlayPath；不能覆盖内建占位符。
     bool verifyHashes = true; // 有元数据时检查 SHA-1；文件存在性及声明的大小始终检查。
+    LaunchTarget target = LaunchTarget::Jvm; // 已构建的原生镜像不需要本机安装 Java。
 };
 
 struct LaunchPlan {

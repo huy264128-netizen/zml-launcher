@@ -27,7 +27,7 @@ public:
   std::reference_wrapper<AppContext> appContext;
   QDir dotMinecraftDirectory;
   QString configPath; // 游戏目录的 zml 配置目录。
-  QString launchMode = "process"; // process：独立 JVM；jni：同进程嵌入。
+  QString launchMode = "process"; // 持久化键见 LaunchModes::choices。
   QString selectedInstance; // 当前选中的真实实例名称，不保存实例指针。
   // 版本实例在 versions/<版本名> 运行，独立实例在 instances/<实例名> 运行。
   // 各实例共享游戏根目录下的 libraries、assets 和 .modlib。
@@ -58,13 +58,14 @@ public:
   [[nodiscard]] std::expected<void, QString> selectInstance(const QString &name);
   // 依赖须为匹配的托管版本；版本入口只允许新建，已有独立实例可修改版本要求。
   [[nodiscard]] std::expected<void, QString> storeInstance(const QString &name, const VersionSpec &required,
-                                                         bool asVersion, const Version &dependency, bool create);
+                                                         bool asVersion, const Version &dependency, bool create,
+                                                         const QString &stagedGame = {});
   // 未出现在任何父节点下的实例/集合自动位于根目录。返回直接子节点名称。
   [[nodiscard]] QStringList instanceChildren(const QString &parent = {}) const;
   static std::optional<DotMinecraft> open(QDir directory, AppContext &context);
   static DotMinecraft create(QDir directory, AppContext &context);
   static void configureConfig(ArrayConfigManager<DotMinecraft> &manager);
-  // 异步检查磁盘版本，缺失时安装原版，再按 launchMode 启动。
+  // 检查磁盘版本，缺失时异步补装原版及实例指定的单个加载器，再按 launchMode 启动。
   // controller/installer 在其所属 Qt 线程调用，AppContext 必须活到操作结束。
   void launchInstance(const Instance &instance, const Profile &profile,
                       OfflineLaunchController &controller, GameInstaller &installer) const;

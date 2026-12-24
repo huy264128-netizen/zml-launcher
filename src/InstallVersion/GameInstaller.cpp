@@ -1,4 +1,5 @@
 #include "InstallVersion/GameInstaller.hpp"
+#include "LegacyLoaders_p.hpp"
 #include "Download/DownloadManager.hpp"
 
 #include <QDateTime>
@@ -245,6 +246,7 @@ GameInstaller::GameInstaller(DownloadManager &manager, QObject *parent, bool fet
   fetchLiteLoaderManifest();
   fetchRiftManifest();
   fetchCleanroomLoaderManifest();
+  fetchQuiltManifest();
 }
 
 QFuture<GameInstaller::ManifestResult> GameInstaller::fetchManifest(
@@ -432,47 +434,53 @@ void GameInstaller::fetchNeoForgeManifest() {
   });
 }
 
-void GameInstaller::fetchFabricManifest() {
-  if (pendingRequests.contains("fabric"))
+void GameInstaller::fetchFabricManifest() { fetchMetaManifest(Fabric); }
+void GameInstaller::fetchQuiltManifest() { fetchMetaManifest(Quilt); }
+
+void GameInstaller::fetchMetaManifest(ManifestType type) {
+  const bool isQuilt = type == Quilt;
+  const QString source = isQuilt ? "quilt" : "fabric";
+  if (pendingRequests.contains(source))
     return;
-  completedManifests.reset(Fabric);
-  fetchManifest("fabric", {QUrl("https://meta.fabricmc.net/v2/versions")})
-      .then([](ManifestResult bodies) -> Result<LoaderVersions> {
+  completedManifests.reset(type);
+  const QUrl url(isQuilt ? "https://meta.quiltmc.org/v3/versions"
+                         : "https://meta.fabricmc.net/v2/versions");
+  fetchManifest(source, {url})
+      .then([isQuilt](ManifestResult bodies) -> Result<LoaderVersions> {
     if (!bodies)
       return std::unexpected(bodies.error());
     const auto &data = bodies->first();
     auto root = parseObject(data);
     if (!root)
       return std::unexpected(root.error());
-    if (!root->value("intermediary").isArray() || !root->value("loader").isArray())
-      return std::unexpected(QStringLiteral("Missing Fabric full database arrays"));
+    // Quilt 的 game 也包含不再提供 hashed 映射的版本。
+    const auto games = root->value(isQuilt ? "game" : "intermediary");
+    if (!games.isArray() || !root->value("loader").isArray())
+      return std::unexpected(QStringLiteral("Missing game or loader array"));
     QStringList versions;
     for (const auto &value : root->value("loader").toArray()) {
       const auto version = value.toObject().value("version").toString();
       if (version.isEmpty())
-        return std::unexpected(QStringLiteral("Invalid Fabric loader version"));
+        return std::unexpected(QStringLiteral("Invalid loader version"));
       versions.append(version);
     }
     versions.removeDuplicates();
     LoaderVersions result;
-    // 与 Fabric 官方 getLoaderInfoAll 一致：每个 intermediary 对应完整 loader 列表。
-    for (const auto &value : root->value("intermediary").toArray()) {
+    for (const auto &value : games.toArray()) {
       const auto minecraftVersion = value.toObject().value("version").toString();
       if (minecraftVersion.isEmpty())
-        return std::unexpected(QStringLiteral("Invalid Fabric intermediary version"));
+        return std::unexpected(QStringLiteral("Invalid game version in loader metadata"));
       result.insert(minecraftVersion, versions);
     }
     return result;
-  }).then(this, [this](Result<LoaderVersions> parsed) {
+  }).then(this, [this, source, type](Result<LoaderVersions> parsed) {
     if (!parsed) {
-      emit manifestFetchFailed("fabric", parsed.error());
+      emit manifestFetchFailed(source, parsed.error());
       return;
     }
-    for (auto &versions : *parsed)
-      versions.removeDuplicates();
-    fabric = std::move(*parsed);
-    completedManifests.set(Fabric);
-    emit ready(Fabric);
+    (type == Quilt ? quilt : fabric) = std::move(*parsed);
+    completedManifests.set(type);
+    emit ready(type);
   });
 }
 
@@ -516,7 +524,7 @@ void GameInstaller::fetchLiteLoaderManifest() {
   if (pendingRequests.contains("liteloader"))
     return;
   completedManifests.reset(LiteLoader);
-  fetchManifest("liteloader", {QUrl("https://bmclapi2.bangbang93.com/maven/com/mumfrey/liteloader/versions.json")})
+  fetchManifest("liteloader", {QUrl(LegacyLoaders::liteManifest)})
       .then([](ManifestResult bodies) -> Result<LoaderVersions> {
     if (!bodies)
       return std::unexpected(bodies.error());
@@ -593,7 +601,7 @@ void GameInstaller::fetchRiftManifest() {
       const auto jarName = "Rift-" + version + ".jar";
       for (const auto &asset : entry.value("assets").toArray()) {
         if (asset.toObject().value("name").toString() == jarName) {
-          result["1.13"].append(version);
+          result[LegacyLoaders::riftMinecraft(version)].append(version);
           break;
         }
       }

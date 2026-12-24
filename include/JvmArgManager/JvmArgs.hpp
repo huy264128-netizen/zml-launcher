@@ -5,7 +5,23 @@
 #include <QString>
 #include <QStringList>
 
-enum class JvmFlag { ZGC, G1GC }; // 存储flag,flag还未完成,到时候根据情况加
+enum class JvmFlag { ZGC, G1GC, ParallelGC, SerialGC, ShenandoahGC, CMS, EpsilonGC };
+
+// 选项优先级、互斥规则与编辑器共用同一份列表。旧版和实验选项只接受手工输入。
+struct JvmCollector {
+  const char *label;
+  const char *option;
+  JvmFlag flag;
+};
+inline constexpr JvmCollector jvmCollectors[] = {
+    {"G1", "-XX:+UseG1GC", JvmFlag::G1GC},
+    {"ZGC", "-XX:+UseZGC", JvmFlag::ZGC},
+    {"Parallel", "-XX:+UseParallelGC", JvmFlag::ParallelGC},
+    {"Serial", "-XX:+UseSerialGC", JvmFlag::SerialGC},
+    {"Shenandoah", "-XX:+UseShenandoahGC", JvmFlag::ShenandoahGC},
+    {nullptr, "-XX:+UseConcMarkSweepGC", JvmFlag::CMS},
+    {nullptr, "-XX:+UseEpsilonGC", JvmFlag::EpsilonGC},
+};
 struct JvmArg {
   JvmArg(const QString &argument); // 单个 argv 元素，不按空格拆分。
   JvmArg(const QString &identity, const QString &argument);

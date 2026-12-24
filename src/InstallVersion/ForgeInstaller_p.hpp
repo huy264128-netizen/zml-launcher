@@ -23,6 +23,7 @@ struct ProcessorContext {
 };
 Result<Package> unpack(const QString &installer, const QString &destination, const QString &minecraftVersion,
                        bool neo, const Cancel &cancelled);
+Result<QByteArray> zipEntry(const QString &path, const QString &entryName);
 Result<QString> artifactPath(const QString &coordinate);
 Result<QString> resolve(const QString &value, const ProcessorContext &context);
 Result<QSet<QString>> generatedPaths(const ProcessorContext &context);

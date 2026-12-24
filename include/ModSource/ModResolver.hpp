@@ -16,6 +16,9 @@ struct PlannedMod {
   QStringList modIds;
   QString existingVersion;
   QString existingFileName;
+  // 只有兼容发布的内容哈希吻合时才能复用禁用文件。
+  std::optional<InstalledModRecord> enable;
+  QString disabledAlternative;
 };
 
 struct SkippedMod {
@@ -34,6 +37,7 @@ struct ModRemoval {
   QString version;
   QStringList modIds;
   QString reason;
+  InstalledModRecord snapshot;
 };
 
 struct ModInstallPlan {

@@ -32,7 +32,7 @@ std::expected<void, QString> save(const QString &path, const QJsonObject &json) 
 }
 
 std::expected<void, QString> DotMinecraft::storeInstance(const QString &name, const VersionSpec &required,
-                                                       bool asVersion, const Version &dependency, bool create) {
+                                                       bool asVersion, const Version &dependency, bool create, const QString &stagedGame) {
     if (asVersion && !create)
         return std::unexpected(QStringLiteral("Installed version instances cannot change Minecraft or loader versions."));
     if (!nameValid(name) || required.minecraftVersion.isEmpty()) return std::unexpected(QStringLiteral("Invalid instance name or Minecraft version."));
@@ -56,7 +56,18 @@ std::expected<void, QString> DotMinecraft::storeInstance(const QString &name, co
     const QStringList paths{dotMinecraftDirectory.filePath(asVersion ? "versions" : "instances"), target.path(), target.filePath("zml")};
     for (const auto &path : paths)
         if (QFileInfo(path).isSymLink() || QFileInfo(path).isJunction()) return std::unexpected(QStringLiteral("Instance path contains a link."));
-    const auto configPath = target.filePath(asVersion ? "zml/version.json" : "zml/config.json");
+    const bool importing = !stagedGame.isEmpty();
+    const QFileInfo stage(stagedGame);
+    if (importing && (!create || asVersion || !stage.isDir() || stage.isSymLink() || stage.isJunction() ||
+                      stage.fileName() != "game" || !stage.dir().dirName().startsWith(".zml-import-") ||
+                      QFileInfo(stage.dir().absolutePath()).dir().canonicalPath() != dotMinecraftDirectory.canonicalPath() ||
+                      QFileInfo(stage.dir().absolutePath()).isSymLink() || QFileInfo(stage.dir().absolutePath()).isJunction() ||
+                      QFileInfo(QDir(stagedGame).filePath("zml")).isSymLink() ||
+                      QFileInfo::exists(QDir(stagedGame).filePath("zml")) ||
+                      QFileInfo::exists(versions.filePath(name))))
+        return std::unexpected(QStringLiteral("Invalid staging directory or conflicting version name."));
+    const QDir output = importing ? QDir(stagedGame) : target;
+    const auto configPath = output.filePath(asVersion ? "zml/version.json" : "zml/config.json");
     auto config = readObject(configPath);
     if (!config) return std::unexpected(config.error());
     config->remove("isolateGameDirectory"); // 清理旧开关；实例始终使用自己的 gameDir。
@@ -65,6 +76,7 @@ std::expected<void, QString> DotMinecraft::storeInstance(const QString &name, co
         json.insert("forgeVersion", required.forgeVersion);
         json.insert("neoforgeVersion", required.neoforgeVersion);
         json.insert("fabricVersion", required.fabricVersion);
+        json.insert("quiltVersion", required.quiltVersion);
         json.insert("optifineVersion", required.optifineVersion);
         json.insert("liteloaderVersion", required.liteloaderVersion);
         json.insert("riftVersion", required.riftVersion);
@@ -77,6 +89,9 @@ std::expected<void, QString> DotMinecraft::storeInstance(const QString &name, co
         const QJsonObject entry{{"id", name}, {"inheritsFrom", dependency.directory.dirName()}};
         if (auto saved = save(target.filePath(name + ".json"), entry); !saved) return saved;
     }
+    if (importing && (!dotMinecraftDirectory.mkpath("instances") ||
+                      !QDir().rename(stagedGame, target.absolutePath())))
+        return std::unexpected(QStringLiteral("无法发布整合包实例，请检查目录权限及名称冲突。"));
     appContext.get().initializeInstances(*this);
     return {};
 }

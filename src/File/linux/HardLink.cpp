@@ -1,6 +1,8 @@
 #include "File/HardLink.hpp"
 
 #include <cerrno>
+#include <cstdio>
+#include <fcntl.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -35,14 +37,21 @@ hardLinkCount(const std::filesystem::path &path) {
   return info->st_nlink;
 }
 
-std::expected<bool, std::error_code>
-isSameFile(const std::filesystem::path &firstPath,
-           const std::filesystem::path &secondPath) {
-  const auto first = regularFileInfo(firstPath);
-  if (!first)
-    return std::unexpected(first.error());
-  const auto second = regularFileInfo(secondPath);
-  if (!second)
-    return std::unexpected(second.error());
-  return first->st_dev == second->st_dev && first->st_ino == second->st_ino;
+std::expected<FileIdentity, std::error_code>
+regularFileIdentity(const std::filesystem::path &path) {
+  const auto info = regularFileInfo(path);
+  if (!info)
+    return std::unexpected(info.error());
+  return FileIdentity{info->st_dev, info->st_ino, 0};
+}
+
+std::expected<void, std::error_code>
+moveFileNoReplace(const std::filesystem::path &from,
+                  const std::filesystem::path &to) {
+  if (const auto info = regularFileInfo(from); !info)
+    return std::unexpected(info.error());
+  if (::renameat2(AT_FDCWD, from.c_str(), AT_FDCWD, to.c_str(),
+                  RENAME_NOREPLACE))
+    return std::unexpected(std::error_code(errno, std::generic_category()));
+  return {};
 }

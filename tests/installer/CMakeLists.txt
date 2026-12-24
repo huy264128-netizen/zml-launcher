@@ -10,8 +10,12 @@ find_package(LibArchive REQUIRED)
 enable_testing()
 add_compile_definitions(ZML_FIXTURE_TESTS)
 add_library(install_test_support STATIC
+    ../../src/AppContext/ConfigManager.cpp
+    ../../src/AppContext/JvmScanner.cpp
+    ../../src/InstallVersion/ManagedInstall.cpp ../../include/InstallVersion/ManagedInstall.hpp
     ../../src/InstallVersion/GameInstaller.cpp
     ../../src/InstallVersion/ForgeInstaller.cpp
+    ../../src/InstallVersion/LegacyLoaders.cpp
     ../../src/InstallVersion/GameInstallation.cpp
     ../../include/InstallVersion/GameInstaller.hpp
     ../../src/GameInstance/version.cpp
@@ -42,17 +46,19 @@ get_filename_component(java_real "${Java_JAVA_EXECUTABLE}" REALPATH)
 get_filename_component(java_bin "${java_real}" DIRECTORY)
 get_filename_component(java_home "${java_bin}" DIRECTORY)
 target_compile_definitions(install_test PRIVATE ZML_INSTALL_JAVA="${java_home}"
+    ZML_PATCHER_CLASS="${CMAKE_CURRENT_BINARY_DIR}/classes/optifine/Patcher.class"
     ZML_INSTALL_JAR="${CMAKE_CURRENT_BINARY_DIR}/fixture.jar"
     ZML_PROCESSOR_JAR="${CMAKE_CURRENT_BINARY_DIR}/processor.jar")
 add_custom_command(OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/fixture.jar" "${CMAKE_CURRENT_BINARY_DIR}/processor.jar"
     COMMAND "${CMAKE_COMMAND}" -E make_directory "${CMAKE_CURRENT_BINARY_DIR}/classes"
     COMMAND "${Java_JAVAC_EXECUTABLE}" --release 8 -Xlint:-options -encoding UTF-8
         -d "${CMAKE_CURRENT_BINARY_DIR}/classes" "${CMAKE_CURRENT_SOURCE_DIR}/InstallFixture.java" "${CMAKE_CURRENT_SOURCE_DIR}/LoaderProcessorFixture.java"
+        "${CMAKE_CURRENT_SOURCE_DIR}/Patcher.java"
     COMMAND "${Java_JAR_EXECUTABLE}" cf "${CMAKE_CURRENT_BINARY_DIR}/fixture.jar"
         -C "${CMAKE_CURRENT_BINARY_DIR}/classes" .
     COMMAND "${Java_JAR_EXECUTABLE}" cfe "${CMAKE_CURRENT_BINARY_DIR}/processor.jar" LoaderProcessorFixture
         -C "${CMAKE_CURRENT_BINARY_DIR}/classes" .
-    DEPENDS InstallFixture.java LoaderProcessorFixture.java VERBATIM)
+    DEPENDS InstallFixture.java LoaderProcessorFixture.java Patcher.java VERBATIM)
 add_custom_target(install_fixture DEPENDS "${CMAKE_CURRENT_BINARY_DIR}/fixture.jar" "${CMAKE_CURRENT_BINARY_DIR}/processor.jar")
 add_dependencies(install_test install_fixture)
 add_test(NAME install_test COMMAND install_test)
