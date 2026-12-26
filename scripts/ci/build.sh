@@ -21,9 +21,15 @@ case "$target" in
         "$CXX" --version
         qtpaths6 --qt-version
         [[ $(qtpaths6 --qt-version) == 6.10.2 ]]
+        # CI builds the updater with the package. Other test projects run in parallel jobs.
+        group=${3:-all}
+        if [[ $group != all && $group != player-services ]]; then
+            bash scripts/ci/test-linux.sh "$group"
+            exit 0
+        fi
         cmake -S . -B build/linux-x64 -G Ninja -DCMAKE_BUILD_TYPE=Release -DZML_RELEASE_VERSION="$version"
         cmake --build build/linux-x64 --parallel "$JOBS"
-        bash scripts/ci/test-linux.sh
+        bash scripts/ci/test-linux.sh "$group"
         python3 scripts/ci/packages.py linux "$version"
         build/tests/player-services/running_update --verify-package "$PWD/build/linux-x64"
         ;;

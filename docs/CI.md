@@ -4,7 +4,7 @@
 
 [ZML CI](../.github/workflows/ci.yml) 在拉取请求、分支推送和 Actions 页的手动运行时构建开发版 `0.0.0`。在本次运行的 Artifacts 区下载 `zml-v0.0.0-<提交 SHA>`，先解开 Actions 的外层归档。开发版仅供测试，来自外部 PR 的程序和日志应按不受信内容处理。
 
-需要排查失败时，查看 `logs-linux` 中各工程的构建日志与 CTest JUnit XML、`logs-windows` 中各 SDK 阶段的日志，两个 `logs-*-smoke`，以及 `logs-arch`、`logs-fedora44`、`logs-el10` 中的制包和安装日志。中间制品和日志保留 7 天，全部目标通过后汇总的制品保留 14 天，均受仓库保留策略限制。普通 CI 不能创建 GitHub Release。
+需要排查失败时，查看 `logs-linux` 和 `logs-tests-1` 至 `logs-tests-4` 中各工程的构建日志与 CTest JUnit XML、`logs-windows` 中各 SDK 阶段的日志，两个 `logs-*-smoke`，以及 `logs-arch`、`logs-fedora44`、`logs-el10` 中的制包和安装日志。中间制品和日志保留 7 天，全部目标通过后汇总的制品保留 14 天，均受仓库保留策略限制。普通 CI 不能创建 GitHub Release。
 
 ## 安装
 
@@ -45,7 +45,7 @@ Ubuntu 需要启用 Universe。安装包声明了 Qt 图形插件、OpenSSL、CA
 ## 构建与验证范围
 
 - 构建运行在 [GitHub 托管的 Ubuntu 24.04 x64](https://docs.github.com/en/actions/reference/runners/github-hosted-runners) 上，Ubuntu 和 Windows 编译作业锁定 Ubuntu 26.04 amd64 镜像摘要。通过签名的 Ubuntu 软件源安装 [依赖](../scripts/ci/dependencies.sh)，接收同一发行版的安全更新。使用 C++23、CMake、Ninja 和 OpenJDK 17。镜像、包或 runner 更新时重新核查日志。
-- Ubuntu 使用 GCC 15 和 [Ubuntu Qt 6.10.2](https://packages.ubuntu.com/resolute/amd64/qt6-base-dev)。逐个配置、编译和执行 `tests/*/CMakeLists.txt`，开启临时 Secret Service 和本地 aria2 回环测试。GraalVM Native Image 的完整回归在未提供 `ZML_GRAALVM_HOME` 时跳过。更新器用实际 ZIP 验包，新的 Ubuntu 容器再通过 apt 安装 .deb，在 Xvfb 中分别打开两份程序的主窗口。
+- Ubuntu 使用 GCC 15 和 [Ubuntu Qt 6.10.2](https://packages.ubuntu.com/resolute/amd64/qt6-base-dev)。打包任务运行 `player-services` 并保留验包工具，另外四个并行任务分组运行其余 `tests/*/CMakeLists.txt` 工程。全部测试组通过后才能汇总制品。测试时开启临时 Secret Service 和本地 aria2 回环测试。GraalVM Native Image 的完整回归在未提供 `ZML_GRAALVM_HOME` 时跳过。更新器用实际 ZIP 验包，新的 Ubuntu 容器再通过 apt 安装 .deb，在 Xvfb 中分别打开两份程序的主窗口。
 - Arch、Fedora 44 和 Rocky Linux 10 使用各自固定摘要的 Docker 镜像和发行版软件源。普通用户使用 [PKGBUILD](../packaging/arch/PKGBUILD) 或 [RPM spec](../packaging/rpm/zml.spec) 从同一份源码编译。第二个干净容器用 pacman 或 dnf 安装包，检查版本、桌面入口、许可与隐私文件，再以普通用户用 Qt offscreen 插件运行 5 秒。这项检查不验证桌面显示或真实登录。三个包都必须通过才能汇总和发布。
 - [Windows 交叉编译](WindowsBuild.md)采用 MinGW-w64 GCC 13 POSIX。按 [Qt 交叉编译要求](https://doc.qt.io/qt-6/cross-compiling-qt.html)，宿主工具和静态目标 Qt 均为 6.12.0。[依赖清单](../cmake/windows-dependencies.json)固定上游归档和 SHA-256。独立的 `windows-2025` x64 托管机解压实际 ZIP、核对原程序哈希、执行更新器验包和临时副本替换，再打开并关闭主窗口。此检查不覆盖真实登录、游戏、GPU 或 Windows 10 实机。
 - 所有目标仅编译由 [source.py](../scripts/ci/source.py) 筛选出的同一份 Git 源码归档。新文件类型需要先复核再扩展白名单。不要在源码、测试或说明文件内嵌真实凭据。发布列表排除日志、探针、缓存、宿主 SDK、未跟踪文件和本机配置。
