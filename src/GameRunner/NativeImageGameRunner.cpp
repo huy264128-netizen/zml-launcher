@@ -66,7 +66,7 @@ NativeImageGameRunner::NativeImageGameRunner(AppContext &context, DotMinecraft &
     connect(&process, &QProcess::started, this, [this] {
 #ifdef Q_OS_WIN
         // 将编译驱动及其后续子进程放入同一个 Job，取消时一并回收。
-        if (image->staging) {
+        if (image->firstLaunch()) {
             const auto child = OpenProcess(PROCESS_SET_QUOTA | PROCESS_TERMINATE, FALSE, DWORD(process.processId()));
             if (child) {
                 compilerJob = CreateJobObjectW(nullptr, nullptr);
@@ -79,6 +79,7 @@ NativeImageGameRunner::NativeImageGameRunner(AppContext &context, DotMinecraft &
         }
 #endif
         if (stopping) killProcess();
+        if (!image->firstLaunch()) emit processStarted(process.processId());
     });
     connect(&process, &QProcess::readyReadStandardOutput, this, [this] {
         emit sendLog(process.readAllStandardOutput());
@@ -94,7 +95,7 @@ NativeImageGameRunner::NativeImageGameRunner(AppContext &context, DotMinecraft &
         if (!logs.isEmpty()) emit sendLog(logs);
         if (!guard || !image) return;
         if (status != QProcess::NormalExit) code = -1;
-        if (stopping || !image->staging) finish(code);
+        if (stopping || !image->firstLaunch()) finish(code);
         else if (code != 0) finish(code, tr("Native Image 构建失败，请查看游戏日志。"));
         else verify();
     });
@@ -116,11 +117,12 @@ void NativeImageGameRunner::launch() {
     if (started || !image) return;
     started = true;
     if (stopping) return finish(-1);
-    if (!image->staging) return runImage();
+    if (!image->firstLaunch()) return runImage();
     if (image->embedded)
         training = new JniProcessGameRunner(appContext, dotMinecraft, instance, plan, this);
     else
         training = new JvmGameRunner(appContext, dotMinecraft, instance, plan, this);
+    connect(training, &AbstractGameRunner::processStarted, this, &AbstractGameRunner::processStarted);
     connect(training, &AbstractGameRunner::sendLog, this, &AbstractGameRunner::sendLog);
     connect(training, &AbstractGameRunner::streamFinished, this, [this](int code) {
         training->deleteLater();
@@ -184,7 +186,7 @@ void NativeImageGameRunner::killProcess() {
 #ifdef Q_OS_WIN
     if (compilerJob) TerminateJobObject(compilerJob, 1);
 #else
-    if (image && image->staging && process.processId() > 1)
+    if (image && image->firstLaunch() && process.processId() > 1)
         ::kill(-static_cast<pid_t>(process.processId()), SIGKILL);
 #endif
     process.kill();
@@ -195,7 +197,7 @@ void NativeImageGameRunner::terminate() {
     stopping = true;
     if (training) training->terminate();
     else if (process.state() != QProcess::NotRunning) {
-        if (image->staging) killProcess();
+        if (image->firstLaunch()) killProcess();
         else {
             process.terminate();
             killTimer.start(3000);

@@ -2,7 +2,7 @@
 
 调用 `AppContext::scanJvm()` 同步扫描并合并到 `jvmList`。
 构造上下文本身不扫描。首页根据“启动时扫描”开关调用它，扫描不自动保存配置。
-全局设置可以手动扫描或添加 Java 目录，保存时通过 `saveLauncherSetup()` 与目录和全局偏好一同提交。
+在“设置 → Java 运行时”可以手动扫描或添加 Java 目录。应用更改时，`saveJavaSettings()` 一并保存 Java 列表和相关偏好。
 已有条目按真实安装路径匹配，匹配到则更新信息，否则追加；未发现的旧条目仍保留。
 
 Linux 默认检查 `/usr/lib/jvm`、`/usr/lib64/jvm`、`/usr/java`、`/opt/java`、`/opt/graalvm`。
@@ -19,6 +19,8 @@ Windows 检查 `ProgramFiles`、`ProgramW6432`、`ProgramFiles(x86)` 下的
 实例指定 Java 时按该路径准备。自动模式调用 `AppContext::findCompatibleJvm()`，先验证全局首选，
 再从候选中选择满足最低主版本且架构兼容的运行时。优先精确匹配主版本，其次选择最接近的更高主版本，
 同一主版本优先较新的补丁。每次匹配重新检查磁盘信息，已删除的安装不会凭缓存入选。
+
+[安装或更新 Java](JavaRuntime.md) 会先校验 Temurin 包和安装目录，再通过同一套扫描与合并规则登记到 `java.json`。托管安装由多个实例共享。关闭常用安装目录扫描仍可使用已登记的候选。实例手动选择和全局首选不会被下载操作改写。
 
 开启 [GraalVM 启动](NativeImage.md)后，镜像可复用时跳过工具链匹配。需要构建时，`GraalVMSearch` 依次尝试实例 Java、全局首选、`GRAALVM_HOME`、`JAVA_HOME` 和已登记的 Java 列表。启用自动扫描时还会尝试常见安装目录。仅采用版本和架构兼容且同时带有 Native Image 编译器与采集 Agent 的安装。匹配结果只用于本次启动。
 

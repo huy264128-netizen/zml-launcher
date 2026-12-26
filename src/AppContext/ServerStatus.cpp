@@ -97,6 +97,8 @@ ServerStatusQuery::ServerStatusQuery(QObject *parent) : QObject(parent), socket(
 }
 
 void ServerStatusQuery::start(const QString &address) {
+    if (started || finished) return;
+    started = true;
     const auto normalized = ServerBookmark::normalizeAddress(address);
     if (!normalized) return fail(normalized.error());
     const QUrl url("tcp://" + *normalized);
@@ -113,6 +115,9 @@ void ServerStatusQuery::start(const QString &address) {
         return;
     }
     auto *dns = new QDnsLookup(QDnsLookup::SRV, "_minecraft._tcp." + host, this);
+#ifdef ZML_SERVER_TESTS
+    if (testDnsPort) dns->setNameserver(QDnsLookup::Standard, QHostAddress::LocalHost, testDnsPort);
+#endif
     connect(dns, &QDnsLookup::finished, this, [this, dns, host, port] {
         if (finished) return;
         const auto records = dns->serviceRecords();
@@ -143,14 +148,19 @@ void ServerStatusQuery::readStatus() {
     auto status = parseStatus(QByteArrayView(buffer).sliced(offset, length));
     if (!status) return fail(invalid);
     status->responseMs = elapsed.elapsed();
+    cancel();
+    emit succeeded(*status);
+}
+
+void ServerStatusQuery::cancel() {
+    if (finished) return;
     finished = true;
     socket->abort();
-    emit succeeded(*status);
+    if (auto *lookup = findChild<QDnsLookup *>(); lookup && !lookup->isFinished()) lookup->abort();
 }
 
 void ServerStatusQuery::fail(const QString &message) {
     if (finished) return;
-    finished = true;
-    socket->abort();
+    cancel();
     emit failed(message);
 }

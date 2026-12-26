@@ -1,4 +1,5 @@
 #include "Agent/Model.hpp"
+#include <QCoreApplication>
 #include <QHostAddress>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -45,72 +46,120 @@ void appendContent(Array &contents, const QString &role, Array parts) {
 } // namespace
 
 QUrl Model::defaultBaseUrl(Protocol protocol) {
-  return protocol == Protocol::Gemini
-             ? QUrl("https://generativelanguage.googleapis.com/v1beta")
-             : QUrl("https://api.openai.com/v1");
+  switch (protocol) {
+  case Protocol::Gemini:
+    return QUrl("https://generativelanguage.googleapis.com/v1beta");
+  case Protocol::ChatGpt:
+    return QUrl("https://chatgpt.com/backend-api/codex");
+  case Protocol::Responses:
+    return QUrl("https://api.openai.com/v1");
+  }
+  return QUrl("https://api.openai.com/v1");
 }
 
-std::expected<void, QString> Model::validate() const {
-  if (protocol != Protocol::Responses && protocol != Protocol::Gemini)
-    return std::unexpected(QStringLiteral("请选择支持的模型协议。"));
-  const auto path = baseUrl.adjusted(QUrl::StripTrailingSlash).path();
+QUrl Model::normalizedBaseUrl() const {
+  if (!baseUrl.isValid())
+    return baseUrl;
+  auto root = baseUrl.adjusted(QUrl::StripTrailingSlash);
+  // Qt 会保留站点根目录的 /，追加接口路径前统一移除。
+  if (root.path(QUrl::FullyEncoded) == "/")
+    root.setPath({});
+  return root;
+}
+
+std::expected<void, QString> Model::validateService() const {
+  if (protocol != Protocol::Responses && protocol != Protocol::Gemini &&
+      protocol != Protocol::ChatGpt)
+    return std::unexpected(QCoreApplication::translate("Agent", "请选择支持的模型协议。"));
+  static const QRegularExpression invalidPath(
+      R"((^|/)\.{1,2}(/|$)|[\x00-\x1f\x7f])");
+  const auto path = normalizedBaseUrl().path();
   if (!baseUrl.isValid() || baseUrl.host().isEmpty() || baseUrl.port() == 0 ||
       baseUrl.authority().contains('@') || baseUrl.hasQuery() ||
       baseUrl.hasFragment() || path.contains('\\') ||
-      path.contains(QRegularExpression(R"((^|/)\.{1,2}(/|$)|[\x00-\x1f\x7f])")))
-    return std::unexpected(QStringLiteral(
+      path.contains(invalidPath))
+    return std::unexpected(QCoreApplication::translate("Agent",
         "请填写完整的 API 根地址，不含账号、密码、查询参数或片段。"));
   if (baseUrl.scheme() != "https" &&
-      !(baseUrl.scheme() == "http" && QHostAddress(baseUrl.host()).isLoopback()))
-    return std::unexpected(QStringLiteral(
+      !(baseUrl.scheme() == "http" &&
+        QHostAddress(baseUrl.host()).isLoopback()))
+    return std::unexpected(QCoreApplication::translate("Agent",
         "请使用 HTTPS。仅 127.0.0.1、[::1] 等数字回环地址允许 HTTP。"));
   if (path.endsWith("/responses") || path.endsWith("/chat/completions") ||
-      path.endsWith(":generateContent") || path.endsWith(":streamGenerateContent") ||
+      path.endsWith(":generateContent") ||
+      path.endsWith(":streamGenerateContent") ||
       (protocol == Protocol::Gemini && path.endsWith("/models")))
-    return std::unexpected(QStringLiteral(
+    return std::unexpected(QCoreApplication::translate("Agent",
         "请只填写带版本的 API 根地址，启动器会自动补全请求路径。"));
-  if (name.isEmpty() || std::ranges::any_of(name, [](QChar c) {
-        return c.isSpace() || !c.isPrint();
-      }))
-    return std::unexpected(QStringLiteral("请填写模型 ID，不能包含空格或控制字符。"));
+  if (std::ranges::any_of(apiKey,
+                          [](unsigned char c) { return c < 0x21 || c > 0x7e; }))
+    return std::unexpected(
+        QCoreApplication::translate("Agent", "密钥含有空白或无效字符，请只粘贴密钥本身。"));
+  if (protocol == Protocol::ChatGpt &&
+      std::ranges::any_of(refreshToken,
+                          [](unsigned char c) { return c < 0x21 || c > 0x7e; }))
+    return std::unexpected(QCoreApplication::translate("Agent", "登录凭据无效，请重新登录 ChatGPT。"));
+  return {};
+}
+
+std::expected<void, QString> Model::validate() const {
+  if (auto service = validateService(); !service)
+    return service;
+  if (name.isEmpty())
+    return std::unexpected(QCoreApplication::translate("Agent", "请填写模型 ID。"));
+  if (std::ranges::any_of(name,
+                          [](QChar c) { return c.isSpace() || !c.isPrint(); }))
+    return std::unexpected(QCoreApplication::translate("Agent", "模型 ID 不能包含空格或控制字符。"));
   if (!endpoint().isValid())
-    return std::unexpected(QStringLiteral(
-        "Gemini 模型 ID 只能包含字母、数字、点、下划线和短横线，可带 models/ 前缀。"));
-  if (std::ranges::any_of(apiKey, [](unsigned char c) {
-        return c < 0x21 || c > 0x7e;
-      }))
-    return std::unexpected(QStringLiteral("密钥含有空白或无效字符，请只粘贴密钥本身。"));
+    return std::unexpected(QCoreApplication::translate("Agent",
+        "Gemini 模型 ID 只能包含字母、数字、点、下划线和短横线，可带 models/ "
+        "前缀。"));
   return {};
 }
 
 QUrl Model::endpoint(bool stream) const {
-  auto url = baseUrl.adjusted(QUrl::StripTrailingSlash);
+  auto url = normalizedBaseUrl();
   QString id = name;
   if (id.startsWith("models/"))
     id.remove(0, 7);
-  if (protocol == Protocol::Gemini &&
-      !QRegularExpression("^[a-zA-Z0-9_-][a-zA-Z0-9._-]*$")
-           .match(id)
-           .hasMatch())
+  static const QRegularExpression geminiId(
+      R"(\A[a-zA-Z0-9_-][a-zA-Z0-9._-]*\z)");
+  if (protocol == Protocol::Gemini && !geminiId.match(id).hasMatch())
     return {};
-  url.setPath(url.path(QUrl::FullyEncoded) +
-                  (protocol == Protocol::Responses
-                       ? QString("/responses")
-                       : "/models/" + id +
-                             (stream ? ":streamGenerateContent" : ":generateContent")),
+  url.setPath(
+      url.path(QUrl::FullyEncoded) +
+          (protocol != Protocol::Gemini
+               ? QString("/responses")
+               : "/models/" + id +
+                     (stream ? ":streamGenerateContent" : ":generateContent")),
+      QUrl::StrictMode);
+  return url;
+}
+
+QUrl Model::modelsEndpoint() const {
+  if (!validateService())
+    return {};
+  auto url = normalizedBaseUrl();
+  url.setPath(url.path(QUrl::FullyEncoded) + QStringLiteral("/models"),
               QUrl::StrictMode);
+  if (protocol == Protocol::Gemini)
+    url.setQuery(QStringLiteral("pageSize=200"));
+  else if (protocol == Protocol::ChatGpt)
+    url.setQuery(QStringLiteral("client_version=0.162.1"));
   return url;
 }
 
 std::expected<Object, QString> Model::encode(const Request &request) const {
   const bool gemini = protocol == Protocol::Gemini;
+  const bool chatgpt = protocol == Protocol::ChatGpt;
   Object body;
   Array declarations, input, instructions;
+  QStringList chatgptInstructions;
   QHash<QString, ToolCall> pending;
   for (const auto &tool : request.tools) {
     auto schema = QJsonDocument::fromJson(tool.parametersSchema.toUtf8());
     if (!schema.isObject())
-      return std::unexpected(QStringLiteral("工具参数定义必须是 JSON 对象"));
+      return std::unexpected(QCoreApplication::translate("Agent", "工具参数定义必须是 JSON 对象"));
     Object def{{"name", tool.name}, {"description", tool.description}};
     def[gemini ? "parametersJsonSchema" : "parameters"] = schema.object();
     if (!gemini) {
@@ -137,7 +186,7 @@ std::expected<Object, QString> Model::encode(const Request &request) const {
   for (const auto &m : request.messages) {
     if (m.role == Role::Tool) {
       if (!pending.contains(m.resultFor))
-        return std::unexpected(QStringLiteral("工具结果没有对应调用"));
+        return std::unexpected(QCoreApplication::translate("Agent", "工具结果没有对应调用"));
       const auto call = pending.take(m.resultFor);
       if (gemini) {
         Object result{{"name", call.name},
@@ -154,7 +203,7 @@ std::expected<Object, QString> Model::encode(const Request &request) const {
       continue;
     }
     if (!pending.isEmpty())
-      return std::unexpected(QStringLiteral("工具调用尚未完成"));
+      return std::unexpected(QCoreApplication::translate("Agent", "工具调用尚未完成"));
     for (const auto &call : m.calls)
       pending.insert(call.id, call);
     if (m.role == Role::Assistant && !m.replay.isEmpty() &&
@@ -168,6 +217,11 @@ std::expected<Object, QString> Model::encode(const Request &request) const {
       continue;
     }
     if (!gemini) {
+      if (chatgpt && (m.role == Role::System || m.role == Role::Developer)) {
+        if (!m.text.isEmpty())
+          chatgptInstructions.append(m.text);
+        continue;
+      }
       if (!m.text.isEmpty() || m.calls.isEmpty())
         input.append(Object{{"role", roleName(m.role)}, {"content", m.text}});
       for (const auto &call : m.calls)
@@ -187,7 +241,7 @@ std::expected<Object, QString> Model::encode(const Request &request) const {
     for (const auto &call : m.calls) {
       auto args = QJsonDocument::fromJson(call.arguments.toUtf8());
       if (!args.isObject())
-        return std::unexpected(QStringLiteral("工具参数格式错误"));
+        return std::unexpected(QCoreApplication::translate("Agent", "工具参数格式错误"));
       Object fc{{"name", call.name}, {"args", args.object()}};
       if (!call.localId)
         fc["id"] = call.id;
@@ -196,7 +250,7 @@ std::expected<Object, QString> Model::encode(const Request &request) const {
     appendContent(input, m.role == Role::Assistant ? "model" : "user", parts);
   }
   if (!pending.isEmpty())
-    return std::unexpected(QStringLiteral("工具调用尚未完成"));
+    return std::unexpected(QCoreApplication::translate("Agent", "工具调用尚未完成"));
   if (gemini) {
     body["contents"] = input;
     if (!instructions.isEmpty())
@@ -206,6 +260,12 @@ std::expected<Object, QString> Model::encode(const Request &request) const {
     body["input"] = input;
     body["store"] = false;
     body["include"] = Array{"reasoning.encrypted_content"};
+    if (chatgpt) {
+      body["instructions"] =
+          chatgptInstructions.isEmpty()
+              ? QStringLiteral("You are a helpful assistant.")
+              : chatgptInstructions.join(QStringLiteral("\n\n"));
+    }
   }
   return body;
 }
@@ -217,7 +277,7 @@ std::expected<Message, QString> Model::decode(const Object &response) const {
   if ((response.contains("error") && !response["error"].isNull()) ||
       (gemini ? candidate["finishReason"] != "STOP"
               : response["status"] != "completed"))
-    return std::unexpected(QStringLiteral("模型响应失败或未完成"));
+    return std::unexpected(QCoreApplication::translate("Agent", "模型响应失败或未完成"));
   const auto items = gemini ? candidate["content"].toObject()["parts"].toArray()
                             : response["output"].toArray();
   QSet<QString> ids;
@@ -236,13 +296,13 @@ std::expected<Message, QString> Model::decode(const Object &response) const {
         call.localId = true;
       }
       if (gemini && fc.contains("args") && !fc["args"].isObject())
-        return std::unexpected(QStringLiteral("模型返回的工具参数无效"));
+        return std::unexpected(QCoreApplication::translate("Agent", "模型返回的工具参数无效"));
       call.arguments =
           gemini ? QString::fromUtf8(QJsonDocument(fc["args"].toObject())
                                          .toJson(QJsonDocument::Compact))
                  : fc["arguments"].toString();
       if (call.id.isEmpty() || call.name.isEmpty() || ids.contains(call.id))
-        return std::unexpected(QStringLiteral("工具调用无效或 ID 重复"));
+        return std::unexpected(QCoreApplication::translate("Agent", "工具调用无效或 ID 重复"));
       ids.insert(call.id);
       out.calls.append(call);
     } else if (gemini && !part["thought"].toBool()) {
@@ -257,7 +317,7 @@ std::expected<Message, QString> Model::decode(const Object &response) const {
     }
   }
   if (out.text.isEmpty() && out.calls.isEmpty())
-    return std::unexpected(QStringLiteral("模型未返回文本或工具调用"));
+    return std::unexpected(QCoreApplication::translate("Agent", "模型未返回文本或工具调用"));
   if (replay) {
     out.replayScope = scope(*this);
     out.replay = QJsonDocument(items).toJson(QJsonDocument::Compact);

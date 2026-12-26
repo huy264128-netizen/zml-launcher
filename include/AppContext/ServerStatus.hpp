@@ -1,5 +1,6 @@
 #pragma once
 
+#include <QByteArray>
 #include <QElapsedTimer>
 #include <QObject>
 
@@ -19,6 +20,10 @@ class ServerStatusQuery final : public QObject {
 public:
     explicit ServerStatusQuery(QObject *parent = nullptr);
     void start(const QString &address);
+    void cancel();
+#ifdef ZML_SERVER_TESTS
+    void useLoopbackDns(quint16 port) { testDnsPort = port; }
+#endif
 
 signals:
     void succeeded(const ServerStatus &status);
@@ -30,5 +35,9 @@ private:
     QTcpSocket *socket;
     QElapsedTimer elapsed;
     QByteArray buffer;
+    bool started = false;
     bool finished = false;
+#ifdef ZML_SERVER_TESTS
+    quint16 testDnsPort = 0;
+#endif
 };

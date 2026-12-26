@@ -8,6 +8,11 @@ class GraalVMSearch;
 
 // 构建输入白名单。账号、游戏 argv、临时 natives 和 JVM 系统属性只留在本次 LaunchPlan。
 struct NativeImagePlan {
+    // 每次启动独立判断。仅在持锁校验已发布的镜像成功后才跳过采集。
+    enum class Mode { FirstLaunch, RunImage };
+    Mode mode = Mode::FirstLaunch;
+    [[nodiscard]] bool firstLaunch() const { return mode == Mode::FirstLaunch; }
+
     bool embedded = false;
     QDir cache;
     QString program;

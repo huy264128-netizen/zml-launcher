@@ -1,18 +1,28 @@
 #pragma once
 
 #include "AppContext/ServerBookmarks.hpp"
-#include <QDialog>
+#include <QWidget>
 
+class QHideEvent;
 class QLabel;
 class QLineEdit;
 class QListWidget;
 class QPushButton;
 class ServerStatusQuery;
 
-class ServerDialog final : public QDialog {
+class ServerDialog final : public QWidget {
+    Q_OBJECT
 public:
-    ServerDialog(const QDir &config, const QString &target, const QString &blockedReason, QWidget *parent);
+    explicit ServerDialog(const QDir &config, QWidget *parent = nullptr);
+    void setLaunchTarget(const QString &target, const QString &blockedReason);
+    void reloadBookmarks();
     QString selectedAddress() const { return selected; }
+
+signals:
+    void joinRequested(const QString &address);
+
+protected:
+    void hideEvent(QHideEvent *event) override;
 
 private:
     void refresh(int row);
@@ -21,6 +31,7 @@ private:
     void queryStatus();
     void stopQuery();
     ServerBookmarks bookmarks;
+    QLabel *hint;
     QListWidget *list;
     QLineEdit *name;
     QLineEdit *address;
@@ -28,7 +39,9 @@ private:
     QLabel *status;
     QPushButton *check;
     ServerStatusQuery *query = nullptr;
+    QPushButton *add;
     QPushButton *remove;
     QPushButton *save;
+    QPushButton *join;
     QString selected;
 };

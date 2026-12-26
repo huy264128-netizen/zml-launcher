@@ -1,8 +1,12 @@
 # GraalVM Native Image 启动（实验性）
 
-打开顶部 **GraalVM** 选项卡，勾选 **使用 GraalVM 启动**，回到首页点击 **启动游戏**。这是唯一的 GraalVM 开关，默认关闭。更改立即保存在启动器配置目录的 `launcher.json`（`useGraalVM`），对所有实例生效。取消勾选后恢复普通 JVM 启动，保留已构建的镜像。
+在首页双击目标实例，打开底部的 **启动设置**，勾选 **使用 GraalVM 启动（实验性）**，点击 **保存启动设置**。直接点击 **启动游戏** 也会先保存。
 
-ZML 沿用游戏目录已有的 `launchMode`，启动时自动选择下表中的路径。启动设置和全局默认运行方式仍只有两项。
+每个实例独立保存 `zml/config.json` 中的 `useGraalVM`，默认关闭。旧版 `launcher.json` 中的全局开关不再生效。取消勾选后恢复普通 JVM 启动，保留已构建的镜像。
+
+每次启动时，ZML 按当前实例和游戏目录的 `launchMode` 检查镜像。只有已发布的镜像与当前输入匹配且通过文件校验，才会直接运行。否则自动进入**首次启动模式**，无需手动切换。首次启动模式会在游戏中采集数据，正常退出后再编译。取消、异常退出或构建失败都不会标记为已完成，下次启动时会重新检查。
+
+如果需要采集但找不到 GraalVM 工具链，本次启动会失败并提示缺少的工具。添加兼容的 GraalVM 后，再次点击 **启动游戏** 即可重试。
 
 | 运行方式 | 首次采集并构建 | 后续运行 |
 | --- | --- | --- |
@@ -11,7 +15,7 @@ ZML 沿用游戏目录已有的 `launchMode`，启动时自动选择下表中的
 
 ## 使用步骤
 
-1. 准备满足游戏 Java 版本和 CPU 架构要求的 GraalVM，安装对应平台的 [Native Image 编译工具链](https://www.graalvm.org/latest/reference-manual/native-image/)。需要构建时，ZML [自动寻找](JvmScanner.md)同时提供 `native-image` 和 `native-image-agent` 的安装。若未找到，可在全局设置中添加安装目录。自动匹配不会覆盖实例的 Java 选择。
+1. 准备满足游戏 Java 版本和 CPU 架构要求的 GraalVM，安装对应平台的 [Native Image 编译工具链](https://www.graalvm.org/latest/reference-manual/native-image/)。需要构建时，ZML [自动寻找](JvmScanner.md)同时提供 `native-image` 和 `native-image-agent` 的安装。若未找到，可在“设置 → Java 运行时”中添加安装目录。自动匹配不会覆盖实例的 Java 选择。
 2. 开启此功能后，使用已验证的微软账号照常启动游戏。首次运行时尽可能使用需要的功能，例如进入世界、打开背包和加载资源包。[采集 Agent](https://www.graalvm.org/reference-manual/native-image/Agent/) 只能观察本次执行经过的路径。
 3. 在游戏内正常退出。退出码为零且有采集结果时，启动器进入编译阶段。“游戏日志”中显示编译输出。构建可能耗时较长并占用大量内存。点击“停止”会取消当前任务，保留上次成功构建的镜像。
 4. 下次点击同一个“启动游戏”按钮。镜像校验通过后直接运行，缺失、损坏或输入变化时会自动重新采集并构建。不同实例和两种进程方式的镜像相互独立。

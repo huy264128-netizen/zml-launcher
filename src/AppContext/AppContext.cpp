@@ -2,6 +2,7 @@
 #include "Agent/AssistantSettings.hpp"
 #include "CloudStorage/StorageManager.hpp"
 #include "GameInstance/LaunchMode.hpp"
+#include <QCoreApplication>
 #include <QStandardPaths>
 #include <algorithm>
 #include <qdir.h>
@@ -19,17 +20,23 @@ void jvmInfo::configureConfig(ArrayConfigManager<jvmInfo> &manager) {
 
 void LauncherSettings::bind(KVConfigManager &manager) {
     manager.bind("initialized", initialized);
+    manager.bind("language", language);
+    manager.bind("theme", theme);
     manager.bind("defaultDirectory", defaultDirectory);
     manager.bind("defaultAccount", defaultAccount);
     manager.bind("defaultLaunchMode", defaultLaunchMode);
-    manager.bind("useGraalVM", useGraalVM);
     manager.bind("preferredJava", preferredJava);
     manager.bind("scanJavaOnStartup", scanJavaOnStartup);
+    manager.bind("checkLauncherUpdates", checkLauncherUpdates);
     manager.bind("autoInstallJava", autoInstallJava);
     manager.bind("autoUpdateJava", autoUpdateJava);
 }
 
 namespace {
+bool validLanguage(const QString &language) {
+    return language == "system" || language == "zh_CN" || language == "en";
+}
+
 QDir defaultConfigDirectory() {
     const QDir current(QStandardPaths::writableLocation(QStandardPaths::AppConfigLocation));
     // 沿用已有配置，避免改名后用户丢失账号和游戏目录列表。
@@ -96,23 +103,15 @@ void AppContext::readConfig(){
     if (storage) storage->reload();
     if (assistant && assistant->state() != zml::agent::AssistantSettings::State::Unloaded)
         assistant->reload();
-    onlineProfilesLoaded = false;
     for (const auto &manager : configManagers) {
         if (manager.get() == onlineProfilesManager && onlineProfilesManager) {
-            onlineProfilesManager->readAsync([this](bool ok, const QString &error) {
-                onlineProfilesLoaded = true;
-                onlineProfilesOk = ok;
-                onlineProfilesError = error;
-                auto waiters = std::move(onlineReadyWaiters);
-                onlineReadyWaiters.clear();
-                for (const auto &waiter : waiters)
-                    if (waiter) waiter(ok, error);
-            });
+            (void)startOnlineProfilesLoad();
         } else {
             manager->read();
         }
     }
     requireInit = !settings.initialized;
+    if (!validLanguage(settings.language)) settings.language = "system";
     settings.defaultLaunchMode = LaunchModes::migrateKey(settings.defaultLaunchMode);
     if (!LaunchModes::parse(settings.defaultLaunchMode)) settings.defaultLaunchMode = "process";
     if (!QDir::isAbsolutePath(settings.preferredJava)) settings.preferredJava.clear();
@@ -145,8 +144,8 @@ std::expected<void, QString> validateSettings(const LauncherSettings &candidate)
         (!candidate.preferredJava.isEmpty() && !QDir::isAbsolutePath(candidate.preferredJava)) ||
         (!candidate.defaultAccount.isEmpty() && (candidate.defaultAccount.size() != 32 ||
             QUuid::fromRfc4122(QByteArray::fromHex(candidate.defaultAccount.toLatin1())).isNull())) ||
-        !LaunchModes::parse(candidate.defaultLaunchMode))
-        return std::unexpected(QStringLiteral("无效的启动器默认设置。"));
+        !LaunchModes::parse(candidate.defaultLaunchMode) || !validLanguage(candidate.language))
+        return std::unexpected(QCoreApplication::translate("AppContext", "无效的启动器默认设置。"));
     return {};
 }
 }
@@ -157,10 +156,45 @@ std::expected<void, QString> AppContext::saveLauncherSettings(LauncherSettings c
     return commitLauncherSettings(std::move(candidate));
 }
 
-std::expected<void, QString> AppContext::setUseGraalVM(bool enabled) {
+std::expected<void, QString> AppContext::saveJavaSettings(const LauncherSettings &javaFields,
+        QList<jvmInfo> runtimes) {
+    if (!javaFields.preferredJava.isEmpty() && !QDir::isAbsolutePath(javaFields.preferredJava))
+        return std::unexpected(QCoreApplication::translate("AppContext", "无效的首选 Java 路径。"));
     auto candidate = settings;
-    candidate.useGraalVM = enabled;
-    // 单独切换实验功能不代表用户完成了首次设置。
+    candidate.preferredJava = javaFields.preferredJava;
+    candidate.scanJavaOnStartup = javaFields.scanJavaOnStartup;
+    candidate.autoInstallJava = javaFields.autoInstallJava;
+    candidate.autoUpdateJava = javaFields.autoUpdateJava;
+    ConfigWriteBatch batch;
+    ArrayConfigManager<jvmInfo> manager(javaConfig, runtimes);
+    if (auto staged = manager.stage(batch); !staged) return staged;
+    // 保留 initialized 与其他分类字段，不代替常规页完成首次引导。
+    if (auto saved = commitLauncherSettings(std::move(candidate), &batch); !saved) return saved;
+    jvmList = std::move(runtimes);
+    return {};
+}
+
+std::expected<void, QString> AppContext::saveDefaultAccount(const QString &baseline,
+        const QString &desired) {
+    if (settings.defaultAccount != baseline)
+        return std::unexpected(QCoreApplication::translate("AppContext", "默认账号已在其他位置更改。"));
+    if (!desired.isEmpty()) {
+        if (desired.size() != 32)
+            return std::unexpected(QCoreApplication::translate("AppContext", "无效的默认账号标识。"));
+        const auto parsed = QUuid::fromRfc4122(QByteArray::fromHex(desired.toLatin1()));
+        if (parsed.isNull() || parsed.toString(QUuid::Id128) != desired)
+            return std::unexpected(QCoreApplication::translate("AppContext", "无效的默认账号标识。"));
+    }
+    auto candidate = settings;
+    candidate.defaultAccount = desired;
+    return commitLauncherSettings(std::move(candidate));
+}
+
+std::expected<void, QString> AppContext::saveCheckLauncherUpdates(bool baseline, bool enabled) {
+    if (settings.checkLauncherUpdates != baseline)
+        return std::unexpected(QCoreApplication::translate("AppContext", "启动检查偏好已在其他位置更改。"));
+    auto candidate = settings;
+    candidate.checkLauncherUpdates = enabled;
     return commitLauncherSettings(std::move(candidate));
 }
 
@@ -181,7 +215,7 @@ std::expected<void, QString> AppContext::saveLauncherSetup(LauncherSettings cand
     if (auto valid = validateSettings(candidate); !valid) return valid;
     if (candidate.defaultDirectory.isEmpty() ||
         QDir(candidate.defaultDirectory).canonicalPath() != directory.dotMinecraftDirectory.canonicalPath())
-        return std::unexpected(QStringLiteral("默认目录与选择的游戏目录不一致。"));
+        return std::unexpected(QCoreApplication::translate("AppContext", "默认目录与选择的游戏目录不一致。"));
     ConfigWriteBatch batch;
     auto directories = stageGameDirectory(directory, batch);
     if (!directories) return std::unexpected(directories.error());
@@ -297,6 +331,32 @@ void AppContext::saveOnlineProfiles(std::function<void(bool, const QString &)> d
     onlineProfilesManager->writeAsync(std::move(done));
 }
 
+bool AppContext::lastOnlineProfilesCommitted() const {
+    return onlineProfilesManager && onlineProfilesManager->lastWriteCommitted();
+}
+
+bool AppContext::startOnlineProfilesLoad() {
+    if (!onlineProfilesManager || onlineProfilesLoading)
+        return false;
+    onlineProfilesLoading = true;
+    onlineProfilesLoaded = false;
+    onlineProfilesManager->readAsync([this](bool ok, const QString &error) {
+        onlineProfilesLoading = false;
+        onlineProfilesLoaded = true;
+        onlineProfilesOk = ok;
+        onlineProfilesError = error;
+        auto waiters = std::move(onlineReadyWaiters);
+        onlineReadyWaiters.clear();
+        for (const auto &waiter : waiters)
+            if (waiter) waiter(ok, error);
+    });
+    return true;
+}
+
+bool AppContext::reloadOnlineProfiles() {
+    return startOnlineProfilesLoad();
+}
+
 void AppContext::whenOnlineProfilesReady(std::function<void(bool, const QString &)> done) {
     if (!done)
         return;
@@ -321,7 +381,7 @@ std::expected<void, QString> AppContext::saveGameDirectories() {
 std::expected<QList<DotMinecraft>, QString> AppContext::stageGameDirectory(
         const DotMinecraft &directory, ConfigWriteBatch &batch) {
     const auto path = directory.dotMinecraftDirectory.canonicalPath();
-    if (path.isEmpty()) return std::unexpected(QStringLiteral("游戏目录不存在。"));
+    if (path.isEmpty()) return std::unexpected(QCoreApplication::translate("AppContext", "游戏目录不存在。"));
     auto directories = minecraftDirs;
     directories.removeIf([&](const DotMinecraft &entry) {
         return entry.dotMinecraftDirectory.canonicalPath() == path;

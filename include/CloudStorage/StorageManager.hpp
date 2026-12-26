@@ -35,7 +35,8 @@ public:
     // 新账号 uuid 留空。编辑时，空凭据仅在服务及身份未改变时沿用。
     bool save(StorageAccount account, bool authorize = false);
     bool remove(const QUuid &id);
-    bool check(const QUuid &id);
+    // 仅同步预览需要在检测有效期内暂存本次 OAuth 访问令牌。
+    bool check(const QUuid &id, bool forSync = false);
     void cancel(); // 只取消授权或检测，已开始提交的配置不能中断。
 
 signals:
@@ -44,6 +45,9 @@ signals:
     void finished(QUuid id, QString error);
 
 private:
+    friend class InstanceSync;
+    bool checkingForSync = false;
+    QHash<QUuid, QByteArray> syncTokens;
     void changeState(State state);
     void complete(const QUuid &id, QString error = {});
     void commit(const QUuid &id, QList<StorageAccount> next, std::function<void()> afterSave = {});

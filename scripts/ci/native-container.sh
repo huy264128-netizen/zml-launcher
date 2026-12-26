@@ -1,0 +1,65 @@
+#!/usr/bin/env bash
+# Only run inside disposable CI containers. /input is the shared source tarball.
+set -euo pipefail
+action=$1
+target=$2
+version=$3
+[[ $action == build || $action == smoke ]]
+[[ $(uname -m) == x86_64 ]]
+case "$target" in
+    arch)
+        pacman -Syu --noconfirm --needed archlinux-keyring
+        if [[ $action == build ]]; then
+            pacman -S --needed --noconfirm base-devel cmake ninja jdk17-openjdk libglvnd \
+                qt6-base qt6-tools qt6-networkauth qtkeychain-qt6 libarchive libsecret \
+                openssl ca-certificates ttf-dejavu
+        else
+            pacman -U --noconfirm "/dist/zml-$version-1-x86_64.pkg.tar.zst"
+            [[ $(pacman -Q zml) == "zml $version-1" ]]
+        fi
+        ;;
+    fedora44|el10)
+        if [[ $target == el10 ]]; then
+            dist=el10
+            jdk=java-21-openjdk-devel
+            dnf -y install dnf-plugins-core epel-release
+            dnf config-manager --set-enabled crb
+        else
+            dist=fc44
+            jdk=java-25-openjdk-devel
+        fi
+        dnf -y install shadow-utils util-linux
+        if [[ $action == build ]]; then
+            dnf -y install rpm-build redhat-rpm-config gcc-c++ cmake ninja-build "$jdk" \
+                qt6-qtbase-devel qt6-qtnetworkauth-devel qt6-qttools-devel qt6-linguist \
+                qtkeychain-qt6-devel libarchive-devel tar gzip
+        else
+            dnf -y --setopt=install_weak_deps=False --setopt=tsflags= install "/dist/zml-$version-1.$dist.x86_64.rpm"
+            [[ $(rpm -q zml) == "zml-$version-1.$dist.x86_64" ]]
+        fi
+        ;;
+    *) exit 2 ;;
+esac
+useradd --create-home --shell /bin/bash zmlci
+cd /home/zmlci
+if [[ $action == build ]]; then
+    runuser -u zmlci -- cp /input zml-source.tar.gz
+    runuser -u zmlci -- tar -xzf zml-source.tar.gz --strip-components=1
+    runuser -u zmlci -- bash scripts/ci/native.sh "$target" "$version"
+    cp build/dist/* /dist/
+else
+    test -x /usr/bin/zml
+    test -s /usr/share/applications/zml.desktop
+    test -s /usr/share/zml/LICENSE
+    test -s /usr/share/zml/MaoTL-LICENSE
+    test -s /usr/share/doc/zml/Privacy.md
+    # A minimal runtime must load the packaged Qt plugins without the SDK.
+    runuser -u zmlci -- env QT_QPA_PLATFORM=offscreen bash -e <<'SMOKE'
+        /usr/bin/zml &
+        pid=$!
+        sleep 5
+        kill -0 "$pid"
+        kill "$pid"
+        wait "$pid" || [[ $? == 143 ]]
+SMOKE
+fi

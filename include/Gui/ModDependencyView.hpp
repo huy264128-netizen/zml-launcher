@@ -1,50 +1,32 @@
 #pragma once
 
-#include <QIcon>
-#include <QList>
-#include <QString>
-#include <QWidget>
+#include "ModSource/ModResolver.hpp"
+#include <QDialog>
+#include <QPixmap>
 
 class QCheckBox;
 class QComboBox;
+class QLabel;
 
-struct ModDependencyVersion {
-  QString id;
-  QString label;
-};
-
-struct ModDependencyRow {
-  QString id;
-  QString name;
-  QString summary;
-  QIcon logo;
-  QList<ModDependencyVersion> versions;
-  QString defaultVersionId;
-  bool checked = true;
-};
-
-struct ModDependencySelection {
-  QString modId;
-  QString versionId;
-};
-
-// 收集本次要下载的条目。取消勾选不改变依赖关系，确认时可以返回空列表。
-class ModDependencyView final : public QWidget {
+class ModDependencyView final : public QDialog {
   Q_OBJECT
 public:
-  explicit ModDependencyView(const QList<ModDependencyRow> &mods,
-                             QWidget *parent = nullptr);
+  ModDependencyView(const ModInstallPlan &plan, ModInstallChoices initial,
+                    const QHash<QString, QString> &names,
+                    const QHash<QString, QPixmap> &icons, QWidget *parent);
 
-  [[nodiscard]] QList<ModDependencySelection> selections() const;
-
-signals:
-  void selectionConfirmed();
+  [[nodiscard]] ModInstallChoices selections() const;
+  void applyIcon(const QUrl &url, const QPixmap &pixmap);
 
 private:
   struct Controls {
-    QString modId;
+    QString key;
+    QSet<QString> optionalKeys;
+    QString defaultVersion;
     QComboBox *version;
     QCheckBox *download;
   };
+  ModInstallChoices initial;
   QList<Controls> rows;
+  QMultiHash<QString, QLabel *> logos;
 };

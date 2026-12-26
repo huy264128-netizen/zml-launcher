@@ -2,6 +2,7 @@
 #include "AppContext/ConfigManager.hpp"
 #include "JvmArgManager/JvmArgParser.hpp"
 #include "Account/Profile.hpp"
+#include <QCoreApplication>
 #include <QFileInfo>
 #include <stdexcept>
 
@@ -14,6 +15,7 @@ QString Instance::name() const {
 void Instance::readConfig() {
   KVConfigManager manager(config);
   manager.bind("selectedJvm", selectedJvm, QString{});
+  manager.bind("useGraalVM", useGraalVM, false);
   manager.bind("selectedOfflineAccount", selectedOfflineAccount, QString{});
   manager.bind("selectedOnlineAccount", selectedOnlineAccount, QString{});
   manager.bind("selectedAccountType", selectedAccountType, QString{});
@@ -37,6 +39,7 @@ void Instance::writeConfig() {
 std::expected<void, QString> Instance::saveConfig(ConfigWriteBatch *batch) {
   KVConfigManager manager(config);
   manager.bind("selectedJvm", selectedJvm);
+  manager.bind("useGraalVM", useGraalVM);
   manager.bind("selectedOfflineAccount", selectedOfflineAccount);
   manager.bind("selectedOnlineAccount", selectedOnlineAccount);
   manager.bind("selectedAccountType", selectedAccountType);
@@ -71,7 +74,7 @@ void Instance::writeJvmArgsConfig() {
 
 std::expected<void, QString> Instance::saveJvmArguments(QList<JvmArgConfig> candidate) {
   if (!QDir().mkpath(QFileInfo(jvmArgsConfigPath()).absolutePath())) {
-    return std::unexpected(QStringLiteral("无法创建实例配置目录。"));
+    return std::unexpected(QCoreApplication::translate("GameInstance", "无法创建实例配置目录。"));
   }
   ArrayConfigManager<JvmArgConfig> manager(jvmArgsConfigPath(), candidate);
   std::expected<void, QString> result;
@@ -134,7 +137,7 @@ std::expected<void, VersionError> Instance::associateVersion(const QDir &source)
   if (!versionAsInstance && !version.canUseForIndependentInstance()) {
     usingVersion.reset();
     versionError = VersionError{VersionErrorCode::UnmanagedVersion, versionDirectory.path(),
-        QStringLiteral("Independent instances require a [Managed] version with managed enabled.")};
+        QStringLiteral("Independent instances require a managed version.")};
     return std::unexpected(*versionError);
   }
   requiredVersion = version.spec;
@@ -146,7 +149,7 @@ std::expected<void, VersionError> Instance::associateVersion(const QDir &source)
 std::expected<LaunchPlan, VersionError> Instance::generateBootArg(const LaunchAccount &account, LaunchTarget target) const {
   if (!account.isVerified())
     return std::unexpected(VersionError{VersionErrorCode::InvalidContext, {},
-        QStringLiteral("账号尚未验证或登录已过期，请重新登录。")});
+        QCoreApplication::translate("GameInstance", "账号尚未验证或登录已过期，请重新登录。")});
   if (versionError)
     return std::unexpected(*versionError);
   if (!usingVersion)
@@ -164,7 +167,7 @@ std::expected<LaunchPlan, VersionError> Instance::generateBootArg(const LaunchAc
   if (!quickPlayMultiplayer.isEmpty()) {
     if (!usingVersion->supportsQuickPlayMultiplayer())
       return std::unexpected(VersionError{VersionErrorCode::InvalidContext, {},
-          QStringLiteral("此版本不支持快速加入服务器。请复制地址，在游戏内手动加入。")});
+          QCoreApplication::translate("GameInstance", "此版本不支持快速加入服务器。请复制地址，在游戏内手动加入。")});
     input.platform.features.insert("is_quick_play_multiplayer", true);
     input.extraPlaceholders.insert("quickPlayMultiplayer", quickPlayMultiplayer);
   }

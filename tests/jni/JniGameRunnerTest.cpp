@@ -102,7 +102,15 @@ private slots:
             QVERIFY(child.waitForFinished(5000));
             QCOMPARE(child.exitStatus(), QProcess::NormalExit);
             QCOMPARE(child.exitCode(), 0);
-            QVERIFY(child.readAllStandardOutput().endsWith(QByteArray::fromHex("0900000004ffffffff")));
+            const auto reply = child.readAllStandardOutput();
+            const auto stopped = QByteArray::fromHex("0900000004ffffffff");
+            if (split == stop.size()) {
+                // 完整的 Stop 随 Launch 到达时，不能再运行游戏或输出启动日志。
+                QCOMPARE(reply, stopped);
+            } else {
+                QVERIFY(reply.contains("MAIN_READY"));
+                QVERIFY(reply.endsWith(stopped));
+            }
         }
     }
 

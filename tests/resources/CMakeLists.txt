@@ -1,0 +1,15 @@
+cmake_minimum_required(VERSION 3.20)
+project(zml_resource_tests LANGUAGES CXX)
+set(CMAKE_CXX_STANDARD 23)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_AUTOMOC ON)
+find_package(Qt6 6.9 REQUIRED COMPONENTS Core Network Test)
+enable_testing()
+add_executable(resource_source_test SourceTest.cpp
+    ../../src/ModSource/CurseForgeSource.cpp
+    ../../src/ModSource/ModrinthSource.cpp)
+target_include_directories(resource_source_test PRIVATE ../../include)
+target_compile_definitions(resource_source_test PRIVATE ZML_RESOURCE_TESTS)
+target_link_libraries(resource_source_test PRIVATE Qt6::Core Qt6::Network Qt6::Test)
+add_test(NAME resource_sources COMMAND resource_source_test)
+set_tests_properties(resource_sources PROPERTIES TIMEOUT 40)

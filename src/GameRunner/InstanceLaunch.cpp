@@ -2,6 +2,7 @@
 #include "AppContext/AppContext.hpp"
 #include "InstallVersion/ManagedInstall.hpp"
 #include <QFileInfo>
+#include <QLockFile>
 #include <algorithm>
 
 namespace {
@@ -18,6 +19,26 @@ void OfflineLaunchController::startInstance(const DotMinecraft &minecraft, const
         emit sendLog(QByteArrayLiteral("A game launch is already active.\n"));
         return;
     }
+    const auto account = profile.launchAccount();
+    if (!account || !account->isVerified()) {
+        emit failed(account ? tr("请登录微软账号并验证游戏所有权。") : account.error(), {});
+        emit finished(-1);
+        return;
+    }
+    auto lock = InstanceModLock::acquire(source.directory);
+    if (!lock) {
+        emit failed(lock.error(), source.directory.path());
+        emit finished(-1);
+        return;
+    }
+    startReserved(minecraft, source, *account, installer, std::move(*lock), {});
+}
+
+void OfflineLaunchController::startReserved(const DotMinecraft &minecraft, const Instance &source,
+        const LaunchAccount &account, GameInstaller &installer,
+        InstanceModLock::Ptr reservation, std::shared_ptr<QLockFile> files) {
+    modLock = std::move(reservation);
+    sharedFiles = std::move(files);
     auto fail = [this](const QString &message, const QString &path = {}) {
         setPhase(Phase::Idle);
         emit statusChanged(tr("启动失败。"));
@@ -29,29 +50,22 @@ void OfflineLaunchController::startInstance(const DotMinecraft &minecraft, const
         fail(tr("未知启动模式：%1").arg(minecraft.launchMode));
         return;
     }
-    const auto preparedAccount = profile.launchAccount();
-    if (!preparedAccount || !preparedAccount->isVerified()) {
-        fail(preparedAccount ? tr("请登录微软账号并验证游戏所有权。") : preparedAccount.error());
+    if (!account.isVerified() || !modLock || !modLock->covers(source.directory)) {
+        fail(tr("启动账号失效或实例目录已更改，请重新启动。"));
         return;
     }
-    auto lock = InstanceModLock::acquire(source.directory);
-    if (!lock) {
-        fail(lock.error(), source.directory.path());
-        return;
-    }
-    modLock = std::move(*lock);
-    const auto account = *preparedAccount;
     const auto backend = *mode;
     auto directory = std::make_shared<DotMinecraft>(minecraft);
     auto instance = std::make_shared<Instance>(source);
     instance->minecraftDirectory = directory->dotMinecraftDirectory;
-    auto launch = [this, directory, instance, account, backend, useGraalVM = context.settings.useGraalVM, fail] {
-        if (!instance->directory.isAbsolute() || !QDir().mkpath(instance->directory.absolutePath())) {
+    auto launch = [this, directory, instance, account, backend, fail] {
+        if (!instance->directory.isAbsolute() || !modLock->covers(instance->directory) ||
+            (verifyDirectories && !verifyDirectories()) || !QDir().mkpath(instance->directory.absolutePath())) {
             fail(tr("无法创建实例运行目录。"), instance->directory.path());
             return;
         }
         if (!instance->versionAsInstance) emit instanceResolved(*instance);
-        startPrepared(*directory, *instance, account, backend, useGraalVM);
+        startPrepared(*directory, *instance, account, backend);
     };
     const auto required = source.requiredVersion;
     if (required.minecraftVersion.isEmpty()) {
@@ -62,15 +76,28 @@ void OfflineLaunchController::startInstance(const DotMinecraft &minecraft, const
     QList<QDir> candidates;
     if (!source.versionDirectory.path().isEmpty() && source.versionDirectory.path() != ".")
         candidates.append(source.versionDirectory);
-    const QDir versions(directory->dotMinecraftDirectory.filePath("versions"));
-    for (const auto &name : versions.entryList(QDir::Dirs | QDir::NoDotAndDotDot, QDir::Name)) {
-        const QDir path(versions.filePath(name));
-        if (!candidates.contains(path)) candidates.append(path);
+    if (!source.versionAsInstance) {
+        const QDir versions(directory->dotMinecraftDirectory.filePath("versions"));
+        for (const auto &name : versions.entryList(QDir::Dirs | QDir::NoDotAndDotDot, QDir::Name)) {
+            const QDir path(versions.filePath(name));
+            if (!candidates.contains(path)) candidates.append(path);
+        }
     }
     for (const auto &path : candidates) {
-        if (!source.versionAsInstance && !path.dirName().startsWith("[Managed]")) continue;
         const auto json = path.filePath(path.dirName() + ".json");
         if (!QFileInfo::exists(json)) continue;
+        if (verifyDirectories) {
+            const QFileInfo candidate(path.absolutePath());
+            const auto parent = QFileInfo(candidate.canonicalFilePath()).absolutePath();
+            const auto versions = QDir(directory->dotMinecraftDirectory.canonicalPath()).filePath("versions");
+            if (candidate.isSymLink() || candidate.isJunction() || parent != versions) {
+                if (path == source.versionDirectory) {
+                    fail(tr("关联版本不在原游戏根的 versions 目录中，请重新加载。"), path.path());
+                    return;
+                }
+                continue;
+            }
+        }
         const auto associated = instance->associateVersion(path);
         if (!associated) {
             if (associated.error().code == VersionErrorCode::UnmanagedVersion) continue;
@@ -86,6 +113,12 @@ void OfflineLaunchController::startInstance(const DotMinecraft &minecraft, const
             return;
         }
     }
+    if (source.versionAsInstance) {
+        fail(tr("版本实例的文件缺失或已改变，请重新加载游戏目录。"), source.versionDirectory.path());
+        return;
+    }
+    // GameInstaller 必须自行持有 install.lock，完成后再接回共享文件的读取租约。
+    if (sharedFiles) sharedFiles->unlock();
     auto *operation = new QObject(this);
     resolution = operation;
     auto *job = new ManagedInstall(installer, *directory, required, operation);
@@ -99,13 +132,28 @@ void OfflineLaunchController::startInstance(const DotMinecraft &minecraft, const
         abort(tr("安装器已销毁，取消启动。"));
     });
     connect(job, &ManagedInstall::failed, operation, abort);
-    connect(job, &ManagedInstall::installing, operation, [this, operation](const QString &message) {
+    connect(job, &ManagedInstall::installing, operation, [this, operation, fail](const QString &message) {
+        if (verifyDirectories && !verifyDirectories()) {
+            // ManagedInstall 在该信号返回后复核接收者，必须同步取消，阻止提交到被替换的目录。
+            resolution.clear();
+            delete operation;
+            fail(tr("查询版本期间实例目录已改变，请重新加载。"));
+            return;
+        }
         setPhase(Phase::Installing);
         if (resolution == operation) emit statusChanged(message);
     });
     connect(job, &ManagedInstall::succeeded, operation,
             [this, operation, required, instance, abort, launch](const Version &version) {
         if (resolution != operation) return;
+        if (verifyDirectories && !verifyDirectories()) {
+            abort(tr("安装期间实例目录已改变，请重新加载。"));
+            return;
+        }
+        if (sharedFiles && !sharedFiles->tryLock(0)) {
+            abort(tr("安装后有其他任务正在修改游戏文件，请稍后重试。"));
+            return;
+        }
         const auto loaded = instance->associateVersion(version.directory);
         if (!loaded) { abort(loaded.error().message, loaded.error().path); return; }
         if (!instance->usingVersion->canUseForIndependentInstance() || !matches(instance->usingVersion->spec, required)) {
@@ -120,5 +168,6 @@ void OfflineLaunchController::startInstance(const DotMinecraft &minecraft, const
     setPhase(Phase::Resolving);
     if (resolution == operation)
         emit statusChanged(tr("正在查询缺失版本 %1…").arg(required.minecraftVersion));
-    job->start();
+    if (resolution == operation) job->start();
+    else job->deleteLater();
 }

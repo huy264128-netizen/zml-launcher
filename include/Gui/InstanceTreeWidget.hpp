@@ -19,10 +19,15 @@ public:
     // 校验、原子保存、提交内存后刷新；失败只更新错误提示并发出 operationFailed。
     bool createFolder(const QString &name, const QString &parent = {});
     bool renameFolder(const QString &name, const QString &newName);
+    bool removeEmptyFolder(const QString &name);
     bool moveNode(const QString &name, const QString &parent = {});
     QAction *createFolderAction() const { return create; }
     QAction *renameFolderAction() const { return rename; }
+    QAction *removeEmptyFolderAction() const { return removeEmpty; }
     QAction *moveNodeAction() const { return move; }
+    // 由能在 instancesChanged 后重载完整实例列表的宿主页启用。纯分组预览保持只编辑分组。
+    using MoveGuard = std::function<std::expected<void, QString>(const QString &)>;
+    void enableInstanceOperations(MoveGuard guard = {});
 
 public slots:
     void refresh();
@@ -31,6 +36,9 @@ signals:
     void treeChanged();
     void operationFailed(const QString &message);
     void instanceSelected(const QString &name);
+    void instancesChanged(const QString &root);
+    void instanceAboutToMove(const QString &game);
+    void instanceMoveAborted(const QString &game);
 
 private:
     bool apply(const std::function<std::expected<void, QString>(DotMinecraft &)> &edit,
@@ -48,7 +56,11 @@ private:
     QLabel *selection;
     QAction *create;
     QAction *rename;
+    QAction *removeEmpty;
     QAction *move;
+    QAction *renameInstance = nullptr;
+    QAction *trashInstance = nullptr;
+    QAction *openTrash = nullptr;
     QHash<QString, QTreeWidgetItem *> items;
     bool validTree = false;
 };

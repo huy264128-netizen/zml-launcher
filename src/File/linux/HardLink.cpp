@@ -18,6 +18,16 @@ regularFileInfo(const std::filesystem::path &path) {
 }
 } // namespace
 
+std::expected<FileIdentity, std::error_code>
+directoryIdentity(const std::filesystem::path &path) {
+  struct stat info {};
+  if (::lstat(path.c_str(), &info) != 0)
+    return std::unexpected(std::error_code(errno, std::generic_category()));
+  if (!S_ISDIR(info.st_mode))
+    return std::unexpected(std::make_error_code(std::errc::invalid_argument));
+  return FileIdentity{info.st_dev, info.st_ino, 0};
+}
+
 std::expected<void, std::error_code>
 createHardLink(const std::filesystem::path &existingPath,
                const std::filesystem::path &linkPath) {

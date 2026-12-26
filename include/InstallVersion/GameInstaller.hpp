@@ -80,6 +80,7 @@ public:
   // 构造时启动全部清单获取，不等待结果；通过 ready/manifestFetchFailed 接收结果。
   explicit GameInstaller(DownloadManager &downloadManager,
                          QObject *parent = nullptr, bool fetchAllManifests = true);
+  [[nodiscard]] DownloadManager &downloads() const { return downloadManager; }
   [[nodiscard]] bool isInstalling() const { return !activeInstallation.isNull(); }
 
   void fetchVanillaManifest();
@@ -99,10 +100,10 @@ public:
   void fetchRiftManifest();
   void fetchCleanroomLoaderManifest();
 
-  // 仅下载到整合包暂存目录，沿用安装信号，任务名为 Modrinth。
+  // 仅下载到整合包暂存目录，沿用安装信号，任务名为 Modrinth 或 CurseForge。
   void downloadModpack(const DotMinecraft &minecraft, std::shared_ptr<Modpack> pack);
 
-  // 所有安装接口显式接收 managed 并同步保存；供独立实例引用时还需 [Managed] 名称前缀。
+  // 所有安装接口显式接收 managed 并同步保存，目录名仅为命名约定。
   // vanillaVersion 指定来源版本，versionName 指定 versions 下的目标名称。
   // 异步安装版本及其依赖；同一安装器同时仅接受一个安装。
   // 校验通过后才发布版本 JSON；失败保留已验证的缓存文件以供重试。

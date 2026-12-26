@@ -1,6 +1,7 @@
 #include "ModLibrary/InstanceMods.hpp"
 #include "ModLibrary/ModMetadata.hpp"
 
+#include <QCoreApplication>
 #include <QDateTime>
 #include <QDebug>
 #include <QFile>
@@ -94,7 +95,7 @@ QString writeRecordsToDisk(const QString &configPath,
   if (info.isSymLink() || info.isJunction() ||
       !QDir().mkpath(info.absolutePath()) ||
       !realDirectory(info.absolutePath()))
-    return QStringLiteral("模组索引路径不可用：%1").arg(configPath);
+    return QCoreApplication::translate("ModLibrary", "模组索引路径不可用：%1").arg(configPath);
   QJsonArray array;
   for (const auto &rec : records)
     array.append(toJson(rec));
@@ -102,7 +103,7 @@ QString writeRecordsToDisk(const QString &configPath,
   QSaveFile out(configPath);
   if (!out.open(QIODevice::WriteOnly) || out.write(bytes) != bytes.size() ||
       !out.commit())
-    return QStringLiteral("无法保存模组索引 %1：%2")
+    return QCoreApplication::translate("ModLibrary", "无法保存模组索引 %1：%2")
         .arg(configPath, out.errorString());
   return {};
 }
@@ -153,7 +154,7 @@ InstanceModLock::acquire(const QDir &instance) {
   active.removeIf([](auto it) { return it.value().expired(); });
   if (active.contains(key))
     return std::unexpected(
-        QStringLiteral("实例正在启动、运行或修改模组，请稍后重试。"));
+        QCoreApplication::translate("ModLibrary", "实例正在启动、运行或修改模组，请稍后重试。"));
   Ptr token(new InstanceModLock(key));
   active.insert(key, token);
   return token;
@@ -170,7 +171,7 @@ struct InstanceModIndex::Table {
   QString error;
   bool initialized = false;
   bool staging = false;
-  void scan(const QDir &instance);
+  void scanLocked(const QDir &instance);
   std::expected<void, QString> save() {
     if (staging)
       return {};
@@ -186,21 +187,48 @@ struct InstanceModIndex::State {
   QDir instance;
   std::shared_ptr<Table> data = std::make_shared<Table>();
   QFuture<void> scan;
+  QMutex releasesMutex;
+  QMap<QStringList, ModInfo> releases;
+  static std::shared_ptr<State> forInstance(const QDir &instance,
+                                           const QString &configFilePath);
   void start() {
-    scan =
-        QtConcurrent::run([dir = instance, table = data] { table->scan(dir); });
+    scan = QtConcurrent::run([dir = instance, table = data] {
+      QMutexLocker lock(&table->mutex);
+      table->scanLocked(dir);
+    });
   }
 };
 
-void InstanceModIndex::Table::scan(const QDir &instance) {
+void InstanceModIndex::rememberRelease(const ModRef &ref, const ModRelease &release) const {
+  if (!state || (ref.sourceId != "modrinth" && ref.sourceId != "curseforge") ||
+      ref.projectId.isEmpty() || release.releaseId.isEmpty() ||
+      (!ref.releaseId.isEmpty() && ref.releaseId != release.releaseId) ||
+      !release.dependencies || release.files.isEmpty())
+    return;
+  ModInfo info;
+  info.project.ref = {ref.sourceId, ref.projectId, {}};
+  auto copy = release;
+  for (auto &file : copy.files) file.urls.clear();
+  info.releases.append(std::move(copy));
+  QMutexLocker guard(&state->releasesMutex);
+  state->releases.insert({ref.sourceId, ref.projectId, release.releaseId}, std::move(info));
+  if (state->releases.size() > 4096) state->releases.erase(state->releases.begin());
+}
+
+QList<ModInfo> InstanceModIndex::trustedReleases() const {
+  if (!state) return {};
+  QMutexLocker guard(&state->releasesMutex);
+  return state->releases.values();
+}
+
+void InstanceModIndex::Table::scanLocked(const QDir &instance) {
   // 重扫和增删使用同一张表、同一把锁，避免旧扫描异步覆盖新记录。
-  QMutexLocker lock(&mutex);
   const QFileInfo zml(instance.filePath("zml"));
   const QFileInfo config(configPath);
   if (!realDirectory(instance.absolutePath()) || zml.isSymLink() ||
       zml.isJunction() || config.isSymLink() || config.isJunction() ||
       (config.exists() && (!config.isFile() || !config.isReadable()))) {
-    error = QStringLiteral("实例或模组索引路径不可用：%1").arg(instance.path());
+    error = QCoreApplication::translate("ModLibrary", "实例或模组索引路径不可用：%1").arg(instance.path());
     items.clear();
     initialized = false;
     return;
@@ -269,8 +297,9 @@ void InstanceModIndex::Table::scan(const QDir &instance) {
     (void)save();
 }
 
-void InstanceModIndex::initialize(const QDir &instanceDirectory,
-                                  const QString &configFilePath) {
+std::shared_ptr<InstanceModIndex::State>
+InstanceModIndex::State::forInstance(const QDir &instanceDirectory,
+                                     const QString &configFilePath) {
   const auto dir = instanceDirectory.absolutePath();
   const auto cfg = configFilePath.isEmpty()
                        ? instanceDirectory.absoluteFilePath("zml/mods.json")
@@ -281,16 +310,39 @@ void InstanceModIndex::initialize(const QDir &instanceDirectory,
   QMutexLocker lock(&mutex);
   states.removeIf([](auto it) { return it.value().expired(); });
   const auto key = qMakePair(dir, cfg);
-  state = states.value(key).lock();
+  auto state = states.value(key).lock();
   if (!state) {
     state = std::make_shared<State>();
     state->instance = QDir(dir);
     state->data->configPath = cfg;
     states.insert(key, state);
   }
+  return state;
+}
+
+void InstanceModIndex::initialize(const QDir &instanceDirectory,
+                                  const QString &configFilePath) {
+  state = State::forInstance(instanceDirectory, configFilePath);
   QMutexLocker schedule(&state->mutex);
   if (!state->scan.isRunning())
     state->start();
+}
+
+std::expected<void, QString> InstanceModIndex::publishRestore(
+    const QDir &instance, const InstanceModLock::Ptr &lock,
+    bool restoresLocalIndex, const FileStep &publish) {
+  if (!lock || !lock->covers(instance))
+    return std::unexpected(QCoreApplication::translate("ModLibrary", "实例恢复锁无效。"));
+  const auto shared = State::forInstance(instance, {});
+  auto &table = *shared->data;
+  QMutexLocker guard(&table.mutex);
+  auto result = publish();
+  if (result && table.initialized) {
+    if (restoresLocalIndex)
+      table.initialized = false;
+    table.scanLocked(instance);
+  }
+  return result;
 }
 
 void InstanceModIndex::rebuild() {
@@ -324,7 +376,7 @@ QString InstanceModIndex::error() const {
     QMutexLocker lock(&data->mutex);
     return data->error;
   }
-  return QStringLiteral("模组索引尚未初始化。");
+  return QCoreApplication::translate("ModLibrary", "模组索引尚未初始化。");
 }
 
 QList<InstalledModRecord> InstanceModIndex::records(ModScope scope) const {
@@ -375,7 +427,7 @@ std::expected<void, QString> InstanceModIndex::upsert(InstalledModRecord record,
                                                       bool moved) const {
   const auto data = table();
   if (!data || record.fileName.isEmpty())
-    return std::unexpected(QStringLiteral("无效的模组记录。"));
+    return std::unexpected(QCoreApplication::translate("ModLibrary", "无效的模组记录。"));
   normalizeRecord(record);
   QMutexLocker lock(&data->mutex);
   const auto path = instanceModDirectory(state->instance, record.enabled)
@@ -397,12 +449,40 @@ InstanceModIndex::removeByFileName(const QString &fileName,
                                    bool enabled) const {
   const auto data = table();
   if (!data)
-    return std::unexpected(QStringLiteral("模组索引尚未初始化。"));
+    return std::unexpected(QCoreApplication::translate("ModLibrary", "模组索引尚未初始化。"));
   QMutexLocker lock(&data->mutex);
   if (data->items.removeIf([&](const InstalledModRecord &rec) {
         return rec.fileName == fileName && rec.enabled == enabled;
       }))
     return data->save();
+  return {};
+}
+
+std::expected<void, QString> InstanceModIndex::commitFiles(
+    const InstanceModLock::Ptr &lock, const QList<InstalledModRecord> &before,
+    QList<InstalledModRecord> after, const FileStep &publish,
+    const FileStep &restore) const {
+  const auto live = table();
+  if (!live || live->staging || !lock || !lock->covers(state->instance))
+    return std::unexpected(QCoreApplication::translate("ModLibrary", "实例更新锁无效。"));
+  QMutexLocker guard(&live->mutex);
+  if (live->items != before || !live->error.isEmpty())
+    return std::unexpected(QCoreApplication::translate("ModLibrary", "模组索引已变化，请重新检查。"));
+  sortRecords(after);
+  auto result = publish();
+  if (result && after != before) {
+    if (const auto error = writeRecordsToDisk(live->configPath, after);
+        !error.isEmpty())
+      result = std::unexpected(error);
+  }
+  if (!result) {
+    if (auto restored = restore(); !restored) {
+      live->error = restored.error();
+      return std::unexpected(result.error() + "\n" + restored.error());
+    }
+    return result;
+  }
+  live->items = std::move(after);
   return {};
 }
 
@@ -412,7 +492,7 @@ std::expected<void, QString> InstanceModIndex::batch(
     const std::function<void(InstanceModIndex)> &edit) const {
   const auto live = table();
   if (!live)
-    return std::unexpected(QStringLiteral("模组索引尚未初始化。"));
+    return std::unexpected(QCoreApplication::translate("ModLibrary", "模组索引尚未初始化。"));
   InstanceModIndex staged;
   staged.state = std::make_shared<State>();
   staged.state->instance = state->instance;

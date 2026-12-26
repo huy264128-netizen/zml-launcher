@@ -1,4 +1,5 @@
 #include "AppContext/ConfigManager.hpp"
+#include <QCoreApplication>
 #include <QFileInfo>
 #include <utility>
 
@@ -14,24 +15,24 @@ bool matchesFile(const QString &path, const std::optional<QByteArray> &expected)
 std::expected<void, QString> ConfigWriteBatch::stage(const QString &path, QByteArray json) {
   const QFileInfo info(path);
   if (path.isEmpty() || !info.absoluteDir().mkpath("."))
-    return std::unexpected(QStringLiteral("无法创建配置目录 %1").arg(info.absolutePath()));
+    return std::unexpected(QCoreApplication::translate("AppContext", "无法创建配置目录 %1").arg(info.absolutePath()));
   const QString target = info.absoluteFilePath();
   for (const auto &entry : files)
     if (entry.file->fileName() == target)
-      return std::unexpected(QStringLiteral("重复的配置文件 %1").arg(target));
+      return std::unexpected(QCoreApplication::translate("AppContext", "重复的配置文件 %1").arg(target));
   std::optional<QByteArray> previous;
   if (info.exists()) {
     QFile source(target);
     if (!info.isFile() || info.size() > 16 * 1024 * 1024 || !source.open(QIODevice::ReadOnly))
-      return std::unexpected(QStringLiteral("无法读取原配置 %1").arg(target));
+      return std::unexpected(QCoreApplication::translate("AppContext", "无法读取原配置 %1").arg(target));
     previous = source.readAll();
     if (source.error() != QFileDevice::NoError)
-      return std::unexpected(QStringLiteral("读取原配置失败 %1").arg(target));
+      return std::unexpected(QCoreApplication::translate("AppContext", "读取原配置失败 %1").arg(target));
     if (*previous == json) return {};
   }
   auto file = std::make_unique<QSaveFile>(target);
   if (!file->open(QIODevice::WriteOnly) || file->write(json) != json.size() || !file->flush())
-    return std::unexpected(QStringLiteral("%1，%2").arg(target, file->errorString()));
+    return std::unexpected(QObject::tr("%1，%2").arg(target, file->errorString()));
   files.push_back({std::move(file), std::move(previous), std::move(json)});
   return {};
 }
@@ -42,11 +43,11 @@ std::expected<void, QString> ConfigWriteBatch::commit(const std::atomic_bool *ca
     const auto path = it->file->fileName();
     QString error;
     if (cancelled && *cancelled)
-      error = QStringLiteral("已取消保存 %1").arg(path);
+      error = QCoreApplication::translate("AppContext", "已取消保存 %1").arg(path);
     else if (!matchesFile(path, it->previous))
-      error = QStringLiteral("配置文件已被其他操作更改，请重新加载 %1").arg(path);
+      error = QCoreApplication::translate("AppContext", "配置文件已被其他操作更改，请重新加载 %1").arg(path);
     else if (!it->file->commit())
-      error = QStringLiteral("%1，%2").arg(path, it->file->errorString());
+      error = QObject::tr("%1，%2").arg(path, it->file->errorString());
     else
       continue;
     // 仅恢复本批次刚写入的内容，保留意外发生的其他修改。
@@ -60,7 +61,7 @@ std::expected<void, QString> ConfigWriteBatch::commit(const std::atomic_bool *ca
             && restore.write(*it->previous) == it->previous->size() && restore.commit())
           continue;
       }
-      error += QStringLiteral("\n原配置未能恢复，请检查 %1").arg(name);
+      error += restoreFailurePrefix() + name;
     }
     return std::unexpected(error);
   }

@@ -1,5 +1,6 @@
 #include "AppContext/ServerBookmarks.hpp"
 #include "AppContext/ConfigManager.hpp"
+#include <QCoreApplication>
 #include <QHostAddress>
 #include <QRegularExpression>
 #include <QSet>
@@ -13,7 +14,7 @@ void ServerBookmark::configureConfig(ArrayConfigManager<ServerBookmark> &manager
 
 std::expected<QString, QString> ServerBookmark::normalizeAddress(const QString &input) {
     const auto address = input.trimmed();
-    const auto invalid = std::unexpected(QStringLiteral("请输入域名、IPv4 或 [IPv6]，可附加 1 至 65535 的端口。"));
+    const auto invalid = std::unexpected(QCoreApplication::translate("AppContext", "请输入域名、IPv4 或 [IPv6]，可附加 1 至 65535 的端口。"));
     if (address.isEmpty() || address.size() > 320 || address.contains('%')) return invalid;
     for (const auto c : address)
         if (c.isSpace() || !c.isPrint()) return invalid;
@@ -56,10 +57,10 @@ std::expected<void, QString> validate(QList<ServerBookmark> &items) {
     for (auto &item : items) {
         item.name = item.name.trimmed();
         if (item.name.isEmpty() || item.name.size() > 80 || item.name.contains('\n') || item.name.contains('\r'))
-            return std::unexpected(QStringLiteral("服务器名称需为 1 至 80 个字符。"));
+            return std::unexpected(QCoreApplication::translate("AppContext", "服务器名称需为 1 至 80 个字符。"));
         auto address = ServerBookmark::normalizeAddress(item.address);
         if (!address) return std::unexpected(address.error());
-        if (addresses.contains(*address)) return std::unexpected(QStringLiteral("该服务器地址已收藏。"));
+        if (addresses.contains(*address)) return std::unexpected(QCoreApplication::translate("AppContext", "该服务器地址已收藏。"));
         item.address = *address;
         addresses.insert(item.address);
     }

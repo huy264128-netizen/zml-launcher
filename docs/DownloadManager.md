@@ -14,7 +14,7 @@ DownloadTaskPtr task = manager->download(
     {"https://example.org/file.zip"}, "/path/to/downloads", "file.zip");
 ```
 
-`download()` 立即返回共享任务指针，安装、启动及提交下载均异步完成。提交后会自动查询一次状态；GUI 可用自己的定时器调用 `manager->refreshTask(task)` 持续更新。任务数据应在管理器所在线程访问，`QSharedPointer` 负责共享生命周期。
+`download()` 立即返回共享任务指针，安装、启动及提交下载均异步完成。`AriaManager` 自动轮询任务状态，界面监听 `taskChanged` 更新进度。任务数据应在管理器所在线程访问，`QSharedPointer` 负责共享生命周期。
 
 也可以只准备引擎，再发送 RPC。`sendRpc()` 自动加入授权令牌，调用者只传业务参数：
 
@@ -44,9 +44,9 @@ auto task = manager->download(
 list->addTask(task);
 ```
 
-列表监听管理器的 `taskChanged`，并每秒刷新已经加入列表且尚未结束的任务。`addTask()` 对同一个共享任务去重；`removeTask()` 和 `clear()` 只移除展示内容，不会取消下载。只有显式加入列表的任务才会显示，移除后不会因迟到的 RPC 响应重新出现。没有绑定管理器时，可以手动更新任务后再次调用 `addTask()` 刷新相应卡片。
+列表监听管理器的 `taskChanged`，仅在后端不负责轮询时定时刷新列表中尚未结束的任务。`addTask()` 对同一个共享任务去重；`removeTask()` 和 `clear()` 只移除展示内容，不会取消下载。只有显式加入列表的任务才会显示，移除后不会因迟到的 RPC 响应重新出现。没有绑定管理器时，可以手动更新任务后再次调用 `addTask()` 刷新相应卡片。
 
-运行启动器后，首个“下载预览”标签显示 `DownloadTestPage`。它用内存演示数据展示全部状态、同步进度和未知大小的下载，提供暂停动画、重播、清空与恢复列表操作；预览不会启动下载引擎或安装软件。
+运行启动器后，顶部[“下载中心”](next-wave/03-download-center.md)标签显示 `DownloadCenterWidget`，共享主进程的下载任务列表与控制项。
 
 ## Linux 安装表
 

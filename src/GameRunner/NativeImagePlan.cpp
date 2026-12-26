@@ -1,6 +1,7 @@
 #include "NativeImagePlan_p.hpp"
 #include "AppContext/JvmScanner.hpp"
 #include "JvmArgManager/JvmArgParser.hpp"
+#include <QCoreApplication>
 #include <QCryptographicHash>
 #include <QFile>
 #include <QJsonDocument>
@@ -87,7 +88,7 @@ NativeImagePlan::prepare(LaunchPlan &launch, LaunchModes::Backend mode, const QD
     image->mainClass = QString(launch.mainClass).replace('/', '.');
     static const QRegularExpression mainName(QStringLiteral(R"(\A[\p{L}_$][\p{L}\p{N}_$]*(?:\.[\p{L}_$][\p{L}\p{N}_$]*)*\z)"));
     if (!mainName.match(image->mainClass).hasMatch())
-        return error(QStringLiteral("Native Image 需要有效的 Java 主类名。"));
+        return error(QCoreApplication::translate("GameRunner", "Native Image 需要有效的 Java 主类名。"));
     QStringList runtimeOptions;
     try {
         for (const auto &arg : parseJvmArgList(launch.jvmArguments)) {
@@ -98,64 +99,65 @@ NativeImagePlan::prepare(LaunchPlan &launch, LaunchModes::Backend mode, const QD
                     const QFileInfo file(launch.workingDirectory, part);
                     if (part.isEmpty() || !file.isFile() || part.contains(QChar::Null) ||
                         part.contains('\n') || part.contains('\r'))
-                        return error(QStringLiteral("Native Image 的 classpath 仅支持明确的 JAR 文件。"));
+                        return error(QCoreApplication::translate("GameRunner", "Native Image 的 classpath 仅支持明确的 JAR 文件。"));
                     image->classPath.append(file.absoluteFilePath());
                 }
             } else if (token.startsWith("-agentlib:native-image-agent") ||
                        (token.startsWith("-agentpath:") && token.contains("native-image-agent"))) {
-                return error(QStringLiteral("ZML 会自动添加采集 Agent，请移除重复的 native-image-agent 参数。"));
+                return error(QCoreApplication::translate("GameRunner", "ZML 会自动添加采集 Agent，请移除重复的 native-image-agent 参数。"));
             } else if (token.startsWith("-D") || token.startsWith("-Xmx") ||
                        token.startsWith("-Xms") || token.startsWith("-Xss")) {
                 runtimeOptions.append(token);
             }
         }
     } catch (const std::invalid_argument &) {
-        return error(QStringLiteral("Native Image 的 JVM 参数缺少参数值。"));
+        return error(QCoreApplication::translate("GameRunner", "Native Image 的 JVM 参数缺少参数值。"));
     }
-    if (image->classPath.isEmpty()) return error(QStringLiteral("Native Image 缺少 classpath。"));
+    if (image->classPath.isEmpty()) return error(QCoreApplication::translate("GameRunner", "Native Image 缺少 classpath。"));
 
     // 原生程序与导入的游戏文件分开存放，按真实实例路径和宿主类型隔离。
     const auto instance = launch.workingDirectory.canonicalPath();
-    if (instance.isEmpty()) return error(QStringLiteral("实例目录不存在。"));
+    if (instance.isEmpty()) return error(QCoreApplication::translate("GameRunner", "实例目录不存在。"));
     const auto key = QCryptographicHash::hash(instance.toUtf8(), QCryptographicHash::Sha256).toHex();
     image->cache = QDir(profile.absoluteFilePath("native-images/" + QString::fromLatin1(key)
                                               + (image->embedded ? "/shared" : "/process")));
     const auto &cache = image->cache;
-    if (!cache.mkpath(".")) return error(QStringLiteral("无法创建 Native Image 目录。"), cache.path());
+    if (!cache.mkpath(".")) return error(QCoreApplication::translate("GameRunner", "无法创建 Native Image 目录。"), cache.path());
     image->lock = std::make_unique<QLockFile>(cache.filePath("image.lock"));
     image->lock->setStaleLockTime(0);
     if (!image->lock->tryLock())
-        return error(QStringLiteral("无法锁定原生镜像目录，请检查权限或等待其他启动结束。"), cache.path());
+        return error(QCoreApplication::translate("GameRunner", "无法锁定原生镜像目录，请检查权限或等待其他启动结束。"), cache.path());
     image->mods = QDir(launch.workingDirectory.filePath("mods"));
     image->fingerprint = inputs(*image);
-    if (image->fingerprint.isEmpty()) return error(QStringLiteral("无法校验游戏依赖或模组。"));
+    if (image->fingerprint.isEmpty()) return error(QCoreApplication::translate("GameRunner", "无法校验游戏依赖或模组。"));
     const auto current = readCurrent(cache);
     if (current.isEmpty()) {
-        image->buildReason = QStringLiteral("当前实例和运行方式还没有可用的原生镜像。");
+        image->buildReason = QCoreApplication::translate("GameRunner", "当前实例和运行方式还没有可用的原生镜像。");
     } else if (current["inputs"].toString() != QString::fromLatin1(image->fingerprint)) {
-        image->buildReason = QStringLiteral("版本、依赖或模组已变化。");
+        image->buildReason = QCoreApplication::translate("GameRunner", "版本、依赖或模组已变化。");
     } else {
         image->program = cache.filePath(current["directory"].toString() + '/' + imageName(image->embedded));
         const auto hash = current["sha256"].toString();
         if (hash.size() == 64 && validProgram(*image) && QString::fromLatin1(digest(image->program)) == hash) {
+            image->mode = Mode::RunImage;
             launch.jvmArguments = std::move(runtimeOptions);
             return image;
         }
-        image->buildReason = QStringLiteral("原生镜像缺失或校验失败。");
+        image->buildReason = QCoreApplication::translate("GameRunner", "原生镜像缺失或校验失败。");
     }
 
     const int required = std::max(8, version.requiredJavaMajorVersion());
     const auto runtime = search.find(required);
     if (!runtime)
-        return error(image->buildReason + QStringLiteral("构建需要包含 native-image 和采集 Agent 的 GraalVM（Java %1+）。请在全局设置中添加，或在 GraalVM 选项卡关闭此功能。").arg(required));
+        return error(image->buildReason + QCoreApplication::translate("GameRunner", "构建需要包含 native-image 和采集 Agent 的 GraalVM（Java %1+）。请在“设置 → Java 运行时”中添加，或关闭 GraalVM 启动。").arg(required));
     launch.javaHome = runtime->path.absolutePath();
     image->compiler = JvmScanner::nativeImageBuilder(runtime->path);
-    if (image->compiler.isEmpty()) return error(QStringLiteral("GraalVM 编译工具不可用。"), launch.javaHome);
+    if (image->compiler.isEmpty()) return error(QCoreApplication::translate("GameRunner", "GraalVM 编译工具不可用。"), launch.javaHome);
     image->staging = std::make_unique<QTemporaryDir>(cache.filePath("image-XXXXXX"));
-    if (!image->staging->isValid()) return error(QStringLiteral("无法创建构建临时目录。"), cache.path());
+    if (!image->staging->isValid()) return error(QCoreApplication::translate("GameRunner", "无法创建构建临时目录。"), cache.path());
     const auto metadata = image->staging->filePath("metadata");
     if (metadata.contains(',') || metadata.contains("{pid}") || metadata.contains("{datetime}"))
-        return error(QStringLiteral("采集目录含有 Native Image Agent 的保留字符。"), metadata);
+        return error(QCoreApplication::translate("GameRunner", "采集目录含有 Native Image Agent 的保留字符。"), metadata);
     image->program = image->staging->filePath(imageName(image->embedded));
     launch.jvmArguments.prepend("-agentlib:native-image-agent=config-output-dir=" + metadata);
     return image;
@@ -164,14 +166,14 @@ NativeImagePlan::prepare(LaunchPlan &launch, LaunchModes::Backend mode, const QD
 std::expected<QStringList, QString> NativeImagePlan::compilerArguments() const {
     const QDir metadata(staging->filePath("metadata"));
     if (metadata.entryList({"reachability-metadata.json", "*-config.json"}, QDir::Files | QDir::NoSymLinks).isEmpty())
-        return std::unexpected(QStringLiteral("没有采集到 Native Image 元数据，已取消构建。"));
+        return std::unexpected(QCoreApplication::translate("GameRunner", "没有采集到 Native Image 元数据，已取消构建。"));
     // Minecraft 的 classpath 可能超过系统命令行长度限制。参数文件只写入编译所需的路径。
     auto paths = classPath.join(QDir::listSeparator());
     paths.replace("\\", "\\\\").replace("\"", "\\\"");
     const auto bytes = ("-cp\n\"" + paths + "\"\n").toUtf8();
     QSaveFile file(staging->filePath("classpath.args"));
     if (!file.open(QIODevice::WriteOnly) || file.write(bytes) != bytes.size() || !file.commit())
-        return std::unexpected(QStringLiteral("无法写入 Native Image 的 classpath 参数文件。"));
+        return std::unexpected(QCoreApplication::translate("GameRunner", "无法写入 Native Image 的 classpath 参数文件。"));
     QStringList args{"--no-fallback", "-H:ConfigurationFileDirectories=metadata", "@classpath.args", "-o", "game"};
     if (embedded) args.append("--shared");
     args.append(mainClass);
@@ -179,17 +181,17 @@ std::expected<QStringList, QString> NativeImagePlan::compilerArguments() const {
 }
 
 std::expected<QByteArray, QString> NativeImagePlan::verifyBuild() const {
-    if (!validProgram(*this)) return std::unexpected(QStringLiteral("编译器没有生成预期的原生镜像。"));
+    if (!validProgram(*this)) return std::unexpected(QCoreApplication::translate("GameRunner", "编译器没有生成预期的原生镜像。"));
     if (embedded) {
         // 在发布前核对生成的 C 接口，避免在启动器进程内加载待验证的共享库。
         QFile header(staging->filePath("game.h"));
         if (!header.open(QIODevice::ReadOnly) || !header.read(1024 * 1024).contains("run_main("))
-            return std::unexpected(QStringLiteral("原生库未声明 run_main 入口，请检查 GraalVM 版本或使用外部进程。"));
+            return std::unexpected(QCoreApplication::translate("GameRunner", "原生库未声明 run_main 入口，请检查 GraalVM 版本或使用外部进程。"));
     }
     if (inputs(*this) != fingerprint)
-        return std::unexpected(QStringLiteral("采集或构建期间依赖发生变化，请重新构建。"));
+        return std::unexpected(QCoreApplication::translate("GameRunner", "采集或构建期间依赖发生变化，请重新构建。"));
     const auto hash = digest(program);
-    if (hash.isEmpty()) return std::unexpected(QStringLiteral("无法读取生成的原生镜像。"));
+    if (hash.isEmpty()) return std::unexpected(QCoreApplication::translate("GameRunner", "无法读取生成的原生镜像。"));
     return hash;
 }
 

@@ -1,12 +1,14 @@
 #include "ModLibrary/ModInstaller.hpp"
 #include "ModLibrary/InstanceModManager.hpp"
 #include "ModLibrary/ModMetadata.hpp"
+#include <QCoreApplication>
 #include <QDateTime>
 #include <QFile>
 #include <QFileInfo>
 #include <QSet>
 #include <QTemporaryDir>
 #include <QTimer>
+#include <QPointer>
 #include <QtConcurrent/QtConcurrentRun>
 #include <memory>
 
@@ -68,6 +70,7 @@ InstalledModRecord buildRecord(const PlannedMod &planned,
 }
 
 class Operation final : public QObject {
+  Q_DECLARE_TR_FUNCTIONS(Operation)
 public:
   Operation(DownloadManager &downloads, ModLibrary library, QDir target,
             QList<PlannedMod> files, QList<ModRemoval> removals,
@@ -84,9 +87,10 @@ public:
       plannedRemovalNames.insert(removal.fileName);
     timer.setInterval(300);
     connect(&timer, &QTimer::timeout, this, [this] {
+      const QPointer<Operation> guard(this);
       if (task)
         this->downloads.refreshTask(task);
-      inspect();
+      if (guard) inspect();
     });
     connect(&downloads, &DownloadManager::taskChanged, this,
             [this](const DownloadTaskPtr &changed) {
@@ -404,15 +408,18 @@ private:
       end(tr("缺少有效的 HTTPS 下载地址。"));
       return;
     }
-    task = downloads.download(urls, staging->path(),
-                              QStringLiteral("payload.jar"));
+    const QPointer<Operation> guard(this);
+    const auto created = downloads.downloadFor(DownloadTask::Category::Mod, urls, staging->path(),
+                                 QStringLiteral("payload.jar"), file.fileName);
+    if (!guard) return;
+    task = created;
     if (!task) {
       end(tr("下载管理器未创建任务。"));
       return;
     }
-    taskAdded(task);
     timer.start();
-    inspect();
+    if (taskAdded) taskAdded(task);
+    if (guard) inspect();
   }
 
   void inspect() {

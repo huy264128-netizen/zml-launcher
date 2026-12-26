@@ -1,5 +1,6 @@
 #include "ModLibrary/InstanceModManager.hpp"
 #include "ModLibrary/ModMetadata.hpp"
+#include <QCoreApplication>
 #include <QDateTime>
 #include <QFile>
 #include <QFileInfo>
@@ -39,7 +40,7 @@ InstanceModManager::acquire() const {
       !usableDirectory(instance.filePath("zml")) ||
       !usableDirectory(instanceModDirectory(instance, true).path()) ||
       !usableDirectory(instanceModDirectory(instance, false).path()))
-    return std::unexpected(QStringLiteral("实例或模组目录已改变，无法操作。"));
+    return std::unexpected(QCoreApplication::translate("ModLibrary", "实例或模组目录已改变，无法操作。"));
   if (lock && lock->covers(instance))
     return lock;
   return InstanceModLock::acquire(instance);
@@ -47,7 +48,7 @@ InstanceModManager::acquire() const {
 
 Result InstanceModManager::reserve(InstanceModLock::Ptr existing) {
   if (existing && !existing->covers(instance))
-    return std::unexpected(QStringLiteral("模组操作不属于当前实例。"));
+    return std::unexpected(QCoreApplication::translate("ModLibrary", "模组操作不属于当前实例。"));
   lock = std::move(existing);
   auto held = acquire();
   if (!held)
@@ -122,7 +123,7 @@ InstanceModManager::apply(Action action, const QList<InstalledModInfo> &rows,
       }
     });
     if (!saved)
-      result.errors.append(QStringLiteral("文件已更新，%1").arg(saved.error()));
+      result.errors.append(QCoreApplication::translate("ModLibrary", "文件已更新，%1").arg(saved.error()));
   }
   result.items = list();
   return result;
@@ -161,20 +162,20 @@ QList<InstalledModInfo> InstanceModManager::list(ModScope scope) const {
       item.storage = ModStorage::Local;
     }
     if ((rec.enabled ? disabledNames : enabledNames).contains(rec.fileName))
-      item.warnings.append(QStringLiteral("启用和禁用目录中存在同名文件。"));
+      item.warnings.append(QCoreApplication::translate("ModLibrary", "启用和禁用目录中存在同名文件。"));
     if (rec.modIds.isEmpty())
-      item.warnings.append(QStringLiteral("未识别到模组清单。"));
+      item.warnings.append(QCoreApplication::translate("ModLibrary", "未识别到模组清单。"));
     if (loaderMismatch(rec.loader, loader))
       item.warnings.append(
-          QStringLiteral("模组声明的加载器 %1 与实例的 %2 不同。")
+          QCoreApplication::translate("ModLibrary", "模组声明的加载器 %1 与实例的 %2 不同。")
               .arg(rec.loader, loader));
     for (const auto &id : rec.modIds) {
       auto conflicts = active.value(id);
       if (rec.enabled)
         conflicts.removeAll(rec.fileName);
       if (!conflicts.isEmpty())
-        item.warnings.append(QStringLiteral("重复 Mod ID %1（%2）")
-                                 .arg(id, conflicts.join("、")));
+        item.warnings.append(QCoreApplication::translate("ModLibrary", "重复 Mod ID %1（%2）")
+                                 .arg(id, conflicts.join(", ")));
     }
     result.append(std::move(item));
   }
@@ -186,7 +187,7 @@ InstanceModManager::verify(const InstalledModRecord &record) const {
   if (!index.isFor(instance) || !validJarName(record.fileName) ||
       !usableDirectory(instance.absolutePath()) ||
       !usableDirectory(instance.filePath("zml")))
-    return std::unexpected(QStringLiteral("无效的实例或模组路径。"));
+    return std::unexpected(QCoreApplication::translate("ModLibrary", "无效的实例或模组路径。"));
   const QFileInfo file(instanceModDirectory(instance, record.enabled),
                        record.fileName);
   const auto identity = regularFileIdentity(file.filesystemFilePath());
@@ -194,7 +195,7 @@ InstanceModManager::verify(const InstalledModRecord &record) const {
       file.size() != record.fileSize ||
       file.lastModified().toMSecsSinceEpoch() != record.lastModifiedMs)
     return std::unexpected(
-        QStringLiteral("文件已改变，请刷新后重试：%1").arg(record.fileName));
+        QCoreApplication::translate("ModLibrary", "文件已改变，请刷新后重试：%1").arg(record.fileName));
   return library.linkedEntry(file.absoluteFilePath(), record.libraryEntry);
 }
 
@@ -218,7 +219,7 @@ Result InstanceModManager::setEnabled(InstalledModRecord record, bool enabled,
   }
   if (to.exists(record.fileName))
     return std::unexpected(
-        QStringLiteral("目标已存在同名文件：%1").arg(record.fileName));
+        QCoreApplication::translate("ModLibrary", "目标已存在同名文件：%1").arg(record.fileName));
   if (auto moved = library.moveMod(record.fileName, from, to, *entry); !moved)
     return moved;
   record.libraryEntry = *entry;
@@ -244,7 +245,7 @@ Result InstanceModManager::uninstall(const InstalledModRecord &record) const {
     }
   } else {
     if (!QFile::remove(path))
-      return std::unexpected(QStringLiteral("无法删除本地文件：%1").arg(path));
+      return std::unexpected(QCoreApplication::translate("ModLibrary", "无法删除本地文件：%1").arg(path));
     library.index.forget(path);
   }
   return index.removeByFileName(record.fileName, record.enabled);
@@ -263,15 +264,15 @@ QStringList InstanceModManager::importWarnings(const QStringList &paths) const {
     const auto meta = readModMetadata(path);
     if (!meta) {
       warnings.append(
-          QStringLiteral("%1 · 未识别到模组清单。").arg(file.fileName()));
+          QCoreApplication::translate("ModLibrary", "%1 · 未识别到模组清单。").arg(file.fileName()));
       continue;
     }
     if (loaderMismatch(meta->loader, loader))
-      warnings.append(QStringLiteral("%1 · 声明的加载器 %2 与实例的 %3 不同。")
+      warnings.append(QCoreApplication::translate("ModLibrary", "%1 · 声明的加载器 %2 与实例的 %3 不同。")
                           .arg(file.fileName(), meta->loader, loader));
     for (const auto &id : meta->modIds) {
       if (active.contains(id))
-        warnings.append(QStringLiteral("%1 · 与 %2 的 Mod ID %3 重复。")
+        warnings.append(QCoreApplication::translate("ModLibrary", "%1 · 与 %2 的 Mod ID %3 重复。")
                             .arg(file.fileName(), active.value(id), id));
       active.insert(id, file.fileName());
     }
@@ -287,23 +288,23 @@ Result InstanceModManager::importLocal(const QString &sourcePath) const {
   const auto name = source.fileName();
   if (!validJarName(name) || source.isSymLink() || source.isJunction() ||
       !source.isFile() || source.size() <= 0)
-    return std::unexpected(QStringLiteral("请选择有效的本地 JAR 文件。"));
+    return std::unexpected(QCoreApplication::translate("ModLibrary", "请选择有效的本地 JAR 文件。"));
   const auto target = instanceModDirectory(instance, true);
   if (target.exists(name) || instanceModDirectory(instance, false).exists(name))
     return std::unexpected(
-        QStringLiteral("已存在同名模组，请先检查启用和禁用列表。"));
+        QCoreApplication::translate("ModLibrary", "已存在同名模组，请先检查启用和禁用列表。"));
   if (!target.mkpath("."))
-    return std::unexpected(QStringLiteral("无法创建模组目录。"));
+    return std::unexpected(QCoreApplication::translate("ModLibrary", "无法创建模组目录。"));
 
   // 先复制到实例内的临时目录，检查并发布同一份副本。不能硬链接用户的原文件。
   QTemporaryDir stage(target.filePath(".import-XXXXXX"));
   const auto temp = stage.filePath("payload");
   if (!stage.isValid() || !QFile::copy(source.absoluteFilePath(), temp))
-    return std::unexpected(QStringLiteral("无法暂存本地模组。"));
+    return std::unexpected(QCoreApplication::translate("ModLibrary", "无法暂存本地模组。"));
   const auto meta = readModMetadata(temp, true);
   if (!meta)
     return std::unexpected(
-        QStringLiteral("无法读取 JAR：%1").arg(meta.error()));
+        QCoreApplication::translate("ModLibrary", "无法读取 JAR：%1").arg(meta.error()));
   const auto hashes = ModHashIndex::hashFile(temp);
   if (!hashes)
     return std::unexpected(hashes.error());
@@ -316,14 +317,14 @@ Result InstanceModManager::importLocal(const QString &sourcePath) const {
                           .filePath(existing.fileName);
     if (auto other = ModHashIndex::hashFile(path); other && *hashes == *other)
       return std::unexpected(
-          QStringLiteral("已有相同内容的模组：%1").arg(existing.fileName));
+          QCoreApplication::translate("ModLibrary", "已有相同内容的模组：%1").arg(existing.fileName));
   }
   const QFileInfo dest(target, name);
   if (auto published = moveFileNoReplace(staged.filesystemFilePath(),
                                          dest.filesystemFilePath());
       !published)
     return std::unexpected(
-        QStringLiteral("无法导入 %1：%2")
+        QCoreApplication::translate("ModLibrary", "无法导入 %1：%2")
             .arg(name, QString::fromStdString(published.error().message())));
   library.index.recordMod(dest.absoluteFilePath(), *hashes);
   InstalledModRecord record;

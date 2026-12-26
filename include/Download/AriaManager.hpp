@@ -3,6 +3,7 @@
 #include "Download/AriaInstaller.hpp"
 #include "Download/DownloadManager.hpp"
 #include <QElapsedTimer>
+#include <QHash>
 #include <QJsonArray>
 #include <QJsonValue>
 #include <QNetworkAccessManager>
@@ -33,12 +34,45 @@ public:
                RpcCompletion done);
   DownloadTaskPtr download(QStringList urls, QString directory,
                            QString fileName = {}) override;
+  DownloadTaskPtr downloadFor(Category category, QStringList urls,
+                              QString directory, QString fileName,
+                              QString displayName = {}) override;
   void refreshTask(const DownloadTaskPtr &task) override;
+  bool ownsPolling() const override { return true; }
+  int concurrency() const override { return concurrency_; }
+  bool setConcurrency(int value) override;
 
 signals:
   void engineStopped(const QString &reason);
 
 private:
+  struct Transfer;
+  using Job = std::shared_ptr<Transfer>;
+  QHash<const DownloadTask *, Job> jobs_;
+  QHash<QString, Job> targets_;
+  QList<Job> queue_;
+  QTimer pollTimer_;
+  int concurrency_ = 32;
+  int occupied_ = 0;
+  bool pumpScheduled_ = false;
+  bool waitingForEngine_ = false;
+  QString stoppingReason_;
+
+  bool supports(Action action) const override { return action != Action::None; }
+  bool perform(const DownloadTaskPtr &task, Action action) override;
+  DownloadTaskPtr submit(const DownloadTaskPtr &task);
+  bool live(const Job &job) const;
+  void schedule();
+  void pump();
+  void startTransfer(const Job &job);
+  void drive(const Job &job);
+  void inspect(const Job &job, const QJsonObject &status);
+  void releaseSlot(const Job &job);
+  void settle(const Job &job, DownloadTask::State state,
+              const QString &message = {}, bool retryable = false);
+  void disconnected(const QString &reason);
+  void stopUnresponsive();
+
   QNetworkAccessManager network_;
   QProcess ariaProcess_;
   AriaInstaller installer_;

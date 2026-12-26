@@ -1,0 +1,276 @@
+name: ZML CI
+
+on:
+  pull_request:
+  push:
+    branches: ['**']
+  workflow_dispatch:
+  workflow_call:
+    inputs:
+      version:
+        required: true
+        type: string
+    outputs:
+      bundle:
+        description: Immutable artifact ID from this run
+        value: ${{ jobs.package.outputs.bundle }}
+
+permissions:
+  contents: read
+
+concurrency:
+  group: zml-build-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref_type != 'tag' }}
+
+env:
+  ZML_VERSION: ${{ inputs.version || '0.0.0' }}
+
+jobs:
+  source:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check workflows and release rules
+        shell: bash
+        run: |
+          curl --proto '=https' --fail --location --retry 3 --max-time 120 \
+            https://github.com/rhysd/actionlint/releases/download/v1.7.12/actionlint_1.7.12_linux_amd64.tar.gz \
+            -o "$RUNNER_TEMP/actionlint.tar.gz"
+          echo "8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8  $RUNNER_TEMP/actionlint.tar.gz" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/actionlint.tar.gz" -C "$RUNNER_TEMP" actionlint
+          "$RUNNER_TEMP/actionlint"
+          shellcheck scripts/ci/*.sh
+          python3 -B -m unittest discover -v -s scripts/ci
+      - run: python3 scripts/ci/source.py zml-source.tar.gz
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: zml-source
+          path: zml-source.tar.gz
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 7
+          compression-level: 0
+
+  build:
+    needs: source
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [linux, windows]
+    name: Build ${{ matrix.target }} x64
+    runs-on: ubuntu-24.04
+    container: &ubuntu ubuntu:26.04@sha256:59ece4bf6b7ecc5850550e13c2703fd252715fa4b0108bddb402651f68274c4c
+    timeout-minutes: 330
+    defaults:
+      run:
+        shell: bash
+    env:
+      TARGET: ${{ matrix.target }}
+      USE_CCACHE: ${{ github.ref_type != 'tag' }}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: zml-source
+      - name: Prepare Ubuntu 26.04
+        run: |
+          tar -xzf zml-source.tar.gz --strip-components=1
+          mkdir -p build/logs
+          bash scripts/ci/dependencies.sh "$TARGET" 2>&1 | tee build/logs/dependencies.log
+      # PRs may read the base cache. Only pushes to the default branch can populate it.
+      # Tags always use a fresh compiler, SDK, downloads and output tree.
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: cache
+        if: github.ref_type != 'tag'
+        with:
+          path: &cache-paths |
+            build/ccache
+            build/windows-sdk/downloads
+          key: zml-26-v1-${{ matrix.target }}-${{ hashFiles('cmake/windows-dependencies.json', 'scripts/ci/dependencies.sh') }}-${{ github.sha }}
+          restore-keys: |
+            zml-26-v1-${{ matrix.target }}-${{ hashFiles('cmake/windows-dependencies.json', 'scripts/ci/dependencies.sh') }}-
+      - name: Build, run tests and stage packages
+        run: |
+          chown -R zmlci:zmlci build
+          runuser -u zmlci -- env -i PATH=/usr/bin:/bin HOME=/home/zmlci \
+            USE_CCACHE="$USE_CCACHE" bash scripts/ci/build.sh "$TARGET" "$ZML_VERSION" \
+            2>&1 | tee build/logs/build.log
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: logs-${{ matrix.target }}
+          path: |
+            build/logs/*.log
+            build/logs/*.xml
+            build/windows-sdk/*.log
+          retention-days: 7
+          overwrite: true
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dist-${{ matrix.target }}
+          path: build/dist/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
+          overwrite: true
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: matrix.target == 'windows'
+        with:
+          name: windows-probe
+          path: build/probe/
+          if-no-files-found: error
+          retention-days: 7
+          overwrite: true
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: >-
+          github.event_name == 'push' && github.ref_type == 'branch' &&
+          github.ref_name == github.event.repository.default_branch && steps.cache.outputs.cache-hit != 'true'
+        with:
+          path: *cache-paths
+          key: ${{ steps.cache.outputs.cache-primary-key }}
+
+  native:
+    needs: source
+    name: Build and install ${{ matrix.target }} x64
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: arch
+            image: archlinux:base@sha256:ff915a70e9b20e35d4bd0b596df4d5955ad252c3df03b9fcc8f71890ea5ae334
+          - target: fedora44
+            image: fedora:44@sha256:15da97ed9aa94dd3d92c3925eb89520f6c80e07ea7ee24cba848d1f8b6912b3e
+          - target: el10
+            image: rockylinux/rockylinux:10@sha256:d24beedc58f79b9e0e9289fedaa4fcbcbe692b1438883a86f177fd7c51053ca8
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: zml-source
+      - name: Build from source and install in a fresh container
+        shell: bash
+        env:
+          IMAGE: ${{ matrix.image }}
+          TARGET: ${{ matrix.target }}
+        run: |
+          mkdir dist
+          tar -xOzf zml-source.tar.gz zml/scripts/ci/native-container.sh > native-container.sh
+          docker run --rm -v "$PWD/native-container.sh:/ci.sh:ro" -v "$PWD/dist:/dist" \
+            -v "$PWD/zml-source.tar.gz:/input:ro" "$IMAGE" \
+            bash /ci.sh build "$TARGET" "$ZML_VERSION" 2>&1 | tee native-build.log
+          docker run --rm -v "$PWD/native-container.sh:/ci.sh:ro" -v "$PWD/dist:/dist:ro" \
+            "$IMAGE" bash /ci.sh smoke "$TARGET" "$ZML_VERSION" 2>&1 | tee native-smoke.log
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: logs-${{ matrix.target }}
+          path: native-*.log
+          retention-days: 7
+          overwrite: true
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dist-${{ matrix.target }}
+          path: dist/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
+          overwrite: true
+
+  linux-smoke:
+    needs: build
+    runs-on: ubuntu-24.04
+    container: *ubuntu
+    timeout-minutes: 20
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: dist-linux
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: zml-source
+      - name: Install on a fresh Ubuntu runtime and open both builds
+        shell: bash
+        run: |
+          exec > >(tee linux-smoke.log) 2>&1
+          export DEBIAN_FRONTEND=noninteractive
+          apt-get -o Acquire::Retries=3 update
+          apt-get -o Acquire::Retries=3 install -y --no-install-recommends \
+            "./zml_${ZML_VERSION}_amd64.deb" xvfb xauth xdotool unzip
+          test "$(dpkg-query -W zml | cut -f2)" = "$ZML_VERSION"
+          tar -xzf zml-source.tar.gz zml/scripts/ci/smoke-linux.sh
+          useradd --create-home zmlci
+          runuser -u zmlci -- xvfb-run -a bash zml/scripts/ci/smoke-linux.sh zml-linux-x64.zip
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: logs-linux-smoke
+          path: linux-smoke.log
+          retention-days: 7
+          overwrite: true
+
+  windows-smoke:
+    needs: build
+    runs-on: windows-2025
+    timeout-minutes: 15
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: dist-windows
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: windows-probe
+          path: probe
+      - name: Run the native updater test and open the packaged Windows application
+        shell: pwsh
+        run: |
+          Start-Transcript -Path windows-smoke.log
+          try {
+            ./probe/smoke-windows.ps1 -Archive ./zml-windows-x64.zip -Version $env:ZML_VERSION
+          } finally {
+            Stop-Transcript
+          }
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: logs-windows-smoke
+          path: windows-smoke.log
+          retention-days: 7
+          overwrite: true
+
+  package:
+    needs: [linux-smoke, windows-smoke, native]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      bundle: ${{ steps.bundle.outputs.artifact-id }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: zml-source
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: dist-*
+          merge-multiple: true
+          path: release
+      - name: Validate the exact upload set and generate manifest and checksums
+        shell: bash
+        run: |
+          cp LICENSE release/
+          mv zml-source.tar.gz "release/zml-source-v$ZML_VERSION.tar.gz"
+          python3 -B scripts/ci/packages.py seal "$ZML_VERSION" --commit "$GITHUB_SHA"
+          (cd release && sha256sum --check SHA256SUMS)
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        id: bundle
+        with:
+          name: zml-v${{ env.ZML_VERSION }}-${{ github.sha }}
+          path: release/
+          if-no-files-found: error
+          retention-days: 14
+          compression-level: 0
+          overwrite: true

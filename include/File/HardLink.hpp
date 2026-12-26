@@ -22,6 +22,10 @@ using FileIdentity = std::array<std::uint64_t, 3>;
 [[nodiscard]] std::expected<FileIdentity, std::error_code>
 regularFileIdentity(const std::filesystem::path &path);
 
+// 用于确认前复核目录没有被同路径的新目录替换，拒绝末级符号链接或重解析点。
+[[nodiscard]] std::expected<FileIdentity, std::error_code>
+directoryIdentity(const std::filesystem::path &path);
+
 // 同一文件系统内移动普通文件。目标已存在时失败，绝不复制或覆盖。
 [[nodiscard]] std::expected<void, std::error_code>
 moveFileNoReplace(const std::filesystem::path &from,

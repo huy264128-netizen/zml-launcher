@@ -3,6 +3,7 @@ project(zml_offline_tests LANGUAGES CXX)
 set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_AUTOMOC ON)
+set(CMAKE_AUTORCC ON)
 find_package(Qt6 6.9 REQUIRED COMPONENTS Core Concurrent Gui Network NetworkAuth Widgets Test)
 find_package(Qt6Keychain CONFIG REQUIRED)
 find_package(LibArchive REQUIRED)
@@ -20,22 +21,37 @@ set_tests_properties(offline_gameLog PROPERTIES TIMEOUT 30
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QPA_PLATFORMTHEME=;QT_STYLE_OVERRIDE=Fusion")
 file(GLOB storage_sources CONFIGURE_DEPENDS ../../src/CloudStorage/*.cpp ../../include/CloudStorage/*.hpp)
 add_executable(offline_test OfflineTest.cpp ${storage_sources}
-    ../../src/AppContext/ServerBookmarks.cpp ../../src/Gui/ServerDialog.cpp
+    ../../src/AppContext/ServerBookmarks.cpp ../../src/Gui/ServerDialog.cpp ../../include/Gui/ServerDialog.hpp
     ../../src/AppContext/ServerStatus.cpp ../../include/AppContext/ServerStatus.hpp
-    ../../src/Gui/LaunchDiagnosticsDialog.cpp
-    ../../src/Gui/GraalVMPage.cpp ../../include/Gui/GraalVMPage.hpp
-    ../../src/Gui/LauncherSettingsDialog.cpp ../../include/Gui/LauncherSettingsDialog.hpp
-    ../../src/Gui/AssistantSettingsDialog.cpp
+    ../../src/Account/SkinService.cpp ../../include/Account/SkinService.hpp 
+    ../../src/Update/LauncherUpdater.cpp ../../include/Update/LauncherUpdater.hpp
+    ../../src/Update/ReleasePackage.cpp 
+    ../../src/Gui/LaunchDiagnosticsDialog.cpp ../../include/Gui/LaunchDiagnosticsDialog.hpp
+     
+     
+    ../../src/Gui/JavaRuntimeDialog.cpp ../../include/Gui/JavaRuntimeDialog.hpp
+    ../../src/JavaRuntime/JavaRuntimeInstaller.cpp ../../include/JavaRuntime/JavaRuntimeInstaller.hpp
+    ../../src/JavaRuntime/JavaPackage.cpp ../../src/JavaRuntime/JavaArchive.cpp
+    
     ../../include/Agent/Agent.hpp ../../include/Agent/AssistantSettings.hpp
+    ../../include/Agent/ChatGptAuth.hpp ../../include/Agent/ModelFetcher.hpp
     ../../src/Agent/AssistantSettings.cpp ../../src/Agent/Agent.cpp
+    ../../src/Agent/ChatGptAuth.cpp ../../src/Agent/ModelFetcher.cpp
     ../../src/Agent/Stream.cpp ../../src/Agent/Context.cpp ../../src/Agent/Model.cpp
-    ../../src/Gui/StorageAccountsDialog.cpp
+    ../../src/Agent/InstanceCatalog.cpp ../../src/Agent/InstanceTools.cpp
+    ../../src/Agent/InstanceAccess.cpp ../../src/Agent/InstanceLogs.cpp
+    ../../src/Agent/InstanceInventory.cpp ../../src/Agent/InstanceModTools.cpp
+    ../../src/Agent/InstanceActions.cpp ../../src/Agent/InstanceRuntime.cpp
+    ../../src/Agent/InstanceFiles.cpp ../../src/Agent/ToolSpec.cpp
+     ../../src/Gui/InstanceSyncDialog.cpp
     ../../src/Gui/JvmArgumentsDialog.cpp
     ${game_log_sources}
     ../../src/GameInstance/DotMinecraftLaunch.cpp ../../src/GameRunner/InstanceLaunch.cpp
     ../../src/GameInstance/InstanceNodes.cpp
     ../../src/GameInstance/InstanceStorage.cpp
     ../../src/InstallVersion/Modpack.cpp
+    ../../src/InstallVersion/PackImport.cpp ../../src/File/ResourceZip.cpp
+    ../../src/ModSource/CurseForgeSource.cpp ../../src/Gui/CurseForgeSettings.cpp
     ../../src/InstallVersion/ManagedInstall.cpp ../../include/InstallVersion/ManagedInstall.hpp
     ../../src/InstallVersion/ForgeInstaller.cpp
     ../../src/InstallVersion/LegacyLoaders.cpp
@@ -62,16 +78,57 @@ add_executable(offline_test OfflineTest.cpp ${storage_sources}
     ../../src/Gui/DownloadTaskWidget.cpp ../../include/Gui/DownloadTaskWidget.hpp
     ../../src/Gui/InstanceTreeWidget.cpp ../../include/Gui/InstanceTreeWidget.hpp
     ../../src/Gui/InstalledModsWidget.cpp ../../include/Gui/InstalledModsWidget.hpp
+    ../../src/Gui/InstanceResourcesWidget.cpp ../../include/Gui/InstanceResourcesWidget.hpp
     ../../src/Gui/InstalledModsModel.cpp ../../include/Gui/InstalledModsModel.hpp
+    ../../src/Gui/ModDependencyView.cpp ../../include/Gui/ModDependencyView.hpp
     ../../src/Gui/ResourceDownloadPage.cpp ../../include/Gui/ResourceDownloadPage.hpp
     ../../src/ModLibrary/ModInstaller.cpp
+    ../../src/ModLibrary/InstanceResources.cpp ../../src/ModLibrary/ResourceInstaller.cpp
     ../../src/ModSource/ModResolver.cpp ../../src/ModSource/ModrinthSource.cpp
     ../../src/ModLibrary/InstanceModManager.cpp
     ../../src/Gui/InstanceManagementPage.cpp ../../include/Gui/InstanceManagementPage.hpp
+    ../../src/Gui/instance-icons/instance_icons.qrc
+    ../../src/Gui/InstanceLifecycleDialog.cpp ../../include/Gui/InstanceLifecycleDialog.hpp
+    ../../src/Gui/PackExportDialog.cpp ../../include/Gui/PackExportDialog.hpp
+    ../../src/InstallVersion/PackExport.cpp ../../src/InstallVersion/PackExportFiles.cpp
+    ../../src/InstallVersion/PackExportModrinth.cpp
+    ../../src/Gui/InstanceSnapshotDiff.cpp
+    ../../src/GameInstance/InstanceLifecycle.cpp ../../src/GameInstance/InstanceLifecycleFiles.cpp
+    ../../src/GameInstance/InstanceLifecycleArchive.cpp
+    ../../src/GameInstance/InstanceSnapshots.cpp ../../src/GameInstance/InstanceSnapshotSettings.cpp
     ../../src/Gui/RuntimeMonitorWidget.cpp ../../include/Gui/RuntimeMonitorWidget.hpp
+    ../../src/GameRunner/RunSessionManager.cpp ../../include/GameRunner/RunSessionManager.hpp
+    ../../src/Gui/RunSessionsWidget.cpp ../../include/Gui/RunSessionsWidget.hpp
     ../../src/Gui/HomePage.cpp ../../src/Gui/MainWindow.cpp ../../src/Gui/TabManager.cpp ../../src/Gui/TopBar.cpp
     ../../include/Gui/HomePage.hpp ../../include/Gui/TopBar.hpp)
+file(GLOB mod_update_sources CONFIGURE_DEPENDS ../../src/ModUpdate/*.cpp)
+file(GLOB integration_sources CONFIGURE_DEPENDS
+    ../../src/GameInstance/InstanceOperations*.cpp
+    ../../src/Automation/*.cpp ../../include/Automation/*.hpp
+    ../../src/PackMigration/*.cpp ../../include/PackMigration/*.hpp
+    ../../src/Storage/*.cpp ../../include/Storage/*.hpp)
+target_sources(offline_test PRIVATE ${integration_sources}
+    ../../src/Gui/LauncherPages.cpp ../../src/Gui/InstanceManagementTools.cpp
+    ../../src/Gui/SettingsPage.cpp ../../include/Gui/SettingsPage.hpp
+    ../../src/Gui/LauncherTheme.cpp
+    ../../src/Gui/GeneralSettingsSection.cpp ../../include/Gui/GeneralSettingsSection.hpp
+    ../../src/Gui/JavaSettingsSection.cpp ../../include/Gui/JavaSettingsSection.hpp
+    ../../src/Gui/AccountsSettingsSection.cpp ../../include/Gui/AccountsSettingsSection.hpp
+    ../../src/Gui/DownloadsSettingsSection.cpp ../../include/Gui/DownloadsSettingsSection.hpp
+    ../../src/Gui/MirrorSettingsSection.cpp ../../include/Gui/MirrorSettingsSection.hpp
+    ../../src/Gui/AssistantSettingsSection.cpp ../../include/Gui/AssistantSettingsSection.hpp
+    ../../src/Gui/CloudSettingsSection.cpp ../../include/Gui/CloudSettingsSection.hpp
+    ../../src/Gui/StorageSettingsSection.cpp ../../include/Gui/StorageSettingsSection.hpp
+    ../../src/Gui/UpdatesSettingsSection.cpp ../../include/Gui/UpdatesSettingsSection.hpp
+    ../../src/Gui/ChatPage.cpp ../../include/Gui/ChatPage.hpp
+    ../../src/Gui/AssistantCard.cpp ../../include/Gui/AssistantCard.hpp
+    ../../src/Gui/DownloadCenterWidget.cpp ../../include/Gui/DownloadCenterWidget.hpp
+    ../../src/Gui/InstanceOperationsMenu.cpp
+    ../../src/Gui/InstanceAutomationDialog.cpp ../../include/Gui/InstanceAutomationDialog.hpp
+     
+    ../../src/Gui/PackMigrationDialog.cpp ../../include/Gui/PackMigrationDialog.hpp)
 target_sources(offline_test PRIVATE
+    ${mod_update_sources} ../../src/Gui/ModUpdatesDialog.cpp ../../include/Gui/ModUpdatesDialog.hpp
     ../../src/ModLibrary/ModHashIndex.cpp
     ../../src/ModLibrary/ModLibrary.cpp
     ../../src/ModLibrary/ModMetadata.cpp
@@ -89,7 +146,7 @@ zml_enable_jni(offline_test)
 get_filename_component(java_real "${Java_JAVA_EXECUTABLE}" REALPATH)
 get_filename_component(java_bin "${java_real}" DIRECTORY)
 get_filename_component(java_home "${java_bin}" DIRECTORY)
-target_compile_definitions(offline_test PRIVATE ZML_AUTH_TESTS ZML_OFFLINE_JAVA="${java_home}"
+target_compile_definitions(offline_test PRIVATE ZML_AUTH_TESTS ZML_RESOURCE_TESTS ZML_UPDATE_TESTS ZML_OFFLINE_JAVA="${java_home}"
     ZML_OFFLINE_JAR="${CMAKE_CURRENT_BINARY_DIR}/fixture.jar")
 add_custom_command(OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/fixture.jar"
     COMMAND "${CMAKE_COMMAND}" -E make_directory "${CMAKE_CURRENT_BINARY_DIR}/classes"
@@ -100,15 +157,26 @@ add_custom_command(OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/fixture.jar"
     DEPENDS OfflineFixture.java VERBATIM)
 add_custom_target(offline_fixture DEPENDS "${CMAKE_CURRENT_BINARY_DIR}/fixture.jar")
 add_dependencies(offline_test offline_fixture)
-foreach(case modpackImport installedMods modHashIndex microsoftAuthChain autoJavaSelection instanceManagement managementInstallation managedVersions homeLayout runtimeMonitor nestedTabs instanceTreeDragDrop instanceTreeSelection instanceTreeWidget instanceTreeDialogs instanceNodeEdits instanceFolders invalidInstanceFolders launchInstance accountsAndInstances settingsPersistence controllerLifecycle cancelPreparation preparationErrors
-    uiLaunch uiMissingFiles uiInstanceDirectory windowControls jniLaunch serverBookmarks quickPlay launchDiagnostics
-    launcherSettings assistantSettings editJvmArguments settingsFailures nativeImageModes nativeImageErrors
-    refreshDuringPreparation cancelOnlineLaunch)
+foreach(case integrationInstances integrationStorage integrationDownloads integrationAutomation
+    integrationSessions integrationResourceInstall integrationRecovery integrationModProtection
+    integrationPinnedMigration integrationPacks integrationSources integrationSettings
+    resourceStorage resourcePage resourceCards modDependencyCards curseModPage quiltInstall cursePackImport modpackImport installedMods modHashIndex microsoftAuthChain autoJavaSelection instanceManagement managementInstallation managedVersions homeLayout runtimeMonitor nestedTabs instanceTreeDragDrop instanceTreeSelection instanceTreeWidget instanceTreeDialogs instanceNodeEdits instanceFolders invalidInstanceFolders launchInstance accountsAndInstances settingsPersistence controllerLifecycle cancelPreparation preparationErrors
+    instanceLifecycleUi instanceSyncUi uiLaunch uiMissingFiles uiInstanceDirectory windowControls jniLaunch serverBookmarks quickPlay launchDiagnostics
+    launcherSettings assistantSettings assistantDiagnostics assistantInstances assistantRuntime
+    editJvmArguments settingsFailures instanceGraalVM nativeImageModes nativeImageErrors
+    playerServices
+    javaRuntimeSettings javaRuntimeConsent javaRuntimeLaunch refreshDuringPreparation cancelOnlineLaunch)
     add_test(NAME offline_${case} COMMAND offline_test ${case})
     set_tests_properties(offline_${case} PROPERTIES TIMEOUT 30
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QPA_PLATFORMTHEME=;QT_STYLE_OVERRIDE=Fusion")
 endforeach()
-set_property(TEST offline_nativeImageErrors APPEND PROPERTY ENVIRONMENT "GRAALVM_HOME=" "JAVA_HOME=")
+set_tests_properties(offline_integrationInstances offline_integrationStorage offline_integrationDownloads
+    offline_integrationAutomation offline_integrationSessions offline_integrationResourceInstall
+    offline_integrationRecovery offline_integrationModProtection
+    offline_integrationPinnedMigration offline_integrationPacks offline_integrationSources
+    offline_integrationSettings PROPERTIES TIMEOUT 90 LABELS "integration")
+set_property(TEST offline_nativeImageErrors offline_instanceGraalVM APPEND PROPERTY ENVIRONMENT "GRAALVM_HOME=" "JAVA_HOME=")
+set_tests_properties(offline_javaRuntimeLaunch PROPERTIES TIMEOUT 120)
 option(ZML_TEST_KEYCHAIN "Use an isolated Linux Secret Service for Microsoft account tests" OFF)
 if(ZML_TEST_KEYCHAIN)
     find_package(Python3 REQUIRED COMPONENTS Interpreter)

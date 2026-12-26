@@ -1,5 +1,7 @@
 #include "Gui/InstalledModsWidget.hpp"
 #include "Gui/InstalledModsModel.hpp"
+#include "InstalledCards_p.hpp"
+#include "ModDependencyPreview_p.hpp"
 #include <QApplication>
 #include <QClipboard>
 #include <QComboBox>
@@ -7,7 +9,6 @@
 #include <QDialogButtonBox>
 #include <QDragEnterEvent>
 #include <QFileDialog>
-#include <QHeaderView>
 #include <QLabel>
 #include <QLineEdit>
 #include <QMenu>
@@ -72,7 +73,7 @@ bool confirm(QWidget *parent, const QString &title, const QString &text,
 InstalledModsWidget::InstalledModsWidget(QWidget *parent) : QWidget(parent) {
   setAcceptDrops(true);
   auto *layout = new QVBoxLayout(this);
-  layout->setSpacing(10);
+  layout->setSpacing(8);
   auto *toolbar = new QHBoxLayout;
   auto button = [this](const QString &text, const char *name) {
     auto *b = new QPushButton(text, this);
@@ -81,22 +82,31 @@ InstalledModsWidget::InstalledModsWidget(QWidget *parent) : QWidget(parent) {
   };
   add = button(tr("添加本地…"), "importLocalMods");
   download = button(tr("下载模组"), "downloadMods");
+  updates = button(tr("检查更新…"), "checkModUpdates");
+  updates->setToolTip(tr("检查已启用的 Modrinth 或 CurseForge 模组，更新整合包或撤销上一次更新。"));
   auto *open = button(tr("打开目录"), "openModsDirectory");
   refresh = button(tr("刷新"), "refreshInstalledMods");
-  toolbar->addWidget(add);
+  download->setProperty("primary", true);
+  InstalledCards::iconButton(open, LauncherIcon::Folder);
+  InstalledCards::iconButton(refresh, LauncherIcon::Refresh);
   toolbar->addWidget(download);
-  toolbar->addWidget(open);
+  toolbar->addWidget(add);
+  toolbar->addWidget(updates);
   toolbar->addStretch();
+  toolbar->addWidget(open);
   toolbar->addWidget(refresh);
   layout->addLayout(toolbar);
 
   auto *filters = new QHBoxLayout;
   search = new QLineEdit(this);
   search->setObjectName("installedModsSearch");
+  search->setAccessibleName(tr("搜索已安装模组"));
   search->setClearButtonEnabled(true);
   search->setPlaceholderText(tr("搜索名称、Mod ID 或文件名"));
+  search->setToolTip(search->placeholderText());
   filter = new QComboBox(this);
   filter->setObjectName("installedModsFilter");
+  filter->setAccessibleName(tr("筛选模组状态"));
   filter->addItems({tr("全部模组"), tr("已启用"), tr("已禁用"), tr("有警告")});
   filters->addWidget(search, 1);
   filters->addWidget(filter);
@@ -110,51 +120,64 @@ InstalledModsWidget::InstalledModsWidget(QWidget *parent) : QWidget(parent) {
   proxy->setFilterCaseSensitivity(Qt::CaseInsensitive);
   proxy->setFilterRole(InstalledModsModel::SearchRole);
   table = new QTableView(this);
-  table->setObjectName("installedModsTable");
   table->setModel(proxy);
+  new InstalledCards::Delegate(table, InstalledModsModel::Name, InstalledModsModel::State,
+      [](const QModelIndex &index) {
+        return InstalledCards::Content{
+          index.data(Qt::DecorationRole).value<QImage>(),
+          index.data(InstalledModsModel::BadgeRole).toString(),
+          index.data(InstalledModsModel::SummaryRole).toString(),
+          QStringLiteral("M"), index.data(InstalledModsModel::WarningRole).toBool()};
+      }, [this](const QModelIndex &state) {
+        const bool enabled = state.data(InstalledModsModel::EnabledRole).toBool();
+        proxy->setData(state, enabled ? Qt::Unchecked : Qt::Checked, Qt::CheckStateRole);
+      });
+  table->setObjectName("installedModsTable");
+  table->setAccessibleName(tr("已安装模组"));
   table->setSelectionBehavior(QAbstractItemView::SelectRows);
   table->setSelectionMode(QAbstractItemView::ExtendedSelection);
   table->setEditTriggers(QAbstractItemView::NoEditTriggers);
-  table->setAlternatingRowColors(true);
-  table->setShowGrid(false);
-  table->setWordWrap(false);
-  table->verticalHeader()->hide();
-  table->verticalHeader()->setDefaultSectionSize(34);
-  table->setSortingEnabled(true);
-  table->sortByColumn(InstalledModsModel::Name, Qt::AscendingOrder);
-  table->horizontalHeader()->setHighlightSections(false);
-  table->horizontalHeader()->setMinimumSectionSize(65);
-  table->setColumnWidth(InstalledModsModel::State, 78);
-  table->setColumnWidth(InstalledModsModel::Version, 105);
-  table->setColumnWidth(InstalledModsModel::Loader, 90);
-  table->setColumnWidth(InstalledModsModel::Source, 86);
-  table->horizontalHeader()->setSectionResizeMode(InstalledModsModel::Name,
-                                                  QHeaderView::Stretch);
-  table->horizontalHeader()->setSectionResizeMode(InstalledModsModel::File,
-                                                  QHeaderView::Stretch);
+  InstalledCards::addSorting(table, filters, "installedMods", InstalledModsModel::Name);
   table->setContextMenuPolicy(Qt::CustomContextMenu);
   auto *overlay = new QVBoxLayout(table->viewport());
   empty = new QLabel(table->viewport());
+  empty->setObjectName("installedModsEmpty");
   empty->setAlignment(Qt::AlignCenter);
+  empty->setWordWrap(true);
   empty->setAttribute(Qt::WA_TransparentForMouseEvents);
   overlay->addWidget(empty);
   layout->addWidget(table, 1);
 
   auto *actions = new QHBoxLayout;
   counts = new QLabel(this);
+  counts->setObjectName("installedModsCounts");
   actions->addWidget(counts, 1);
+  selectedCount = new QLabel(this);
+  selectedCount->setObjectName("installedModsSelected");
+  actions->addWidget(selectedCount, 1);
   enable = button(tr("启用"), "enableMods");
   disable = button(tr("禁用"), "disableMods");
+  preview = button(tr("预览影响…"), "previewModDependencies");
+  preview->setToolTip(tr("预览按空格切换所选文件后的依赖变化，不修改文件。"));
   details = button(tr("详情"), "showModDetails");
   remove = button(tr("卸载"), "uninstallMods");
-  for (auto *b : {enable, disable, details, remove})
+  actions->setSpacing(5);
+  for (auto *b : {preview, enable, disable, details, remove}) {
+    b->setProperty("modAction", true);
     actions->addWidget(b);
+  }
+  counts->setMinimumHeight(preview->sizeHint().height());
   layout->addLayout(actions);
   status = new QLabel(this);
   status->setObjectName("installedModsStatus");
   status->setTextFormat(Qt::PlainText);
   status->setWordWrap(true);
-  layout->addWidget(status);
+  auto *progress = new QHBoxLayout;
+  progress->addWidget(status, 1);
+  cancelCheck = button(tr("取消检查"), "cancelModDependencyCheck");
+  cancelCheck->hide();
+  progress->addWidget(cancelCheck);
+  layout->addLayout(progress);
 
   connect(search, &QLineEdit::textChanged, this, [this](const QString &text) {
     proxy->setFilterFixedString(text.trimmed());
@@ -172,8 +195,7 @@ InstalledModsWidget::InstalledModsWidget(QWidget *parent) : QWidget(parent) {
           &InstalledModsWidget::contextMenu);
   connect(table, &QTableView::doubleClicked, this,
           [this](const QModelIndex &index) {
-            if (index.column() != InstalledModsModel::State)
-              showDetails(model->at(proxy->mapToSource(index).row()));
+            showDetails(model->at(proxy->mapToSource(index).row()));
           });
   connect(model, &InstalledModsModel::toggleRequested, this,
           [this](int row, bool checked) {
@@ -183,6 +205,13 @@ InstalledModsWidget::InstalledModsWidget(QWidget *parent) : QWidget(parent) {
           [this] { run(Action::Enable, selection()); });
   connect(disable, &QPushButton::clicked, this,
           [this] { run(Action::Disable, selection()); });
+  connect(preview, &QPushButton::clicked, this,
+          [this] { run(Action::Toggle, selection(), {}, true); });
+  connect(cancelCheck, &QPushButton::clicked, this, [this] {
+    auditStop.request_stop();
+    cancelCheck->setEnabled(false);
+    status->setText(tr("正在取消检查…"));
+  });
   connect(remove, &QPushButton::clicked, this,
           [this] { run(Action::Uninstall, selection()); });
   connect(details, &QPushButton::clicked, this, [this] {
@@ -203,16 +232,19 @@ InstalledModsWidget::InstalledModsWidget(QWidget *parent) : QWidget(parent) {
                        (mods.exists() ? mods : instance).absolutePath())))
       status->setText(tr("无法打开实例目录。"));
   });
+  connect(updates, &QPushButton::clicked, this, [this] {
+    QStringList files;
+    for (const auto &item : selection())
+      files.append(item.record.fileName);
+    emit updatesRequested(instance.absolutePath(), files);
+  });
   connect(download, &QPushButton::clicked, this,
           [this] { emit downloadRequested(instance.absolutePath()); });
   connect(refresh, &QPushButton::clicked, this, [this] { run(Action::Scan); });
-  new QShortcut(
-      QKeySequence::Find, this,
-      [this] {
-        search->setFocus();
-        search->selectAll();
-      },
-      Qt::WidgetWithChildrenShortcut);
+  new QShortcut(QKeySequence::Find, this, [this] {
+    search->setFocus();
+    search->selectAll();
+  });
   new QShortcut(
       QKeySequence(Qt::Key_F5), this, [this] { refresh->click(); },
       Qt::WidgetWithChildrenShortcut);
@@ -225,16 +257,38 @@ InstalledModsWidget::InstalledModsWidget(QWidget *parent) : QWidget(parent) {
   clearInstance();
 }
 
+InstalledModsWidget::~InstalledModsWidget() {
+  auditStop.request_stop();
+  if (pendingWrite) pendingWrite->store(true);
+}
+
 void InstalledModsWidget::clearInstance() {
+  if (pendingWrite) pendingWrite->store(true);
+  pendingWrite.reset();
   ++generation;
+  auditStop.request_stop();
+  if (dependencyPreview)
+    dependencyPreview->reject();
+  cancelCheck->hide();
+  trustedReleases.clear();
   manager.reset();
   busy = refreshPending = false;
   model->replace({});
   status->clear();
+  status->setToolTip({});
   search->clear();
   filter->setCurrentIndex(0);
   updateCounts();
   updateActions();
+}
+
+void InstalledModsWidget::setTrustedModReleases(const QDir &directory,
+                                               QList<ModInfo> releases) {
+  if (!manager || directory.absolutePath() != instance.absolutePath())
+    return;
+  trustedReleases = std::move(releases);
+  if (busy)
+    refreshIfCurrent(directory.absolutePath());
 }
 
 void InstalledModsWidget::setInstance(const QDir &directory, ModLibrary library,
@@ -256,9 +310,11 @@ void InstalledModsWidget::showEvent(QShowEvent *event) {
 void InstalledModsWidget::refreshIfCurrent(const QString &gameDirectory) {
   if (!manager || instance.absolutePath() != gameDirectory || !isVisible())
     return;
-  if (busy)
+  if (busy) {
     refreshPending = true;
-  else
+    if (dependencyPreview)
+      dependencyPreview->reject();
+  } else
     run(Action::Scan);
 }
 
@@ -295,7 +351,13 @@ void InstalledModsWidget::updateActions() {
                         std::ranges::none_of(rows, [](const auto &item) {
                           return item.storage == ModStorage::Unknown;
                         });
+  counts->setVisible(rows.isEmpty());
+  selectedCount->setVisible(!rows.isEmpty());
+  selectedCount->setText(tr("已选 %1 项").arg(rows.size()));
+  for (auto *button : {preview, enable, disable, details, remove})
+    button->setVisible(!rows.isEmpty());
   table->setEnabled(ready);
+  preview->setEnabled(editable);
   enable->setEnabled(editable &&
                      std::ranges::any_of(rows, [](const auto &item) {
                        return !item.record.enabled;
@@ -308,11 +370,12 @@ void InstalledModsWidget::updateActions() {
   details->setEnabled(ready && rows.size() == 1);
   add->setEnabled(ready);
   download->setEnabled(ready);
+  updates->setEnabled(ready);
   refresh->setEnabled(ready);
 }
 
 void InstalledModsWidget::run(Action action, QList<InstalledModInfo> rows,
-                              QStringList paths) {
+                              QStringList paths, bool previewOnly) {
   if (!manager || busy)
     return;
   const auto current = generation;
@@ -341,14 +404,15 @@ void InstalledModsWidget::run(Action action, QList<InstalledModInfo> rows,
         }
       }
     }
-    if (action == Action::Uninstall &&
+    if (!previewOnly && action == Action::Uninstall &&
         !confirm(this, tr("卸载模组"),
                  tr("确定从当前实例卸载 %1 "
-                    "个文件？本地文件将被删除，共享文件只移除本实例的链接。")
+                    "个文件？本地文件将被删除，共享文件只移除本实例的链接。"
+                    "检测到依赖影响时可再次取消。")
                      .arg(rows.size()),
                  files))
       return;
-    if (!warnings.isEmpty() &&
+    if (!previewOnly && !warnings.isEmpty() &&
         !confirm(this, tr("检查模组兼容性"),
                  tr("以下文件可能不兼容。仍要继续启用吗？"), warnings))
       return;
@@ -358,15 +422,117 @@ void InstalledModsWidget::run(Action action, QList<InstalledModInfo> rows,
   busy = true;
   updateActions();
   updateCounts();
+  status->setToolTip({});
+  const bool removesActive = action == Action::Uninstall &&
+                             std::ranges::any_of(rows, [](const auto &row) {
+                               return row.record.enabled;
+                             });
+  if (previewOnly || removesActive || action == Action::Toggle ||
+      action == Action::Disable || action == Action::Enable) {
+    checkDependencies(action, std::move(rows), previewOnly);
+    return;
+  }
+  apply(action, std::move(rows), std::move(paths));
+}
+
+void InstalledModsWidget::checkDependencies(Action action,
+                                            QList<InstalledModInfo> rows,
+                                            bool previewOnly) {
+  using Report = ModDependencyAudit::Report;
+  const auto current = generation;
+  auditStop = std::stop_source{};
+  const auto stop = auditStop.get_token();
+  cancelCheck->setEnabled(true);
+  cancelCheck->show();
+  status->setText(tr("正在检查本地模组依赖…"));
+  (void)QtConcurrent::run([service = *manager, action, rows, stop,
+                           trusted = trustedReleases] {
+    return ModDependencyAudit::inspect(service, action, rows, trusted, stop);
+  })
+      .then(this, [this, current, action, rows, stop,
+                   previewOnly](std::expected<Report, QString> result) {
+        if (current != generation)
+          return;
+        cancelCheck->hide();
+        if (stop.stop_requested() || !isVisible() || refreshPending)
+          return finishCheck(tr("已取消依赖检查，未修改文件。"));
+        if (!result)
+          return finishCheck(result.error());
+        auto audit = std::make_shared<Report>(std::move(*result));
+        if (!previewOnly && audit->changes.isEmpty())
+          return apply(action, rows, {}, audit);
+
+        status->setText(tr("请核对依赖影响。"));
+        dependencyPreview = ModDependencyPreview::create(this, *audit, action,
+                                                         rows, previewOnly);
+        connect(dependencyPreview, &QDialog::finished, this,
+                [this, current, action, rows, previewOnly, audit](int choice) {
+                  if (current != generation)
+                    return;
+                  dependencyPreview.clear();
+                  if (previewOnly || choice != QDialog::Accepted ||
+                      !isVisible() || refreshPending)
+                    return finishCheck(tr("未修改任何模组文件。"));
+                  apply(action, rows, {}, audit);
+                });
+        dependencyPreview->open();
+      });
+}
+
+void InstalledModsWidget::finishCheck(const QString &message) {
+  busy = false;
+  updateActions();
+  updateCounts();
+  status->setText(message);
+  if (refreshPending) {
+    refreshPending = false;
+    run(Action::Scan);
+  }
+}
+
+void InstalledModsWidget::apply(
+    Action action, QList<InstalledModInfo> rows, QStringList paths,
+    std::shared_ptr<const ModDependencyAudit::Report> audit) {
+  const auto current = generation;
   status->setText(action == Action::Scan ? tr("正在扫描模组目录…")
                                          : tr("正在更新模组…"));
 
-  (void)QtConcurrent::run([service = *manager, action, rows = std::move(rows),
-                           paths = std::move(paths)] {
+  const bool disables = action == Action::Disable || action == Action::Uninstall ||
+      (action == Action::Toggle && std::ranges::any_of(rows, [](const auto &row) {
+        return row.record.enabled;
+      }));
+  const auto protect = action == Action::Import ? protection.install :
+                       disables ? protection.disable : ModWriteGuard{};
+  pendingWrite = std::make_shared<std::atomic_bool>(false);
+  (void)QtConcurrent::run([original = *manager, action, rows = std::move(rows),
+                           game = instance, protect, stop = pendingWrite,
+                           audit, paths = std::move(paths)] {
+    auto service = original;
+    if (action == Action::Scan) return service.apply(action);
+    auto reservation = InstanceModLock::acquire(game);
+    if (!reservation)
+      return InstanceModManager::Update{service.list(), {reservation.error()}};
+    if (auto held = service.reserve(*reservation); !held)
+      return InstanceModManager::Update{service.list(), {held.error()}};
+    if (audit) {
+      if (auto refreshed = service.refresh(); !refreshed)
+        return InstanceModManager::Update{service.list(), {refreshed.error()}};
+      auto now = service.list();
+      if (!audit->stillCurrent(now))
+        return InstanceModManager::Update{
+            std::move(now), {tr("预览后模组列表已变化，请重新选择并检查。")}};
+    }
+    if (protect) {
+      if (auto saved = protect(game, *reservation, stop); !saved)
+        return InstanceModManager::Update{service.list(), {saved.error()}};
+    }
+    if (stop->load())
+      return InstanceModManager::Update{service.list(), {tr("操作已取消，未修改模组。")}};
     return service.apply(action, rows, paths);
   }).then(this, [this, current, action](InstanceModManager::Update result) {
     if (current != generation)
       return;
+    pendingWrite.reset();
     busy = false;
     model->replace(std::move(result.items));
     updateCounts();
@@ -463,8 +629,23 @@ void InstalledModsWidget::contextMenu(const QPoint &position) {
         button->click();
     });
   };
+  auto *previews = menu.addMenu(tr("预览影响"));
+  previews->setObjectName("modDependencyPreviewMenu");
+  previews->setEnabled(preview->isEnabled());
+  auto offerPreview = [&](Action action, const QString &text, bool available) {
+    auto *item = previews->addAction(text, this, [this, current, action, rows] {
+      if (current == generation)
+        run(action, rows, {}, true);
+    });
+    item->setEnabled(available);
+  };
+  offerPreview(Action::Disable, tr("禁用所选"), disable->isEnabled());
+  offerPreview(Action::Uninstall, tr("卸载所选"), remove->isEnabled());
+  offerPreview(Action::Enable, tr("启用所选"), enable->isEnabled());
+  offerPreview(Action::Toggle, tr("切换所选"), true);
   forward(enable);
   forward(disable);
+  forward(updates);
   menu.addSeparator();
   if (rows.size() == 1) {
     const auto &item = rows.first();

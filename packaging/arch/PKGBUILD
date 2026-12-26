@@ -1,0 +1,29 @@
+# scripts/ci/native.sh supplies the version and checksum of the shared source archive.
+pkgname=zml
+pkgver=0.0.0
+pkgrel=1
+pkgdesc='Unofficial launcher for Minecraft Java Edition'
+arch=('x86_64')
+url='https://github.com/huy264128-netizen/zml-launcher'
+license=('GPL-3.0-only' 'MIT')
+depends=('gcc-libs' 'glibc' 'qt6-base>=6.9' 'qt6-networkauth' 'qtkeychain-qt6'
+         'libarchive' 'libsecret' 'openssl' 'ca-certificates' 'ttf-dejavu')
+makedepends=('cmake' 'ninja' 'qt6-tools' 'java-environment>=17' 'libglvnd')
+optdepends=('aria2: game downloads' 'gnome-keyring: desktop secret service')
+options=('!debug' '!lto')
+source=("zml-source-v$pkgver.tar.gz")
+sha256sums=('@SOURCE_SHA256@')
+
+build() {
+    cmake -S zml -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
+        -DCMAKE_INSTALL_PREFIX=/usr -DZML_RELEASE_VERSION="$pkgver"
+    cmake --build build --parallel "${JOBS:-3}"
+    [[ $(<build/zml-version.txt) == "$pkgver" ]]
+}
+
+package() {
+    DESTDIR="$pkgdir" cmake --install build
+    install -Dm644 zml/packaging/zml.desktop "$pkgdir/usr/share/applications/zml.desktop"
+    install -Dm644 zml/docs/Privacy.md "$pkgdir/usr/share/doc/zml/Privacy.md"
+    install -Dm644 zml/include/MaoTL/LICENSE "$pkgdir/usr/share/licenses/zml/MaoTL-LICENSE"
+}

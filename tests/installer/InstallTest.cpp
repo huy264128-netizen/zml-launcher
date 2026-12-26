@@ -573,12 +573,18 @@ private slots:
         }));
     }
 
-    // 使用上游 Fabric profile 和依赖生成启动计划，不执行外部类。
-    void releaseFabric() {
-        const auto path = qEnvironmentVariable("ZML_LOADER_ARCHIVES");
-        if (path.isEmpty()) QSKIP("Set ZML_LOADER_ARCHIVES to a folder of release archives");
+    void releaseFabric() { releaseProfile(false); }
+    void releaseQuilt() { releaseProfile(true); }
+
+private:
+    // 使用上游客户端 profile 和依赖生成启动计划，不执行下载到的类。
+    void releaseProfile(bool quilt) {
+        const auto path = qEnvironmentVariable(quilt ? "ZML_QUILT_ARCHIVES" : "ZML_LOADER_ARCHIVES");
+        if (path.isEmpty()) QSKIP("Supply release archives for this loader to run this integration test");
+        const auto type = quilt ? QStringLiteral("quilt") : QStringLiteral("fabric");
+        const auto loader = quilt ? QStringLiteral("0.28.1") : QStringLiteral("0.16.0");
         const QDir dir(path);
-        const auto body = read(dir.filePath("fabric.json"));
+        const auto body = read(dir.filePath(type + ".json"));
         const auto profile = QJsonDocument::fromJson(body).object();
         const auto libraries = profile["libraries"].toArray();
         QVERIFY(!libraries.isEmpty());
@@ -586,25 +592,29 @@ private slots:
             const auto entry = library.toObject();
             const auto relative = ForgeInstall::artifactPath(entry["name"].toString());
             QVERIFY(relative);
-            const auto bytes = read(dir.filePath("fabric/" + QFileInfo(*relative).fileName()));
+            const auto bytes = read(dir.filePath(type + '/' + QFileInfo(*relative).fileName()));
             QVERIFY2(!bytes.isEmpty(), qPrintable(*relative));
             if (entry.contains("sha1")) QCOMPARE(sha1(bytes), entry["sha1"].toString());
             manager->responses[entry["url"].toString() + *relative] = {bytes};
         }
-        source.id = "1.21.1";
+        source.id = quilt ? "1.20.1" : "1.21.1";
         metadata.insert("id", source.id);
         updateSource();
-        manager->responses["https://meta.fabricmc.net/v2/versions/loader/1.21.1/0.16.0/profile/json"] = {body};
+        const QString base = quilt ? "https://meta.quiltmc.org/v3/" : "https://meta.fabricmc.net/v2/";
+        manager->responses[base + "versions/loader/" + source.id + '/' + loader + "/profile/json"] = {body};
         QSignalSpy finished(installer.get(), &GameInstaller::installationFinished);
         QSignalSpy failed(installer.get(), &GameInstaller::installationFailed);
         installer->installVanilla(*minecraft, source, targetName, true);
         QTRY_COMPARE(finished.size() + failed.size(), 1);
         QVERIFY(failed.isEmpty());
         auto version = installed();
-        installer->installFabric(*minecraft, version, "0.16.0", true);
+        if (quilt) installer->installQuilt(*minecraft, version, loader, true);
+        else installer->installFabric(*minecraft, version, loader, true);
         QTRY_COMPARE_WITH_TIMEOUT(finished.size() + failed.size(), 2, 15000);
         QVERIFY2(failed.isEmpty(), failed.isEmpty() ? "" : qPrintable(failed.first().at(1).toString()));
-        QCOMPARE(installed().spec.fabricVersion, "0.16.0");
+        const auto spec = installed().spec;
+        QCOMPARE(quilt ? spec.quiltVersion : spec.fabricVersion, loader);
+        QVERIFY((quilt ? spec.fabricVersion : spec.quiltVersion).isEmpty());
         const auto launch = version.prepareLaunch(launchContext());
         QVERIFY2(launch, launch ? "" : qPrintable(launch.error().message + " " + launch.error().path));
         QCOMPARE(launch->mainClass, profile["mainClass"].toString());
@@ -616,6 +626,7 @@ private slots:
         QVERIFY(args.contains("-XX:-UseBASE64Intrinsics"));
     }
 
+private slots:
     // 手动官方安装包/处理器检查，不注册为联网自动测试。
     void officialLoader() {
         const auto metadataPath = qEnvironmentVariable("ZML_REAL_LOADER_METADATA");

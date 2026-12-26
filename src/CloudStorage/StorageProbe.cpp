@@ -1,5 +1,6 @@
 #include "StorageProbe_p.hpp"
 
+#include <QCoreApplication>
 #include <QFileInfo>
 #include <QFutureWatcher>
 #include <QJsonArray>
@@ -20,7 +21,7 @@ using enum Support;
 StorageProbe::Result inspectLocal(const QString &path) {
     const QFileInfo folder(path);
     if (!folder.isDir() || !folder.isReadable())
-        return std::unexpected(QStringLiteral("本地文件夹不存在或不可读。"));
+        return std::unexpected(QCoreApplication::translate("CloudStorage", "本地文件夹不存在或不可读。"));
     const QStorageInfo volume(path);
     StorageCapabilities result;
     auto &flags = result.features;

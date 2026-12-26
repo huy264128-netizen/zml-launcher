@@ -802,6 +802,39 @@ int main(int argc, char **argv) {
   for (const auto &id : projects.keys())
     downloads.fixture.insert("https://example.org/" + id, id.toUtf8());
 
+  // 改选前置版本后要重新展开依赖，不能只替换下载文件。
+  {
+    auto root = project("root", {"lib"});
+    root.releases.first().dependencies->append(
+        {ModDependency::Kind::Optional, ModRef{"test", "lib", {}}, {}});
+    auto lib = project("lib");
+    auto second = project("lib", {"extra"}).releases.first();
+    second.releaseId = "v2";
+    lib.releases.append(second);
+    auto incompatible = second;
+    incompatible.releaseId = "v3";
+    incompatible.loaders = {"forge"};
+    lib.releases.append(incompatible);
+    const auto lookup =
+        [&](ModInfoQuery query) -> std::expected<ModInfo, ModSourceError> {
+      if (query.ref.projectId == "root")
+        return root;
+      return query.ref.projectId == "lib" ? lib : project("extra");
+    };
+    const auto choose = [&](const QString &release) {
+      return resolveMods({"test", "root", "v1"}, {"1.21.1", "fabric"}, target,
+                         index, {}, lookup, {}, {{"test:lib", release}});
+    };
+    const auto chosen = choose("v2");
+    CHECK(chosen.unresolved.isEmpty() && chosen.files.size() == 3);
+    CHECK(chosen.options.value("test:lib").versions.size() == 2);
+    CHECK(chosen.optionalProjects.isEmpty());
+    CHECK(chosen.files.first().ref.projectId == "extra");
+    CHECK(!choose("v3").unresolved.isEmpty());
+    root.releases.first().dependencies->first().target->releaseId = "v1";
+    CHECK(!choose("v2").unresolved.isEmpty());
+  }
+
   projects["c"].releases.first().dependencies->first().target->releaseId = "v2";
   auto conflict = resolveMods({"test", "a", "v1"}, {"1.21.1", "fabric"}, target,
                               index, {}, resolver);

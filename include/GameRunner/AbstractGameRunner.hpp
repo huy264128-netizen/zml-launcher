@@ -20,6 +20,8 @@ class AbstractGameRunner:public QObject{
     virtual void terminate()=0;
     virtual ~AbstractGameRunner()=default;
 signals:
+// 仅在操作系统确认子进程已启动时发送，构建编译器不算游戏进程。
+void processStarted(qint64 pid);
 void sendLog(const QByteArray);
 void streamFinished(int exitCode);
 };

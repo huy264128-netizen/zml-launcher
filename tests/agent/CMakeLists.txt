@@ -11,23 +11,48 @@ add_test(NAME agent_test COMMAND agent_test)
 
 find_package(Qt6 6.9 REQUIRED COMPONENTS Widgets Network Concurrent)
 find_package(Qt6Keychain CONFIG REQUIRED)
+find_package(LibArchive REQUIRED)
 add_library(assistant_test_support STATIC
     ../../include/Agent/Agent.hpp ../../include/Agent/AssistantSettings.hpp
+    ../../include/Agent/ChatGptAuth.hpp ../../include/Agent/ModelFetcher.hpp
     ../../src/Agent/AssistantSettings.cpp ../../src/Agent/Agent.cpp
+    ../../src/Agent/ChatGptAuth.cpp ../../src/Agent/ModelFetcher.cpp
     ../../src/Agent/Stream.cpp ../../src/Agent/Context.cpp ../../src/Agent/Model.cpp)
 target_compile_features(assistant_test_support PUBLIC cxx_std_23)
 target_include_directories(assistant_test_support PUBLIC ../../include)
-target_link_libraries(assistant_test_support PUBLIC Qt6::Core Qt6::Network Qt6::Concurrent
+target_link_libraries(assistant_test_support PUBLIC Qt6::Core Qt6::Gui Qt6::Network Qt6::Concurrent
     Qt6Keychain::Qt6Keychain)
-add_executable(agent_run_test AgentTest.cpp
-    ../../src/Gui/ChatPage.cpp ../../src/Gui/AssistantSettingsDialog.cpp
+file(GLOB update_sources CONFIGURE_DEPENDS ../../src/ModUpdate/*.cpp)
+add_library(instance_test_support STATIC ../../include/Gui/ChatPage.hpp
+    ../../include/Gui/AssistantCard.hpp ../../src/Gui/AssistantCard.cpp
+    ../../src/Gui/ChatPage.cpp
     ../../src/Gui/MainWindow.cpp ../../src/Gui/TabManager.cpp
     ../../src/Gui/TopBar.cpp ../../include/Gui/TopBar.hpp
-    ../../src/Agent/ToolSpec.cpp ../../src/Agent/InstanceTools.cpp)
-target_link_libraries(agent_run_test PRIVATE assistant_test_support Qt6::Test Qt6::Widgets)
+    ../../src/Agent/ToolSpec.cpp ../../src/Agent/InstanceTools.cpp
+    ../../src/Agent/InstanceAccess.cpp ../../src/Agent/InstanceLogs.cpp
+    ../../src/Agent/InstanceFiles.cpp ../../src/ModLibrary/InstanceMods.cpp
+    ../../src/ModLibrary/ModMetadata.cpp ../../src/Agent/InstanceModTools.cpp
+    ${update_sources} ../../src/ModSource/ModrinthSource.cpp
+    ../../src/InstallVersion/Modpack.cpp ../../src/GameInstance/version.cpp
+    ../../src/Download/DownloadTask.cpp ../../include/Download/DownloadManager.hpp
+    ../../src/ModLibrary/ModLibrary.cpp ../../src/ModLibrary/ModHashIndex.cpp
+    ../../src/ModLibrary/InstanceModManager.cpp)
+if(WIN32)
+    target_sources(instance_test_support PRIVATE ../../src/File/win/HardLink.cpp)
+    target_compile_definitions(instance_test_support PRIVATE _WIN32_WINNT=0x0A00 WINVER=0x0A00)
+else()
+    target_sources(instance_test_support PRIVATE ../../src/File/linux/HardLink.cpp)
+endif()
+target_link_libraries(instance_test_support PUBLIC assistant_test_support Qt6::Widgets LibArchive::LibArchive)
+add_executable(agent_run_test AgentTest.cpp
+    ../../include/Gui/SettingsPage.hpp ../../src/Gui/SettingsPage.cpp)
+target_link_libraries(agent_run_test PRIVATE instance_test_support Qt6::Test)
+add_executable(instance_tool_test InstanceToolTest.cpp)
+target_link_libraries(instance_tool_test PRIVATE instance_test_support Qt6::Test)
+add_test(NAME instance_tool_test COMMAND instance_tool_test)
 add_test(NAME agent_run_test COMMAND agent_run_test)
-set_tests_properties(agent_run_test PROPERTIES TIMEOUT 40
-    ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QPA_PLATFORMTHEME=;QT_STYLE_OVERRIDE=Fusion")
+set_tests_properties(agent_run_test instance_tool_test PROPERTIES TIMEOUT 75
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QPA_PLATFORMTHEME=;QT_STYLE_OVERRIDE=Fusion;QT_IM_MODULE=compose;QT_IM_MODULES=compose")
 
 option(ZML_TEST_KEYCHAIN "Run assistant settings with an isolated Linux Secret Service" OFF)
 if(ZML_TEST_KEYCHAIN)

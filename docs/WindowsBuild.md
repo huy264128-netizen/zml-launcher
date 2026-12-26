@@ -7,6 +7,15 @@ Linux 上使用 MinGW-w64 交叉编译。项目提供 `cmake/toolchains/windows-
 和 Linux Qt 6.12.0 的构建工具。默认宿主 Qt 前缀 `/usr`，适配 Arch/CachyOS；
 其他安装位置通过 `--qt-host-path` 指定。宿主 Qt 必须与目标 Qt 保持相同版本。
 
+还需要宿主机的 Qt 6 `lrelease`（Ubuntu 的 `qt6-l10n-tools` 或 Arch 的 `qt6-tools`）。应用构建时将英文翻译编译进可执行文件，便携包无需额外部署 ZML 的翻译文件。
+
+[云端构建](CI.md)使用 Ubuntu 26.04、MinGW-w64 GCC 13 POSIX 和 OpenJDK 17。Linux x64 上已有交叉编译器和 `bsdtar` 时，可在新的 SDK 目录中下载与目标匹配的 Qt 官方宿主工具。清单的 `host` 项固定 Qt Base 和 ICU 的归档及 SHA-256，仅供构建使用。
+
+```sh
+python3 scripts/build-windows.py --stage host
+python3 scripts/build-windows.py --qt-host-path build/windows-sdk/qt-host --jobs 3
+```
+
 ```sh
 sudo pacman -Syu --needed mingw-w64-gcc cmake ninja curl python git base-devel
 python3 scripts/build-windows.py --jobs 4
@@ -30,7 +39,8 @@ python3 scripts/build-windows.py --stage package # 仅检查和打包现有程�
 ```
 
 输出为 `build/windows-x64/zml.exe` 和 `build/windows-x64/zml-windows-x64.zip`。
-打包使用独立临时目录。项目源码中出现符号链接或未识别的文件类型时会停止打包，请检查是否混入游戏或账号文件。
+构建稳定版时给 `app` 或 `all` 阶段传入 `--release-version 1.2.3`，也可以在 CMake 配置时传入 `-DZML_RELEASE_VERSION=1.2.3`。默认值 `0.0.0` 表示开发版。打包会写入程序旁的 `zml-version.txt`。[更新包约定与校验](PlayerServices.md#发行包约定)
+打包使用独立临时目录，缺少链接生成的版本文件时会失败。默认通过 Git 索引筛选源码路径，读取工作树中对应文件，不收录未跟踪的文件。若本地有新增或删除的源码，可先按[本地检查](CI.md#本地检查)用 `--worktree` 生成快照，再为构建脚本传入 `--source-archive <归档路径>`。云端传入 `--source-archive zml-source.tar.gz`，使用两端共同编译的源码快照。依赖许可证从校验过的上游归档和指定系统包读取。
 ZIP 内包含启动器、隐私说明、GPLv3、第三方声明、依赖版本/哈希清单、二进制哈希和实际导入 DLL 列表，
 以及当前项目源码、所用依赖源码包、JNI 头文件和对应许可证。
 这是便携 ZIP，用户解压后运行；aria2 和游戏 JVM 仍由现有流程单独查找/安装。
@@ -59,13 +69,13 @@ cmake --build build/windows-x64 -j4
 Windows 程序使用 GUI 子系统、Windows 10 API 和 `NOMINMAX`；MSVC 下启用 UTF-8 源码。
 `ZML_STATIC_MINGW_RUNTIME` 默认开启，将 MinGW 运行库静态链接。
 `ZML_STATIC_LIBARCHIVE` 仅用于脚本构建的 zlib/CNG 版静态 LibArchive，
-负责 `LIBARCHIVE_STATIC` 宏及 zlib/bcrypt 的传递链接；其他依赖组合须相应配置传递依赖。
+负责 `LIBARCHIVE_STATIC` 宏及 zlib、bcrypt 和系统 XmlLite 的传递链接。部分静态 LibArchive 的写入器表会引用 [CreateXmlWriter](https://learn.microsoft.com/zh-cn/uwp/win32-and-com/win32-apis)。其他依赖组合须相应配置传递依赖。
 Qt 的平台和 TLS 静态插件由 Qt CMake 的最终链接步骤导入。
 
 Windows 原生构建可使用同版本 Qt/QtKeychain/LibArchive 和 JDK，普通 CMake 配置不需要
 此交叉工具链；MSVC 的第三方库必须同工具链/运行库配置，不能混用 MinGW 库。
 
-打包前会检查 `NvOptimusEnablement` 导出和动态依赖，拒绝包含预期静态库的 DLL 导入。
+打包前会检查 PE32+ x64、GUI 子系统、`NvOptimusEnablement` 导出和动态依赖，拒绝包含预期静态库的 DLL 导入。
 编译或 Wine 启动检查不能替代 Windows 实机上的 JNI、独显选择、Keychain 和游戏启动验证。
 
 参考：[Qt 交叉编译](https://doc.qt.io/qt-6/cross-compiling-qt.html)、

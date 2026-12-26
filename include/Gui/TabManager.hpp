@@ -20,6 +20,7 @@ public:
   void createTab(QString title, QWidget *widgetHandle);
   // 根据已注册标题生成 QTabBar，并将点击事件转发为页面切换信号。
   void selectTab(QWidget *page);
+  void setTabTitle(QWidget *page, const QString &title);
   void setupTopBar(QHBoxLayout *layout, TopBar *topbar);
   // 将已注册页面放入同一个堆叠布局，索引与顶部标签一致。
   void setupPageContainer(QWidget *pageContainer, QStackedLayout *pageLayout);

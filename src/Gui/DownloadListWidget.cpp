@@ -6,22 +6,13 @@
 #include <QScrollArea>
 #include <QVBoxLayout>
 
-namespace {
-bool isFinished(DownloadTask::State state) {
-  return state == DownloadTask::State::Complete ||
-         state == DownloadTask::State::Failed ||
-         state == DownloadTask::State::Removed;
-}
-} // namespace
+#include <utility>
 
 DownloadListWidget::DownloadListWidget(DownloadManager *manager,
                                        QWidget *parent)
     : QFrame(parent), refreshTimer_(this) {
   setObjectName(QStringLiteral("downloadListCard"));
   setFrameShape(QFrame::StyledPanel);
-  setStyleSheet(
-      QStringLiteral("QFrame#downloadListCard { background: palette(window); "
-                     "border: 1px solid palette(mid); border-radius: 12px; }"));
   auto *layout = new QVBoxLayout(this);
   layout->setContentsMargins(16, 16, 16, 16);
   layout->setSpacing(12);
@@ -29,6 +20,7 @@ DownloadListWidget::DownloadListWidget(DownloadManager *manager,
   auto *title = new QLabel(tr("下载"), this);
   QFont titleFont = title->font();
   titleFont.setBold(true);
+  titleFont.setPointSize(titleFont.pointSize() + 2);
   title->setFont(titleFont);
   count_ = new QLabel(this);
   count_->setObjectName(QStringLiteral("downloadTaskCount"));
@@ -36,7 +28,9 @@ DownloadListWidget::DownloadListWidget(DownloadManager *manager,
   heading->addWidget(count_);
   layout->addLayout(heading);
 
-  empty_ = new QLabel(tr("暂无下载任务"), this);
+  empty_ = new QLabel(tr("暂无下载任务\n安装实例或下载资源时，可在这里查看进度。"), this);
+  empty_->setObjectName("downloadEmpty");
+  empty_->setWordWrap(true);
   empty_->setAlignment(Qt::AlignCenter);
   layout->addWidget(empty_, 1);
   scroll_ = new QScrollArea(this);
@@ -61,7 +55,9 @@ DownloadListWidget::DownloadListWidget(DownloadManager *manager,
 
 void DownloadListWidget::setManager(DownloadManager *manager) {
   disconnect(changedConnection_);
+  disconnect(metadataConnection_);
   disconnect(destroyedConnection_);
+  disconnect(forgottenConnection_);
   manager_ = manager;
   if (manager_) {
     changedConnection_ = connect(manager_, &DownloadManager::taskChanged, this,
@@ -70,21 +66,35 @@ void DownloadListWidget::setManager(DownloadManager *manager) {
                                    // RPC 响应重新添加。
                                    if (auto *card = widgetForTask(task)) {
                                      card->refresh();
-                                     if (task->state() ==
+                                     card->setVisible(!filter_ || filter_(*task));
+                                     if (!keepCompleted_ && task->state() ==
                                              DownloadTask::State::Complete &&
                                          !hasActiveDownloads()) {
-                                       clear();
-                                       return;
+                                       const auto snapshot = cards_.values();
+                                       for (auto *item : snapshot)
+                                         if (item->task()->state() == DownloadTask::State::Complete)
+                                           removeTask(item->task());
                                      }
                                      updateSummary();
                                    }
                                  });
+    metadataConnection_ = connect(manager_, &DownloadManager::taskMetadataChanged,
+                                  this, [this](const DownloadTaskPtr &task) {
+                                    if (widgetForTask(task))
+                                      addTask(task);
+                                  });
+    forgottenConnection_ = connect(manager_, &DownloadManager::taskForgotten,
+                                   this, &DownloadListWidget::removeTask);
     destroyedConnection_ =
         connect(manager_, &QObject::destroyed, this, [this]() {
           manager_.clear();
           refreshTimer_.stop();
+          for (auto *card : std::as_const(cards_))
+            card->setManager(nullptr);
         });
   }
+  for (auto *card : std::as_const(cards_))
+    card->setManager(manager_);
   updateSummary();
 }
 
@@ -101,8 +111,10 @@ void DownloadListWidget::addTask(const DownloadTaskPtr &task) {
   } else {
     auto *newCard = new DownloadTaskWidget(task);
     cards_.insert(task.data(), newCard);
-    cardsLayout_->addWidget(newCard);
+    newCard->setManager(manager_);
+    cardsLayout_->insertWidget(0, newCard);
   }
+  widgetForTask(task)->setVisible(!filter_ || filter_(*task));
   updateSummary();
 }
 
@@ -129,25 +141,38 @@ void DownloadListWidget::clear() {
 bool DownloadListWidget::hasActiveDownloads() const {
   for (auto *card : cards_) {
     const auto task = card->task();
-    if (task && !isFinished(task->state()))
+    if (task && !task->isTerminal())
       return true;
   }
   return false;
 }
 
+int DownloadListWidget::visibleTaskCount() const {
+  int count = 0;
+  for (auto *card : cards_)
+    if (!card->isHidden())
+      ++count;
+  return count;
+}
+
+void DownloadListWidget::setFilter(std::function<bool(const DownloadTask &)> filter) {
+  filter_ = std::move(filter);
+  for (auto *card : std::as_const(cards_))
+    card->setVisible(!filter_ || filter_(*card->task()));
+  updateSummary();
+}
+
 void DownloadListWidget::updateSummary() {
-  count_->setText(tr("%1 个任务").arg(cards_.size()));
-  empty_->setVisible(cards_.isEmpty());
-  scroll_->setVisible(!cards_.isEmpty());
-  bool needsRefresh = false;
-  for (auto *card : cards_) {
-    const auto task = card->task();
-    if (task && !task->gid().isEmpty() && !isFinished(task->state())) {
-      needsRefresh = true;
-      break;
-    }
-  }
-  if (manager_ && needsRefresh) {
+  const int visible = visibleTaskCount();
+  count_->setText(visible == cards_.size()
+                      ? tr("%1 个任务").arg(visible)
+                      : tr("显示 %1 / %2 个任务").arg(visible).arg(cards_.size()));
+  empty_->setText(cards_.isEmpty()
+                      ? tr("暂无下载任务\n安装实例或下载资源时，可在这里查看进度。")
+                      : tr("没有匹配的任务，请调整筛选条件。"));
+  empty_->setVisible(!visible);
+  scroll_->setVisible(visible > 0);
+  if (manager_ && !manager_->ownsPolling() && hasActiveDownloads()) {
     if (!refreshTimer_.isActive())
       refreshTimer_.start();
   } else {
@@ -160,7 +185,7 @@ void DownloadListWidget::refreshTasks() {
   QList<DownloadTaskPtr> tasks;
   for (auto *card : cards_) {
     const auto task = card->task();
-    if (task && !task->gid().isEmpty() && !isFinished(task->state()))
+    if (task && !task->isTerminal())
       tasks.append(task);
   }
   QPointer<DownloadManager> manager = manager_;

@@ -3,6 +3,7 @@
 #include <QApplication>
 #include <QClipboard>
 #include <QFormLayout>
+#include <QHideEvent>
 #include <QLabel>
 #include <QLineEdit>
 #include <QListWidget>
@@ -10,18 +11,14 @@
 #include <QPushButton>
 #include <QVBoxLayout>
 
-ServerDialog::ServerDialog(const QDir &config, const QString &target, const QString &blockedReason, QWidget *parent)
-    : QDialog(parent), bookmarks(config) {
-    setWindowTitle(tr("服务器收藏"));
-    setObjectName("serverDialog");
-    resize(600, 490);
+ServerDialog::ServerDialog(const QDir &config, QWidget *parent)
+    : QWidget(parent), bookmarks(config) {
+    setObjectName("serverPage");
     auto *layout = new QVBoxLayout(this);
-    layout->setContentsMargins(18, 18, 18, 18);
-    auto *hint = new QLabel(this);
+    layout->setContentsMargins(12, 10, 12, 10);
+    hint = new QLabel(this);
     hint->setTextFormat(Qt::PlainText);
     hint->setWordWrap(true);
-    hint->setText(blockedReason.isEmpty() ? tr("将使用实例「%1」加入。普通启动不会自动连接。").arg(target)
-                                           : blockedReason);
     layout->addWidget(hint);
     list = new QListWidget(this);
     list->setObjectName("serverList");
@@ -53,9 +50,9 @@ ServerDialog::ServerDialog(const QDir &config, const QString &target, const QStr
     connect(check, &QPushButton::clicked, this, &ServerDialog::queryStatus);
     connect(address, &QLineEdit::textChanged, this, [this] {
         stopQuery();
+        status->setToolTip({});
         status->setText(tr("点击查询后才会连接该地址，不发送账号信息。"));
     });
-    connect(this, &QDialog::finished, this, &ServerDialog::stopQuery);
     layout->addLayout(form);
     message = new QLabel(this);
     message->setObjectName("serverStatus");
@@ -71,13 +68,13 @@ ServerDialog::ServerDialog(const QDir &config, const QString &target, const QStr
         actions->addWidget(b);
         return b;
     };
-    auto *add = button(tr("新建"), "newServer");
+    add = button(tr("新建"), "newServer");
     save = button(tr("收藏"), "saveServer");
     remove = button(tr("删除"), "removeServer");
     actions->addStretch();
     auto *copy = button(tr("复制地址"), "copyServer");
-    auto *join = button(tr("启动并加入"), "joinServer");
-    join->setEnabled(blockedReason.isEmpty());
+    join = button(tr("启动并加入"), "joinServer");
+    join->setEnabled(false);
     connect(list, &QListWidget::currentRowChanged, this, &ServerDialog::select);
     connect(add, &QPushButton::clicked, this, [this] {
         list->setCurrentRow(-1);
@@ -100,19 +97,40 @@ ServerDialog::ServerDialog(const QDir &config, const QString &target, const QStr
         const auto value = ServerBookmark::normalizeAddress(address->text());
         if (!value) { message->setText(value.error()); return; }
         selected = *value;
-        accept();
+        emit joinRequested(*value);
     });
+    setLaunchTarget({}, tr("请先在首页选择实例。"));
+    reloadBookmarks();
+}
+
+void ServerDialog::setLaunchTarget(const QString &target, const QString &blockedReason) {
+    hint->setText(blockedReason.isEmpty() ? tr("将使用实例「%1」加入。普通启动不会自动连接。").arg(target)
+                                          : blockedReason);
+    join->setEnabled(blockedReason.isEmpty());
+}
+
+void ServerDialog::reloadBookmarks() {
     if (auto result = bookmarks.load(); !result) {
         message->setText(tr("无法读取 servers.json，已暂停保存以保护原文件。%1").arg(result.error()));
         add->setEnabled(false);
         remove->setEnabled(false);
         save->setEnabled(false);
-    } else refresh(0);
+    } else {
+        add->setEnabled(true);
+        save->setEnabled(true);
+        refresh(qMax(0, list->currentRow()));
+    }
+}
+
+void ServerDialog::hideEvent(QHideEvent *event) {
+    stopQuery();
+    QWidget::hideEvent(event);
 }
 
 void ServerDialog::stopQuery() {
     if (!query) return;
     query->disconnect(this);
+    query->cancel();
     query->deleteLater();
     query = nullptr;
     check->setText(tr("查询状态"));
@@ -125,6 +143,7 @@ void ServerDialog::queryStatus() {
         return;
     }
     query = new ServerStatusQuery(this);
+    status->setToolTip({});
     check->setText(tr("取消查询"));
     status->setText(tr("正在查询…"));
     connect(query, &ServerStatusQuery::failed, this, [this](const QString &error) {
@@ -138,9 +157,10 @@ void ServerDialog::queryStatus() {
             : tr("在线 %1 / %2").arg(result.online).arg(result.maximum);
         const auto version = result.version.isEmpty() ? tr("版本未知") : result.version;
         const auto motd = result.motd.isEmpty() ? tr("未提供") : result.motd;
+        status->setToolTip("<qt>" + motd.toHtmlEscaped() + "</qt>");
         status->setText(tr("可连接 · %1 · %2 · 响应 %3 ms\nMOTD  %4")
             .arg(players, version, QString::number(result.responseMs), status->fontMetrics().elidedText(
-                motd, Qt::ElideRight, qMax(260, status->width() - 65))));
+                motd, Qt::ElideRight, qMax(520, status->width() * 2 - 65))));
     });
     query->start(address->text());
 }

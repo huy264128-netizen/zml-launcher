@@ -3,10 +3,16 @@
 已定义 [ModSource](../include/ModSource/ModSource.hpp) 和
 [ModInfo](../include/ModSource/ModInfo.hpp) 的查询契约，并实现本地
 [ModLibrary](../include/ModLibrary/ModLibrary.hpp)。当前已接入
-[Modrinth](../include/ModSource/ModrinthSource.hpp)（底层支持官方源、MCIM 镜像及自定义 `ModrinthMirror` 切换，暂未接入 GUI 选项）。
-启动器的「资源下载」标签通过选择目标实例自动确定 Minecraft 版本、加载器和安装目录，再通过来源下拉框选择 Modrinth 搜索模组。选择版本后可查看文件、
+[Modrinth](../include/ModSource/ModrinthSource.hpp)（默认跟随[镜像源设置](LauncherSettings.md#镜像源)，显式指定 `ModrinthMirror` 时使用指定的 API 端点）。
+启动器的「资源下载」标签通过选择目标实例自动确定 Minecraft 版本、加载器和安装目录，再通过来源下拉框选择 Modrinth 或 [CurseForge](../include/ModSource/CurseForgeSource.hpp) 搜索模组。选择版本后可查看文件、
 哈希和直接依赖。版本列表显示发布渠道，版本翻页复用当前查询的项目和版本响应。
-对于已配置 Fabric、Forge 或 NeoForge 的实例，选择兼容版本后可直接安装到当前所选实例。
+对于已配置 Fabric、Quilt、Forge 或 NeoForge 的实例，选择兼容版本后可直接安装到当前所选实例。
+
+`ModFilter::kind` 和 `ModSummary::kind` 默认表示模组。资源包、光影包、数据包和地图共用查询与文件描述。只有模组依据所选实例的加载器筛选依赖。资源 ZIP 使用单独的安装流程，详见[资源下载与管理](Resources.md)。
+
+`CurseForgeSource` 支持[官方 REST API](https://docs.curseforge.com/rest-api/) 和 MCIM，保留项目 ID 和文件 ID。精确查询和 `pinnedFiles()` 会核对来源及作者的分发设置。整合包按每批最多 50 个文件查询 `POST /v1/mods/files` 和 `POST /v1/mods`，校验项目与文件的对应关系。没有会话密钥时跳过官方查询，镜像请求不携带密钥。只接受来源提供的可用客户端直链，通过分发与文件检查后才在传输层选址。
+
+对已有模组使用[更新入口](ModUpdates.md)时，预览会把同一实例内保留和更新的已识别模组一起纳入依赖检查。所选更新和新增前置按实例一起应用，并保留最近一次变更供撤销。
 
 ## 两个查询
 
@@ -69,7 +75,9 @@
 
 安装入口使用布尔选项 `confirmModDependencies`，默认开启。开启时，如果计划需要新增前置 Mod，
 或发现可选依赖，GUI 在执行前显示依赖计划，允许用户确认、取消及勾选可选依赖。
-可选依赖默认不选，用户修改选择后重新生成计划。
+「下载模组依赖」按卡片列出主模组、必需前置和可选依赖。主模组和必需前置保持勾选，可选依赖默认不选。
+未固定版本的前置可以从下拉框选择兼容发布。更改版本或勾选项后，点「重新检查依赖」核对新的文件清单，
+包括要启用的已有文件、保留的禁用文件、移除的旧版本和跳过项。点「确认安装」才会执行。
 
 关闭时，用户发起安装后可直接执行有效计划，自动处理必需依赖并跳过未选的可选依赖。
 未解的必需依赖、冲突和缺少可安装文件等错误始终显示并阻止执行。

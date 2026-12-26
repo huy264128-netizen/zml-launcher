@@ -4,18 +4,22 @@
 #include <QFont>
 #include <QFrame>
 #include <QHBoxLayout>
+#include <QIcon>
 #include <QLabel>
 #include <QPainter>
 #include <QPushButton>
+#include <QScreen>
 #include <QScrollArea>
 #include <QSizePolicy>
 #include <QStyle>
+#include <QTextDocument>
 #include <QVBoxLayout>
+#include <algorithm>
 #include <utility>
 
 namespace {
 constexpr int logoSize = 44;
-constexpr int versionWidth = 116;
+constexpr int versionWidth = 166;
 constexpr int downloadWidth = 32;
 constexpr int columnSpacing = 16;
 constexpr int rowMargin = 15;
@@ -95,9 +99,13 @@ void emphasize(QLabel *label) {
 }
 } // namespace
 
-ModDependencyView::ModDependencyView(const QList<ModDependencyRow> &mods,
+ModDependencyView::ModDependencyView(const ModInstallPlan &plan,
+                                     ModInstallChoices choices,
+                                     const QHash<QString, QString> &names,
+                                     const QHash<QString, QPixmap> &icons,
                                      QWidget *parent)
-    : QWidget(parent) {
+    : QDialog(parent), initial(std::move(choices)) {
+  setWindowTitle(tr("确认模组依赖与变更"));
   setObjectName("modDependencyView");
   setStyleSheet(viewStyle(palette()));
   auto *layout = new QVBoxLayout(this);
@@ -126,7 +134,10 @@ ModDependencyView::ModDependencyView(const QList<ModDependencyRow> &mods,
   stack->setContentsMargins(1, 1, 8, 1);
   stack->setSpacing(8);
 
-  for (const auto &mod : mods) {
+  const auto addCard = [&](const QString &key, const QString &title,
+                           const QString &description,
+                           const ModProjectOptions &options,
+                           const QString &releaseId, bool checked) {
     auto *row = new QFrame(list);
     row->setObjectName("dependencyCard");
     row->setMinimumHeight(72);
@@ -137,39 +148,52 @@ ModDependencyView::ModDependencyView(const QList<ModDependencyRow> &mods,
     auto *logo = new QLabel(row);
     logo->setFixedSize(logoSize, logoSize);
     logo->setAlignment(Qt::AlignCenter);
+    const auto iconKey = options.project.iconUrl.toString();
+    if (!iconKey.isEmpty())
+      logos.insert(iconKey, logo);
+    const auto pixmap = icons.value(iconKey);
     logo->setPixmap(
-        mod.logo.isNull()
-            ? placeholder(mod.name, palette(), devicePixelRatioF())
-            : mod.logo.pixmap({logoSize, logoSize}, devicePixelRatioF()));
+        pixmap.isNull()
+            ? placeholder(title, palette(), devicePixelRatioF())
+            : QIcon(pixmap).pixmap({logoSize, logoSize}, devicePixelRatioF()));
     line->addWidget(logo);
 
     auto *info = new QVBoxLayout;
     info->setSpacing(3);
-    auto *name = textLabel(mod.name, row);
+    auto *name = textLabel(title, row);
     name->setWordWrap(true);
+    name->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+    name->setToolTip(Qt::convertFromPlainText(options.project.summary));
     emphasize(name);
-    auto *summary = textLabel(mod.summary, row);
+    auto *summary = textLabel(description, row);
     summary->setWordWrap(true);
     summary->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
-    summary->setForegroundRole(QPalette::PlaceholderText);
+    summary->setTextInteractionFlags(Qt::TextSelectableByMouse);
     info->addWidget(name);
     info->addWidget(summary);
     line->addLayout(info, 1);
 
     auto *version = new QComboBox(row);
     version->setObjectName("dependencyVersion");
-    version->setAccessibleName(tr("%1 的版本").arg(mod.name));
+    version->setAccessibleName(tr("%1 的版本").arg(title));
     version->setFixedWidth(versionWidth);
     version->setSizeAdjustPolicy(
         QComboBox::AdjustToMinimumContentsLengthWithIcon);
-    for (const auto &choice : mod.versions)
-      version->addItem(choice.label, choice.id);
-    const int preferred = version->findData(mod.defaultVersionId);
-    if (preferred >= 0)
-      version->setCurrentIndex(preferred);
-    if (mod.versions.isEmpty())
-      version->setPlaceholderText(tr("无可用版本"));
-    version->setEnabled(mod.versions.size() > 1);
+    for (const auto &choice : options.versions) {
+      version->addItem(choice.label.isEmpty() ? choice.id : choice.label,
+                       choice.id);
+      version->setItemData(version->count() - 1, choice.id, Qt::ToolTipRole);
+    }
+    version->setCurrentIndex(std::max(0, version->findData(releaseId)));
+    version->setEnabled(options.versions.size() > 1 && checked);
+    const auto updateVersion = [version, summary, description, releaseId] {
+      version->setToolTip(Qt::convertFromPlainText(version->currentText()));
+      summary->setText(version->currentData().toString() == releaseId
+                           ? description
+                           : tr("已改选版本，重新检查后显示文件变更。"));
+    };
+    connect(version, &QComboBox::currentIndexChanged, version, updateVersion);
+    updateVersion();
     line->addWidget(version);
 
     auto *downloadCell = new QWidget(row);
@@ -178,10 +202,14 @@ ModDependencyView::ModDependencyView(const QList<ModDependencyRow> &mods,
     cellLayout->setContentsMargins(0, 0, 0, 0);
     auto *download = new QCheckBox(downloadCell);
     download->setObjectName("dependencyDownload");
-    download->setAccessibleName(tr("下载 %1").arg(mod.name));
-    download->setChecked(!mod.versions.isEmpty() && mod.checked);
-    download->setEnabled(!mod.versions.isEmpty());
-    download->setToolTip(tr("下载 %1").arg(mod.name));
+    download->setAccessibleName(tr("选择 %1").arg(title));
+    download->setChecked(checked);
+    download->setEnabled(!options.required);
+    download->setToolTip(options.required ? tr("本次安装必需")
+                                          : tr("可选依赖"));
+    connect(download, &QCheckBox::toggled, version, [version](bool selected) {
+      version->setEnabled(selected && version->count() > 1);
+    });
     cellLayout->addWidget(download, 0, Qt::AlignCenter);
     line->addWidget(downloadCell);
 
@@ -193,8 +221,55 @@ ModDependencyView::ModDependencyView(const QList<ModDependencyRow> &mods,
       row->update();
     });
     stack->addWidget(row);
-    rows.append({mod.id, version, download});
+    rows.append({key, options.optionalKeys, releaseId, version, download});
+  };
+
+  // 文件按安装顺序保存。界面先显示用户选择的主模组。
+  for (auto it = plan.files.crbegin(); it != plan.files.crend(); ++it) {
+    const auto &entry = *it;
+    const auto key = modProjectKey(entry.ref);
+    auto options = plan.options.value(key);
+    if (options.versions.isEmpty())
+      options.versions.append({entry.ref.releaseId, entry.version});
+    QStringList detail{entry.isRoot       ? tr("主模组")
+                       : options.required ? tr("必需前置")
+                                          : tr("可选依赖")};
+    if (entry.enable)
+      detail << tr("启用已有文件，无需下载") << entry.enable->fileName;
+    else
+      detail << tr("安装") << entry.file.fileName;
+    if (!entry.existingVersion.isEmpty())
+      detail << tr("已有版本 %1").arg(entry.existingVersion);
+    if (!entry.disabledAlternative.isEmpty())
+      detail << tr("保留已禁用文件 %1").arg(entry.disabledAlternative);
+    addCard(key, entry.title.isEmpty() ? entry.ref.projectId : entry.title,
+            detail.join(" · "), options, entry.ref.releaseId, true);
   }
+  auto keys = plan.optionalProjects.keys();
+  keys.sort();
+  for (const auto &key : keys) {
+    const auto id = plan.optionalProjects.value(key);
+    ModProjectOptions options;
+    options.optionalKeys.insert(key);
+    options.versions.append({{}, tr("自动匹配")});
+    addCard(key, names.value(id, id), tr("可选依赖 · 勾选后检查兼容版本和前置"),
+            options, {}, false);
+  }
+
+  const auto addNote = [stack, list](const QString &text) {
+    auto *note = textLabel(text, list);
+    note->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+    note->setWordWrap(true);
+    note->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    stack->addWidget(note);
+  };
+  for (const auto &item : plan.removals)
+    addNote(tr("将移除旧版本 · %1 · %2 · %3")
+                .arg(item.fileName, item.version, item.reason));
+  for (const auto &item : plan.skipped)
+    addNote(tr("已跳过 · %1 · %2（已有版本 %3 · %4）")
+                .arg(item.title, item.reason, item.existingVersion,
+                     item.existingFileName));
   stack->addStretch();
   scroll->setWidget(list);
   layout->addWidget(scroll, 1);
@@ -203,30 +278,56 @@ ModDependencyView::ModDependencyView(const QList<ModDependencyRow> &mods,
   auto *count = textLabel({}, this);
   count->setObjectName("dependencySelectionCount");
   footer->addWidget(count, 1);
-  auto *confirm = new QPushButton(tr("确认选择"), this);
+  auto *cancel = new QPushButton(tr("取消"), this);
+  cancel->setObjectName("dependencyCancel");
+  cancel->setDefault(true);
+  connect(cancel, &QPushButton::clicked, this, &QDialog::reject);
+  footer->addWidget(cancel);
+  auto *confirm = new QPushButton(this);
   confirm->setObjectName("dependencyConfirm");
+  confirm->setAutoDefault(false);
   footer->addWidget(confirm);
   layout->addLayout(footer);
 
-  const auto update = [this, count] {
-    count->setText(
-        tr("已选 %1 项，共 %2 项").arg(selections().size()).arg(rows.size()));
+  const auto update = [this, count, confirm] {
+    const auto selected = std::ranges::count_if(
+        rows, [](const auto &row) { return row.download->isChecked(); });
+    count->setText(tr("已选 %1 项，共 %2 项").arg(selected).arg(rows.size()));
+    confirm->setText(selections() == initial ? tr("确认安装")
+                                             : tr("重新检查依赖"));
+    confirm->setEnabled(selected > 0);
   };
   for (const auto &row : std::as_const(rows)) {
     connect(row.download, &QCheckBox::toggled, this, update);
     connect(row.version, &QComboBox::currentIndexChanged, this, update);
   }
-  connect(confirm, &QPushButton::clicked, this, [this, count] {
-    count->setText(tr("已确认 %1 项下载").arg(selections().size()));
-    emit selectionConfirmed();
-  });
+  connect(confirm, &QPushButton::clicked, this, &QDialog::accept);
   update();
+  const auto available = screen()->availableGeometry().size();
+  const int width = std::min(760, available.width());
+  const int contentHeight = stack->heightForWidth(width - 48);
+  resize(QSize(width, std::clamp(140 + contentHeight, 320, 540))
+             .boundedTo(available));
 }
 
-QList<ModDependencySelection> ModDependencyView::selections() const {
-  QList<ModDependencySelection> selected;
-  for (const auto &row : rows)
-    if (row.download->isChecked() && row.version->currentIndex() >= 0)
-      selected.append({row.modId, row.version->currentData().toString()});
-  return selected;
+ModInstallChoices ModDependencyView::selections() const {
+  auto picked = initial;
+  for (const auto &row : rows) {
+    if (!row.download->isChecked()) {
+      picked.optional.subtract(row.optionalKeys);
+      picked.versions.remove(row.key);
+      continue;
+    }
+    picked.optional.unite(row.optionalKeys);
+    const auto version = row.version->currentData().toString();
+    if (version != row.defaultVersion)
+      picked.versions.insert(row.key, version);
+  }
+  return picked;
+}
+
+void ModDependencyView::applyIcon(const QUrl &url, const QPixmap &pixmap) {
+  for (auto *logo : logos.values(url.toString()))
+    logo->setPixmap(
+        QIcon(pixmap).pixmap({logoSize, logoSize}, devicePixelRatioF()));
 }

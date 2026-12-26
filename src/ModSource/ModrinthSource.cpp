@@ -1,4 +1,6 @@
 #include "ModSource/ModrinthSource.hpp"
+#include "ApiRequest_p.hpp"
+#include <QCoreApplication>
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QMutex>
@@ -11,6 +13,9 @@
 
 namespace {
 constexpr auto source = "modrinth";
+#ifdef ZML_RESOURCE_TESTS
+quint16 fixturePort = 0;
+#endif
 constexpr int pageSize = 20;
 using Code = ModSourceError::Code;
 template <class T> using Result = std::expected<T, ModSourceError>;
@@ -122,8 +127,19 @@ QStringList strings(const QJsonValue &array) {
   return values;
 }
 
+QString projectType(ResourceKind kind) {
+  switch (kind) {
+  case ResourceKind::Mod: return "mod";
+  case ResourceKind::ResourcePack: return "resourcepack";
+  case ResourceKind::ShaderPack: return "shader";
+  case ResourceKind::DataPack: return "datapack";
+  case ResourceKind::World: return {};
+  }
+  return {};
+}
+
 ModSummary summary(const QJsonObject &object, const QString &id,
-                   const ModrinthMirror &mirror) {
+                   const ModrinthMirror &mirror, ResourceKind kind) {
   ModSummary result;
   result.ref = {source, id, {}};
   result.name = object["title"].toString();
@@ -131,7 +147,8 @@ ModSummary summary(const QJsonObject &object, const QString &id,
   const QUrl icon(object["icon_url"].toString());
   const QUrl mirroredIcon = rewriteCdnUrl(icon, mirror);
   result.iconUrl = mirroredIcon.isValid() ? mirroredIcon : icon;
-  result.projectUrl = QUrl(QStringLiteral("https://modrinth.com/mod/") + id);
+  result.kind = kind;
+  result.projectUrl = QUrl("https://modrinth.com/" + projectType(kind) + '/' + id);
   return result;
 }
 
@@ -141,7 +158,7 @@ Result<ModRelease> release(const QJsonObject &object, const QString &project,
   result.releaseId = object["id"].toString();
   if (!validId(result.releaseId) ||
       object["project_id"].toString() != project || !object["files"].isArray())
-    return error(Code::InvalidData, "Modrinth 返回了无效的发布版本。");
+    return error(Code::InvalidData, QCoreApplication::translate("ModSource", "Modrinth 返回了无效的发布版本。"));
 
   result.version = object["version_number"].toString();
   result.minecraftVersions = strings(object["game_versions"]);
@@ -161,7 +178,7 @@ Result<ModRelease> release(const QJsonObject &object, const QString &project,
     ModFile file;
     file.fileName = entry["filename"].toString();
     if (file.fileName.isEmpty())
-      return error(Code::InvalidData, "Modrinth 返回的文件缺少文件名。");
+      return error(Code::InvalidData, QCoreApplication::translate("ModSource", "Modrinth 返回的文件缺少文件名。"));
     file.size = entry["size"].toInteger(-1);
     file.primary = entry["primary"].toBool();
     const QUrl url(entry["url"].toString(), QUrl::StrictMode);
@@ -186,7 +203,7 @@ Result<ModRelease> release(const QJsonObject &object, const QString &project,
     result.dependencies.emplace();
     for (const auto &value : object["dependencies"].toArray()) {
       if (!value.isObject())
-        return error(Code::InvalidData, "Modrinth 返回了无效的依赖。");
+        return error(Code::InvalidData, QCoreApplication::translate("ModSource", "Modrinth 返回了无效的依赖。"));
       const auto entry = value.toObject();
       ModDependency dep;
       const auto kind = entry["dependency_type"].toString();
@@ -212,8 +229,8 @@ Result<ModRelease> release(const QJsonObject &object, const QString &project,
 
 ModrinthMirror ModrinthSource::officialMirror() {
   return {QStringLiteral("official"),
-          QStringLiteral("Modrinth 官方"),
-          QUrl(QStringLiteral("https://api.modrinth.com/v2/")),
+          QCoreApplication::translate("ModSource", "Modrinth 官方"),
+          zml::sources::apiBase(zml::sources::Platform::Modrinth, false),
           QUrl(QStringLiteral("https://cdn.modrinth.com/")),
           true};
 }
@@ -221,8 +238,8 @@ ModrinthMirror ModrinthSource::officialMirror() {
 QList<ModrinthMirror> ModrinthSource::builtinMirrors() {
   return {officialMirror(),
           {QStringLiteral("mcim"),
-           QStringLiteral("MCIM 镜像"),
-           QUrl(QStringLiteral("https://mod.mcimirror.top/modrinth/v2/")),
+           QCoreApplication::translate("ModSource", "MCIM 镜像"),
+           zml::sources::apiBase(zml::sources::Platform::Modrinth, true),
            QUrl(QStringLiteral("https://mod.mcimirror.top/")),
            true}};
 }
@@ -261,7 +278,14 @@ bool ModrinthSource::setDefaultMirrorById(const QString &id) {
   return found && setDefaultMirror(*found);
 }
 
-ModrinthSource::ModrinthSource() : ModrinthSource(defaultMirror()) {}
+#ifdef ZML_RESOURCE_TESTS
+void ModrinthSource::setFixturePort(quint16 port) { fixturePort = port; }
+#endif
+
+ModrinthSource::ModrinthSource() : ModrinthSource(defaultMirror()) {
+  followRoutes = activeMirror.apiBase == officialMirror().apiBase &&
+                 activeMirror.cdnBase == officialMirror().cdnBase;
+}
 
 ModrinthSource::ModrinthSource(ModrinthMirror mirror)
     : activeMirror(isValidMirror(mirror) ? normalizedMirror(std::move(mirror))
@@ -277,6 +301,7 @@ void ModrinthSource::clearCache() {
 bool ModrinthSource::setMirror(ModrinthMirror mirror) {
   if (!isValidMirror(mirror))
     return false;
+  followRoutes = false;
   activeMirror = normalizedMirror(std::move(mirror));
   clearCache();
   return true;
@@ -289,41 +314,39 @@ bool ModrinthSource::setMirrorById(const QString &id) {
 
 void ModrinthSource::get(const QString &path, const QUrlQuery &query,
                          std::function<void(Response)> done) {
-  QUrl url = activeMirror.apiBase.resolved(QUrl(path));
-  url.setQuery(query);
-  // Modrinth 按表单规则解读查询参数，保留用户输入的加号。
-  QNetworkRequest request(
-      QUrl::fromEncoded(url.toEncoded().replace("+", "%2B")));
-  request.setRawHeader(
-      "User-Agent",
-      "huy264128-netizen/zml-launcher "
-      "(https://github.com/huy264128-netizen/zml-launcher)");
-  request.setRawHeader("Accept", "application/json");
-  request.setTransferTimeout(15000);
-  request.setAttribute(QNetworkRequest::RedirectPolicyAttribute,
-                       QNetworkRequest::SameOriginRedirectPolicy);
-  auto *reply = network.get(request);
-  QObject::connect(
-      reply, &QNetworkReply::finished, &network,
-      [reply, done = std::move(done)] {
-        reply->deleteLater();
-        const int status =
-            reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+  using namespace zml::sources;
+  QList<ApiEndpoint> requests;
+  if (followRoutes) {
+    const auto ids = Routes::enabled(Platform::Modrinth);
+    for (const auto &id : ids) {
+      auto base = apiBase(Platform::Modrinth, id == "mcim");
+#ifdef ZML_RESOURCE_TESTS
+      if (!fixturePort)
+        return done(error(Code::Network, QStringLiteral("未配置本地模拟服务。")));
+      base.setScheme("http");
+      base.setHost("127.0.0.1");
+      base.setPort(fixturePort);
+#endif
+      requests.append(apiRequest(base, path, query, id == "mcim"));
+    }
+  } else {
+    requests.append(apiRequest(activeMirror.apiBase, path, query, activeMirror.id == "mcim"));
+  }
+  send(network, requests, {}, 32 * 1024 * 1024,
+       [done = std::move(done)](int status, bool ok, QJsonDocument json) {
         if (status == 404)
-          return done(error(Code::NotFound, "Modrinth 上找不到该项目或版本。"));
+          return done(error(Code::NotFound, QCoreApplication::translate("ModSource", "Modrinth 上找不到该项目或版本。")));
         if (status == 401 || status == 403)
-          return done(error(Code::AccessDenied, "Modrinth 拒绝了请求。"));
+          return done(error(Code::AccessDenied, QCoreApplication::translate("ModSource", "Modrinth 拒绝了请求。")));
         if (status == 429)
           return done(
-              error(Code::RateLimited, "Modrinth 请求过于频繁，请稍后重试。"));
+              error(Code::RateLimited, QCoreApplication::translate("ModSource", "Modrinth 请求过于频繁，请稍后重试。")));
         if (status == 400)
-          return done(error(Code::InvalidQuery, "Modrinth 拒绝了查询参数。"));
-        if (reply->error() != QNetworkReply::NoError || status != 200)
-          return done(error(Code::Network, reply->errorString()));
-        QJsonParseError parseError;
-        auto json = QJsonDocument::fromJson(reply->readAll(), &parseError);
-        if (parseError.error != QJsonParseError::NoError)
-          return done(error(Code::InvalidData, parseError.errorString()));
+          return done(error(Code::InvalidQuery, QCoreApplication::translate("ModSource", "Modrinth 拒绝了查询参数。")));
+        if (!ok || status != 200)
+          return done(error(Code::Network, QCoreApplication::translate("ModSource", "Modrinth 请求失败（HTTP %1）。").arg(status)));
+        if (json.isNull())
+          return done(error(Code::InvalidData, QCoreApplication::translate("ModSource", "Modrinth 返回了无效数据。")));
         done(std::move(json));
       });
 }
@@ -333,13 +356,19 @@ QFuture<Result<ModSearchPage>> ModrinthSource::search(ModSearchQuery query) {
   auto future = promise->future();
   const int offset = offsetOf(query.cursor);
   if (offset < 0) {
-    finish(promise, error(Code::InvalidQuery, "无效的搜索分页位置。"));
+    finish(promise, error(Code::InvalidQuery, QCoreApplication::translate("ModSource", "无效的搜索分页位置。")));
     return future;
   }
-  QJsonArray facets{QJsonArray{"project_type:mod"}};
+  const auto kind = query.filter.kind;
+  const auto type = projectType(kind);
+  if (type.isEmpty()) {
+    finish(promise, error(Code::InvalidQuery, QCoreApplication::translate("ModSource", "地图请使用 CurseForge 或在实例中导入本地 ZIP。")));
+    return future;
+  }
+  QJsonArray facets{QJsonArray{"project_type:" + type}};
   if (!query.filter.minecraftVersion.isEmpty())
     facets.append(QJsonArray{"versions:" + query.filter.minecraftVersion});
-  if (!query.filter.loader.isEmpty())
+  if (kind == ResourceKind::Mod && !query.filter.loader.isEmpty())
     facets.append(QJsonArray{"categories:" + query.filter.loader});
   QUrlQuery params;
   params.addQueryItem("query", query.keyword);
@@ -348,21 +377,21 @@ QFuture<Result<ModSearchPage>> ModrinthSource::search(ModSearchQuery query) {
   params.addQueryItem("limit", QString::number(pageSize));
   params.addQueryItem("offset", QString::number(offset));
   const auto mirrorSnapshot = activeMirror;
-  get("search", params, [promise, offset, mirrorSnapshot](Response response) {
+  get("search", params, [promise, offset, mirrorSnapshot, kind](Response response) {
     if (!response)
       return finish(promise, std::unexpected(response.error()));
     const auto object = response->object();
     if (!object["hits"].isArray())
       return finish(
-          promise, error(Code::InvalidData, "Modrinth 返回了无效的搜索结果。"));
+          promise, error(Code::InvalidData, QCoreApplication::translate("ModSource", "Modrinth 返回了无效的搜索结果。")));
     ModSearchPage page;
     for (const auto &hit : object["hits"].toArray()) {
       const auto entry = hit.toObject();
       const auto id = entry["project_id"].toString();
       if (!validId(id))
         return finish(promise, error(Code::InvalidData,
-                                     "Modrinth 返回了无效的项目 ID。"));
-      page.projects.append(summary(entry, id, mirrorSnapshot));
+                                     QCoreApplication::translate("ModSource", "Modrinth 返回了无效的项目 ID。")));
+      page.projects.append(summary(entry, id, mirrorSnapshot, kind));
     }
     const auto next = offset + page.projects.size();
     if (!page.projects.isEmpty() && next < object["total_hits"].toInteger())
@@ -375,17 +404,24 @@ QFuture<Result<ModSearchPage>> ModrinthSource::search(ModSearchQuery query) {
 QFuture<Result<ModInfo>> ModrinthSource::getModInfo(ModInfoQuery query) {
   auto promise = makePromise<ModInfo>();
   auto future = promise->future();
+  if (followRoutes) {
+    const auto ids = zml::sources::Routes::enabled(zml::sources::Platform::Modrinth);
+    if (cachedRoutes != ids) {
+      clearCache();
+      cachedRoutes = ids;
+    }
+  }
   const auto &ref = query.ref;
   const auto offset = offsetOf(query.cursor);
   const bool exact = !ref.releaseId.isEmpty();
-  if (ref.sourceId != source || offset < 0 ||
+  if (ref.sourceId != source || offset < 0 || projectType(query.filter.kind).isEmpty() ||
       (!ref.projectId.isEmpty() && !validId(ref.projectId)) ||
       (exact ? !validId(ref.releaseId) || !query.cursor.isEmpty() ||
                    !query.filter.minecraftVersion.isEmpty() ||
                    !query.filter.loader.isEmpty()
              : ref.projectId.isEmpty())) {
     finish(promise,
-           error(Code::InvalidQuery, "无效的 Modrinth 项目或版本查询。"));
+           error(Code::InvalidQuery, QCoreApplication::translate("ModSource", "无效的 Modrinth 项目或版本查询。")));
     return future;
   }
 
@@ -402,20 +438,25 @@ QFuture<Result<ModInfo>> ModrinthSource::getModInfo(ModInfoQuery query) {
       const auto id = project["id"].toString();
       if (!validId(id))
         return finish(promise, error(Code::InvalidData,
-                                     "Modrinth 返回了无效的项目信息。"));
+                                     QCoreApplication::translate("ModSource", "Modrinth 返回了无效的项目信息。")));
       cachedProjectId = id;
       projectCache = *response;
       ModInfo info;
-      info.project = summary(project, id, mirrorSnapshot);
+      info.project = summary(project, id, mirrorSnapshot, filter.kind);
       info.description = project["body"].toString();
       if (version) {
         info.releases.append(std::move(*version));
         return finish(promise, std::move(info));
       }
       QUrlQuery params;
+      QString loader;
+      if (filter.kind == ResourceKind::Mod)
+        loader = filter.loader;
+      else if (filter.kind == ResourceKind::DataPack)
+        loader = "datapack"; // 同一个项目可能同时发布 JAR 和数据包。
       for (const auto &[key, value] :
            {std::pair{"game_versions", filter.minecraftVersion},
-            std::pair{"loaders", filter.loader}}) {
+            std::pair{"loaders", loader}}) {
         if (!value.isEmpty())
           params.addQueryItem(
               key, QString::fromUtf8(QJsonDocument(QJsonArray{value})
@@ -430,7 +471,7 @@ QFuture<Result<ModInfo>> ModrinthSource::getModInfo(ModInfoQuery query) {
           return finish(promise, std::unexpected(versions.error()));
         if (!versions->isArray())
           return finish(promise, error(Code::InvalidData,
-                                       "Modrinth 返回了无效的版本列表。"));
+                                       QCoreApplication::translate("ModSource", "Modrinth 返回了无效的版本列表。")));
         versionsRequest = key;
         versionsCache = *versions;
         const auto entries = versions->array();
@@ -467,16 +508,45 @@ QFuture<Result<ModInfo>> ModrinthSource::getModInfo(ModInfoQuery query) {
           const auto project = object["project_id"].toString();
           if (!validId(project) || object["id"].toString() != ref.releaseId)
             return finish(promise, error(Code::InvalidData,
-                                         "Modrinth 返回了无效的版本信息。"));
+                                         QCoreApplication::translate("ModSource", "Modrinth 返回了无效的版本信息。")));
           if (!ref.projectId.isEmpty() && ref.projectId != project)
             return finish(promise,
-                          error(Code::NotFound, "该版本不属于指定项目。"));
+                          error(Code::NotFound, QCoreApplication::translate("ModSource", "该版本不属于指定项目。")));
           auto version = release(object, project, mirrorSnapshot);
           if (!version)
             return finish(promise, std::unexpected(version.error()));
           loadProject(project, std::move(*version));
         });
   }
+  return future;
+}
+
+QFuture<Result<ModRef>> ModrinthSource::archiveVersion(const QString &sha512) {
+  auto promise = makePromise<ModRef>();
+  auto future = promise->future();
+  static const QRegularExpression digest(QStringLiteral(R"(\A[0-9a-f]{128}\z)"));
+  if (!digest.match(sha512).hasMatch()) {
+    finish(promise, error(Code::InvalidQuery, QCoreApplication::translate("ModSource", "无效的整合包摘要。")));
+    return future;
+  }
+  QUrlQuery params;
+  params.addQueryItem("algorithm", "sha512");
+  get("version_file/" + sha512, params, [promise, sha512](Response response) {
+    if (!response)
+      return finish(promise, std::unexpected(response.error()));
+    const auto obj = response->object();
+    const auto project = obj["project_id"].toString();
+    const auto version = obj["id"].toString();
+    if (validId(project) && validId(version)) {
+      for (const auto &entry : obj["files"].toArray()) {
+        const auto file = entry.toObject();
+        if (file["filename"].toString().endsWith(".mrpack", Qt::CaseInsensitive) &&
+            file["hashes"].toObject()["sha512"].toString().toLower() == sha512)
+          return finish(promise, ModRef{source, project, version});
+      }
+    }
+    finish(promise, error(Code::InvalidData, QCoreApplication::translate("ModSource", "原始整合包与来源返回的发布文件不符。")));
+  });
   return future;
 }
 
@@ -500,7 +570,7 @@ ModrinthSource::projectNames(const QStringList &ids) {
       return finish(promise, std::unexpected(response.error()));
     if (!response->isArray())
       return finish(
-          promise, error(Code::InvalidData, "Modrinth 返回了无效的项目列表。"));
+          promise, error(Code::InvalidData, QCoreApplication::translate("ModSource", "Modrinth 返回了无效的项目列表。")));
     QHash<QString, QString> names;
     for (const auto &value : response->array()) {
       const auto entry = value.toObject();

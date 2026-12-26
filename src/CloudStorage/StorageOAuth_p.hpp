@@ -1,6 +1,7 @@
 #pragma once
 
 #include "StorageProbe_p.hpp"
+#include <QCoreApplication>
 #include <QOAuth2AuthorizationCodeFlow>
 #include <QOAuthHttpServerReplyHandler>
 
@@ -8,6 +9,7 @@ namespace zml::storage {
 
 // 每次登录/刷新使用独立的 flow，不复用 MinecraftAuthSession 或上一账号的授权。
 class StorageOAuth final : public QObject {
+  Q_DECLARE_TR_FUNCTIONS(zml::storage::StorageOAuth)
 public:
     struct Tokens {
         QString refreshToken;

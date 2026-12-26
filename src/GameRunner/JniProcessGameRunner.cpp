@@ -143,27 +143,34 @@ int JniProcessGameRunner::runHost(int argc, char **argv) {
     JniRuntime runtime(plan, true);
     QTimer monitor;
     bool invalid = false;
-    connect(&monitor, &QTimer::timeout, &runtime, [&] {
-        // Launch 和 Stop 可能在同一次读取中到达。EOF 仍表示父进程离开。
+    auto readControl = [&](bool &snapshot) {
         try {
             while (true) {
                 if (auto packet = rx.popPacket()) {
                     if (packet->size_bytes() == 1 && isMessage(*packet, SnapshotRequest)) {
-                        runtime.requestThreadSnapshot();
+                        snapshot = true;
                         continue;
                     }
                     invalid = packet->size_bytes() != 1 || !isMessage(*packet, Stop) || !rx.empty();
                     break;
                 }
                 if (rx.size_bytes() > PacketStream::headerSize) { invalid = true; break; }
-                if (!inputReady(input.handle())) return;
+                if (!inputReady(input.handle())) return true;
                 if (!readPipe(input, rx)) { invalid = !rx.empty(); break; }
             }
         } catch (const std::length_error &) {
             invalid = true;
         }
-        monitor.stop();
-        runtime.terminate();
+        return false;
+    };
+    connect(&monitor, &QTimer::timeout, &runtime, [&] {
+        bool snapshot = false;
+        if (!readControl(snapshot)) {
+            monitor.stop();
+            runtime.terminate();
+        } else if (snapshot) {
+            runtime.requestThreadSnapshot();
+        }
     });
     auto publish = [&](Message type, const QByteArray &data) {
         if (!invalid && !sendPacket(output, type, data)) {
@@ -185,13 +192,23 @@ int JniProcessGameRunner::runHost(int argc, char **argv) {
             rest = rest.sliced(chunk.size());
         }
     });
-    connect(&runtime, &JniRuntime::streamFinished, &app, [&](int code) {
+    auto finish = [&](int code) {
         char bytes[4];
         qToLittleEndian(qint32(code), bytes);
         app.exit(!invalid && sendPacket(output, Exit, QByteArrayView(bytes, 4)) ? 0 : 2);
+    };
+    connect(&runtime, &JniRuntime::streamFinished, &app, finish);
+    QTimer::singleShot(0, &runtime, [&] {
+        // Launch 同批到达的 Stop 必须在创建 JVM 前处理。半包留给后续轮询。
+        bool snapshot = false;
+        if (!readControl(snapshot)) {
+            finish(-1);
+            return;
+        }
+        runtime.launch();
+        if (snapshot) runtime.requestThreadSnapshot();
+        monitor.start(100);
     });
-    monitor.start(100);
-    QTimer::singleShot(0, &runtime, &JniRuntime::launch);
     return app.exec();
 }
 
@@ -200,6 +217,7 @@ JniProcessGameRunner::JniProcessGameRunner(AppContext &context, DotMinecraft &di
     : AbstractGameRunner(context, directory, instance, parent), plan(snapshot) {
     killTimer.setSingleShot(true);
     connect(&killTimer, &QTimer::timeout, &process, &QProcess::kill);
+    connect(&process, &QProcess::started, this, [this] { emit processStarted(process.processId()); });
     connect(&process, &QProcess::readyReadStandardError, this, [this] {
         emit sendLog(process.readAllStandardError());
     });

@@ -1,5 +1,6 @@
 #include "ModLibrary/ModLibrary.hpp"
 #include "File/HardLink.hpp"
+#include <QCoreApplication>
 #include <QCryptographicHash>
 #include <QFile>
 #include <QFileInfo>
@@ -33,7 +34,13 @@ Result<QString> makeKey(const ModRef &ref, const ModFile &file) {
   if (!source.match(ref.sourceId).hasMatch() || !validFileName(file.fileName))
     return std::unexpected(QStringLiteral("Invalid mod source or file name."));
   const QUrl url = file.urls.value(0);
-  if (!url.isValid() || url.host().isEmpty())
+  // 用户导入的资源 ZIP 以内容定位，不构造下载地址，也不把原始路径写入键。
+  static const QRegularExpression sha256(QStringLiteral(R"(\A[0-9a-f]{64}\z)"));
+  const bool localZip = ref.sourceId == "local" && file.urls.isEmpty() &&
+                        file.fileName.endsWith(".zip", Qt::CaseInsensitive) &&
+                        sha256.match(ref.releaseId).hasMatch() &&
+                        ref.releaseId == file.hashes.value("sha256");
+  if (!localZip && (!url.isValid() || url.host().isEmpty()))
     return std::unexpected(QStringLiteral("Missing primary mod download URL."));
 
   // 以首个地址为主地址。有发布 ID 时忽略会过期的查询签名。
@@ -283,7 +290,7 @@ Result<QString> ModLibrary::linkedEntry(const QString &path,
       target.isSymLink() || target.isJunction() || storage.isSymLink() ||
       storage.isJunction())
     return std::unexpected(
-        QStringLiteral("模组或共享库路径不可用：%1").arg(path));
+        QCoreApplication::translate("ModLibrary", "模组或共享库路径不可用：%1").arg(path));
   const auto matches = [&](const QString &key) {
     return originalName(key) == target.fileName() &&
            isSameFile(target.filesystemFilePath(),
@@ -294,12 +301,12 @@ Result<QString> ModLibrary::linkedEntry(const QString &path,
     if (matches(claimed))
       return claimed;
     return std::unexpected(
-        QStringLiteral("共享库链接已改变，已停止操作：%1").arg(path));
+        QCoreApplication::translate("ModLibrary", "共享库链接已改变，已停止操作：%1").arg(path));
   }
 
   const auto count = hardLinkCount(target.filesystemFilePath());
   if (!count)
-    return std::unexpected(QStringLiteral("无法读取链接数：%1").arg(path));
+    return std::unexpected(QCoreApplication::translate("ModLibrary", "无法读取链接数：%1").arg(path));
   if (*count > 1) {
     // mods.json 被删除或由外部工具导入时，仍可按文件身份恢复关联。
     const auto digest = index.hashes(path).value("sha256");
@@ -323,19 +330,19 @@ Result<void> ModLibrary::moveMod(const QString &fileName, const QDir &from,
                                  const QString &entryName) const {
   if (!validFileName(fileName) || !validTarget(from, library) ||
       !validTarget(to, library))
-    return std::unexpected(QStringLiteral("无效的模组文件名或目录。"));
+    return std::unexpected(QCoreApplication::translate("ModLibrary", "无效的模组文件名或目录。"));
   const auto source = from.absoluteFilePath(fileName);
   const auto dest = to.absoluteFilePath(fileName);
   if (const auto link = linkedEntry(source, entryName); !link)
     return std::unexpected(link.error());
   if (!to.mkpath("."))
-    return std::unexpected(QStringLiteral("无法创建目录：%1").arg(to.path()));
+    return std::unexpected(QCoreApplication::translate("ModLibrary", "无法创建目录：%1").arg(to.path()));
   const auto hashes = index.hashes(source);
   const auto moved = moveFileNoReplace(QFileInfo(source).filesystemFilePath(),
                                        QFileInfo(dest).filesystemFilePath());
   if (!moved)
     return std::unexpected(
-        QStringLiteral("无法移动 %1：%2")
+        QCoreApplication::translate("ModLibrary", "无法移动 %1：%2")
             .arg(fileName, QString::fromStdString(moved.error().message())));
   index.forget(source);
   if (!hashes.isEmpty())

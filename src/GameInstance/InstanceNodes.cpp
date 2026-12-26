@@ -1,4 +1,6 @@
 #include "GameInstance/dotMinecraft.hpp"
+#include "InstanceWriteLocks_p.hpp"
+#include <QCoreApplication>
 #include <QHash>
 #include <QFile>
 #include <QFileInfo>
@@ -117,8 +119,10 @@ std::expected<void, QString> DotMinecraft::readInstanceNodes() {
 
 std::expected<void, QString> DotMinecraft::writeInstanceNodes() {
     if (auto valid = validateInstanceNodes(); !valid) return valid;
-    if (!dotMinecraftDirectory.mkpath("zml"))
-        return std::unexpected(QStringLiteral("Cannot create instance nodes config directory."));
+    InstanceWriteLocks locks;
+    if (!locks.acquire(dotMinecraftDirectory) || QFileInfo(instanceNodesConfigPath()).isSymLink() ||
+        QFileInfo(instanceNodesConfigPath()).isJunction())
+        return std::unexpected(QCoreApplication::translate("GameInstance", "游戏目录正忙或分组文件不可写，未保存分组。"));
     ArrayConfigManager<InstanceNode> manager(instanceNodesConfigPath(), instanceNodes);
     std::expected<void, QString> result;
     manager.writeAsync([&result](bool ok, const QString &error) {
@@ -181,6 +185,27 @@ std::expected<void, QString> DotMinecraft::renameInstanceFolder(const QString &n
         if (node.parent == name) node.parent = newName;
         if (node.child == name) node.child = newName;
     }
+    if (auto valid = validate(*this, candidate); !valid) return valid;
+    instanceNodes = std::move(candidate);
+    return {};
+}
+
+std::expected<void, QString> DotMinecraft::removeEmptyInstanceFolder(const QString &name) {
+    if (auto valid = validateInstanceNodes(); !valid) return valid;
+    auto candidate = instanceNodes;
+    const auto folder = std::find_if(candidate.begin(), candidate.end(),
+                                     [&](const InstanceNode &node) { return node.child == name; });
+    if (folder == candidate.end() || instanceNames(*this).contains(name) ||
+        std::any_of(candidate.cbegin(), candidate.cend(), [&](const InstanceNode &node) { return node.parent == name; }))
+        return std::unexpected(QCoreApplication::translate("GameInstance", "只能删除空目录。"));
+
+    const auto parent = folder->parent;
+    candidate.erase(folder);
+    // 隐式顶层目录可能只出现在这条关系中，删除最后一个子目录时需显式保留它。
+    if (!parent.isEmpty() && std::none_of(candidate.cbegin(), candidate.cend(), [&](const InstanceNode &node) {
+            return node.parent == parent || node.child == parent;
+        }))
+        candidate.append(InstanceNode{{}, parent});
     if (auto valid = validate(*this, candidate); !valid) return valid;
     instanceNodes = std::move(candidate);
     return {};
@@ -262,8 +287,16 @@ std::expected<void, QString> DotMinecraft::selectInstance(const QString &name) {
     if (auto valid = validateInstanceNodes(); !valid) return valid;
     if (name.isEmpty() || !instanceNames(*this).contains(name))
         return std::unexpected(QStringLiteral("Instance does not exist: %1").arg(name));
-    if (!dotMinecraftDirectory.mkpath("zml"))
-        return std::unexpected(QStringLiteral("Cannot create instance selection config directory."));
+    InstanceWriteLocks locks;
+    if (!locks.acquire(dotMinecraftDirectory) || QFileInfo(selectedInstanceConfigPath()).isSymLink() ||
+        QFileInfo(selectedInstanceConfigPath()).isJunction())
+        return std::unexpected(QCoreApplication::translate("GameInstance", "游戏目录正忙或选择文件不可写，未更改启动选择。"));
+    for (const auto &item : std::as_const(instances)) {
+        if (item.name() != name || item.config.isEmpty()) continue;
+        const auto marker = item.versionAsInstance ? item.directory.filePath(name + ".json") : item.config;
+        if (!QFileInfo(marker).isFile())
+            return std::unexpected(QCoreApplication::translate("GameInstance", "实例已移动，请重新加载目录。"));
+    }
     QSaveFile file(selectedInstanceConfigPath());
     if (!file.open(QIODevice::WriteOnly)) return std::unexpected(file.errorString());
     const auto json = QJsonDocument(QJsonObject{{"selectedInstance", name}}).toJson();

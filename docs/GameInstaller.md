@@ -1,7 +1,7 @@
 # 版本清单与游戏安装
 
 `GameInstaller` 提供原版安装、已有 JSON 依赖修复和七种客户端加载器的安装入口。
-实例管理与启动补装共用 `ManagedInstall`，下载任务显示在首页。每次安装可选一个加载器。
+实例管理与启动补装共用 `ManagedInstall`，下载任务显示在「下载中心」。每次安装可选一个加载器。
 
 ## 原版安装
 
@@ -47,10 +47,10 @@ native JAR、资源和日志配置。父版本 JSON 必须已经存在，沿用�
 成功后更新传入对象的 `spec.managed`、`IsManaged` 和配置路径。
 
 `managed` 写入独立的 ZML `version.json`，不会修改上游版本 JSON；保留已有配置中的其他字段。
-独立实例引用还要求目录名称以 `[Managed]` 开头。`DotMinecraft::launchInstance()` 的自动安装
-统一使用 `[Managed]<Minecraft 版本号>` 作为 versionName 并传入 managed=true；
-显式调用 installVanilla/installJson 时不会擅自重命名调用方指定的版本，调用方需要同时满足命名与标志条件。
-`Version::loadJson()` 会恢复该标志。独立实例还要求版本目录名以 `[Managed]` 开头。
+`DotMinecraft::launchInstance()` 的自动安装
+默认使用 `[Managed]<Minecraft 版本号>` 作为 versionName 并传入 managed=true；
+显式调用 installVanilla/installJson 时不会擅自重命名调用方指定的版本。
+`Version::loadJson()` 会恢复该标志。目录名不决定托管身份。
 
 ## 安装任务与失败行为
 
@@ -86,7 +86,8 @@ native JAR、资源和日志配置。父版本 JSON 必须已经存在，沿用�
 
 实例管理先查找匹配的托管版本。找不到时，`ManagedInstall` 以 `[Managed]<Minecraft>` 为原版名称，
 加载器目标另加 `-<加载器名>-<加载器版本>` 后缀，例如 `[Managed]1.21.1-Fabric-0.16.0`。
-原版成功后再安装加载器。失败时保留已验证的原版，重试可以继续安装。已有目标的版本要求或托管标志不匹配时拒绝覆盖。
+名称与版本、实例、集合或待创建的实例冲突时，在完整名称后依次追加 `-2`、`-3` 等，取首个空闲名称。已有文件和不完整目录也视为占用。
+原版成功后再安装加载器。加载器失败时保留已验证的原版，重试时另选空闲目录，以免改写其他实例依赖的原版。
 只有最终版本可重新加载且符合要求时，才更新实例关联或将其交给启动控制器。
 
 `GameInstaller::checkInstallation(root, version, cancelled)` 使用不可变版本快照、游戏根目录和共享的取消标志，
@@ -94,20 +95,21 @@ native JAR、资源和日志配置。父版本 JSON 必须已经存在，沿用�
 不联网、不修改磁盘。用户确认修复后，首页通过 `installJson()` 重查并替换缺失或校验不符的依赖。
 修复使用已有版本的托管标志，不重写本地 Minecraft 版本 JSON。
 
-## Fabric、LiteLoader、Rift、CleanroomLoader 和 OptiFine
+## Fabric、Quilt、LiteLoader、Rift、CleanroomLoader 和 OptiFine
 
 以下接口和 Forge、NeoForge 一样，需要一个干净的原版目标。传入的 `Version` 不能在安装期间移动或销毁。
 
 | 接口 | 安装来源与处理方式 |
 | --- | --- |
 | `installFabric()` | 读取 [Fabric Meta](https://meta.fabricmc.net/) 的客户端 profile，核对游戏和加载器版本，合并启动参数及 Maven 依赖。 |
+| `installQuilt()` | 获取 [Quilt Meta](https://github.com/QuiltMC/quilt-meta) 的 `/v3/versions/loader/<游戏版本>/<加载器版本>/profile/json`，核对继承版本、发布 ID、Knot 客户端入口及 Quilt Loader 坐标。合并启动参数并安装 Maven 依赖。 |
 | `installLiteLoader()` | 使用 BMCLAPI 的 LiteLoader 构建清单与 JAR。按清单的 MD5 检查所选构建，随后记录实际大小与 SHA-1。旧 Ivy 路径可能只保留最后一个构建，摘要不符时拒绝安装。 |
 | `installRift()` | 从 [Rift 原项目发布页](https://github.com/DimensionalDevelopment/Rift/releases) 获取客户端 JAR，校验包内 profile、目标版本和 Tweaker。保留所选发布包作为运行库。历史依赖仍需 [DimDev 仓库](https://github.com/DimensionalDevelopment/Rift/blob/master/build.gradle) 可用，缺失时会报告失败。 |
 | `installCleanroomLoader()` | 仅面向 Minecraft 1.12.2。使用 [Cleanroom 官方 Maven](https://maven.cleanroommc.com/com/cleanroommc/cleanroom/) 的 installer 及 SHA-1，读取包内声明的 Java 最低版本。完整客户端清单替换旧版原版库列表，避免混用 LWJGL 2 和 3。 |
 | `installOptiFine()` | 将用户选定的可信本地 JAR 绝对路径填入 `optifineInstaller`，核对版本标识和原版客户端摘要，在暂存目录的副本上运行 `optifine.Patcher`。检查结果中的 Tweaker，并处理自带的 LaunchWrapper。 |
 
 OptiFine 版本清单不提供可校验安装包来源的可信摘要。请自行确认本地安装包来源，版本匹配不能证明代码可信。
-启动时缺少该加载器，请在实例管理中选择安装包后重新安装。不会自动执行从镜像取得的未知补丁程序。
+启动时缺少该加载器，请在首页「基本设置」中选择安装包后重新安装。不会自动执行从镜像取得的未知补丁程序。
 LiteLoader 的旧 MD5 和 Rift 包内的结构检查也不能证明发布者身份。
 
 历史依赖可从可信备份恢复到游戏目录，随后重试安装。
@@ -125,7 +127,7 @@ installer.installForge(minecraft, vanillaTarget, "47.4.0", true);
 ```
 
 目标是已存在的干净原版版本目录，API 在该目标上安装，不擅自改名；
-独立实例目标应事先使用 `[Managed]` 前缀，并按 Minecraft/加载器版本分配不同目录，避免覆盖共享原版。
+供独立实例引用的版本应设置 `managed=true`，并按 Minecraft/加载器版本分配不同目录，避免覆盖共享原版。
 一次只选一种加载器；已经记录了加载器的目标会明确拒绝再次叠加，升级/重装应从干净原版目标开始。
 传入的 Version 及其 AppContext 必须保持有效，不可移动，直至完成或失败通知。
 
@@ -189,7 +191,7 @@ QObject::connect(&installer, &GameInstaller::ready,
     // 使用版本列表更新界面。
   }
   if (installer.completedManifests.all()) {
-    // 八种清单最近一次获取均已成功。
+    // 九种清单最近一次获取均已成功。
   }
 });
 QObject::connect(&installer, &GameInstaller::manifestFetchFailed,
@@ -199,14 +201,14 @@ QObject::connect(&installer, &GameInstaller::manifestFetchFailed,
 // 调用方必须让 installer 存活到收到结果，且 Qt 事件循环需要持续运行。
 ```
 
-构造函数依次调用全部八种 `fetch*Manifest()` 后立即返回，不等待下载或解析完成。
+构造函数依次调用全部九种 `fetch*Manifest()` 后立即返回，不等待下载或解析完成。
 下载通过事件循环异步启动，构造后即可连接结果信号。后续仍可显式调用获取函数刷新清单。
 
 `DownloadManager` 必须比安装器存活更久，二者在同一 Qt 线程中使用。原版清单通过
 `fetchVanillaManifest()` 获取，成功后先替换四个分类列表，再发出 `ready(GameInstaller::Vanilla)`。
 
 所有清单共用 `ready(int type)`。`ManifestType` 枚举编号和
-`completedManifests`（`std::bitset<8>`）的位索引一致：
+`completedManifests`（`std::bitset<GameInstaller::ManifestCount>`）的位索引一致：
 
 | 编号 | 枚举 | 清单 |
 | --- | --- | --- |
@@ -218,10 +220,11 @@ QObject::connect(&installer, &GameInstaller::manifestFetchFailed,
 | 5 | `GameInstaller::LiteLoader` | LiteLoader |
 | 6 | `GameInstaller::Rift` | Rift |
 | 7 | `GameInstaller::CleanroomLoader` | CleanroomLoader |
+| 8 | `GameInstaller::Quilt` | Quilt |
 
 完成位初始全为 0，开始刷新时清零对应位，缓存更新成功后置 1，再发出 `ready(type)`。
 下载或解析失败时保持 0，并保留旧缓存。`completedManifests.test(GameInstaller::Fabric)`
-查询单种清单的状态，`completedManifests.all()` 判断八种清单最近一次获取是否全部成功。
+查询单种清单的状态，`completedManifests.all()` 判断九种清单最近一次获取是否全部成功。
 尚未开始、进行中和失败的清单均为 0，失败原因由 `manifestFetchFailed` 信号提供。
 
 各个 `fetch*Manifest()` 都不接收 Minecraft 版本号。每次获取完整清单，解析后按 Minecraft
@@ -244,6 +247,7 @@ QObject::connect(&installer, &GameInstaller::manifestFetchFailed,
 | Forge | [官方 Maven JSON 索引](https://files.minecraftforge.net/net/minecraftforge/forge/maven-metadata.json) | 去掉 Minecraft 前缀，保留分支后缀，例如 `10.13.4.1614-1.7.10` |
 | NeoForge | [官方 neoforge Maven XML](https://maven.neoforged.net/releases/net/neoforged/neoforge/maven-metadata.xml) 和 [官方 forge Maven XML](https://maven.neoforged.net/releases/net/neoforged/forge/maven-metadata.xml) | 按官方版本号前缀分组；旧版去掉 `1.20.1-` 前缀 |
 | Fabric | [Fabric Meta API](https://github.com/FabricMC/fabric-meta) `/v2/versions` | 将 `loader` 版本列表关联到所有 `intermediary` 游戏版本 |
+| Quilt | [Quilt Meta API](https://meta.quiltmc.org/v3/versions) | 将 `loader` 列表关联到 `game` 游戏版本，安装时再检查指定组合的客户端配置 |
 | OptiFine | [BMCLAPI](https://bmclapidoc.bangbang93.com/) `/optifine/versionList` | `type_patch`，例如 `HD_U_I6`、`HD_U_I6_pre1` |
 | LiteLoader | BMCLAPI 镜像的原始 `versions.json` | 合并 `artefacts` 与 `snapshots` 中的 `version` 字段 |
 | Rift | [原项目 GitHub Releases](https://github.com/DimensionalDevelopment/Rift/releases) | 去掉标签的 `v` 前缀，仅包含带对应普通 JAR 的发布 |
@@ -289,6 +293,7 @@ ctest --test-dir build/installer-tests --output-on-failure
 `install_test additionalLoaders` 使用本地构造的清单、归档和 Java 补丁夹具，覆盖成功安装、缓存复用、版本不匹配、摘要不符和加载器依赖失败。可选的发布包检查可通过 `ZML_LOADER_ARCHIVES` 指定本地目录，无需执行其中的第三方类。
 
 - `install_test releaseLoaderProfiles` 读取 `lite.json`、`liteloader-1.7.10_04.jar`、`liteloader-1.12.2-SNAPSHOT.jar`、`Rift-<版本>.jar` 和 Cleanroom 0.7.21-alpha 的 `cleanroom.jar`，检查包结构和客户端依赖计划。
+- `ZML_QUILT_ARCHIVES=/path/to/archives ./build/installer-tests/install_test releaseQuilt` 使用 [1.20.1 / 0.28.1 客户端配置](https://meta.quiltmc.org/v3/versions/loader/1.20.1/0.28.1/profile/json) 保存的 `quilt.json` 及 `quilt/` 下的 11 个 Maven 依赖文件。先从对应官方仓库核对每个 JAR 的 `.sha1`。测试使用临时客户端，检查安装、版本持久化、入口、JVM 参数及类路径，不运行下载的类。
 - `install_test releaseFabric` 读取 Minecraft 1.21.1 对应 Fabric Loader 0.16.0 的 `fabric.json` 与 `fabric/` 下的依赖 JAR，配合临时客户端校验安装及启动计划。
 
 加载器自动测试使用可执行的 Java 处理器夹具，覆盖现代 Forge/NeoForge、旧版 universal、内嵌依赖、

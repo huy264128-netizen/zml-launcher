@@ -2,7 +2,9 @@
 #include "LegacyLoaders_p.hpp"
 #include "Download/DownloadManager.hpp"
 
+#include <QCoreApplication>
 #include <QDateTime>
+#include <QElapsedTimer>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -24,8 +26,9 @@ constexpr qint64 maxManifestBytes = 16 * 1024 * 1024;
 constexpr int requestTimeoutMs = 30000;
 
 // 下载管理器持有请求对象：安装器销毁或请求超时后，后台任务仍可能写文件。
-// 保留临时目录直到任务结束，避免在下载中途删除它；不会取消后端任务。
+// 请求取消后仍保留临时目录，等任务真正结束再清理。
 class ManifestDownload final : public QObject {
+  Q_DECLARE_TR_FUNCTIONS(ManifestDownload)
 public:
   using Completion = std::function<void(Result<QByteArray>)>;
 
@@ -45,24 +48,36 @@ public:
     });
   }
 
-  void start(const QUrl &url) {
+  void abandon() {
+    completion = {};
+    if (task && !finished)
+      manager.cancelTask(task);
+  }
+
+  void start(const QUrl &url, const QString &source) {
+    if (!completion) {
+      deleteLater();
+      return;
+    }
     if (!directory.isValid()) {
       finish(std::unexpected(QStringLiteral("Cannot create manifest temporary directory")));
       return;
     }
-    task = manager.download({url.toString(QUrl::FullyEncoded)}, directory.path(), "manifest");
+    const QPointer<ManifestDownload> guard(this);
+    const auto created = manager.downloadFor(DownloadTask::Category::Manifest,
+                               {url.toString(QUrl::FullyEncoded)}, directory.path(),
+                               "manifest", source + tr(" 版本清单"));
+    if (!guard) return;
+    task = created;
     if (!task) {
       finish(std::unexpected(QStringLiteral("DownloadManager did not create a manifest task")));
       return;
     }
+    elapsed.start();
     timer.start();
-    QTimer::singleShot(requestTimeoutMs, this, [this] {
-      // 超时只通知调用方；继续观察任务，结束后再清理临时文件。
-      auto callback = std::exchange(completion, {});
-      if (callback)
-        callback(std::unexpected(QStringLiteral("Manifest request timed out")));
-    });
-    checkTask(); // 支持在 download() 返回前已完成或失败的后端。
+    if (!completion)
+      manager.cancelTask(task);
+    if (guard) checkTask(); // 支持在 download() 返回前已完成或失败的后端。
   }
 
 private:
@@ -72,6 +87,9 @@ private:
   DownloadTaskPtr task;
   QTimer timer;
   bool finished = false;
+  QElapsedTimer elapsed;
+  qint64 spent = 0;
+  bool suspended = false;
 
   void finish(Result<QByteArray> result) {
     if (finished)
@@ -87,6 +105,15 @@ private:
   void checkTask() {
     if (finished || !task)
       return;
+    const auto delta = elapsed.restart();
+    if (!suspended)
+      spent += delta;
+    suspended = task->excludesStallTimeout();
+    if (!task->isTerminal() && completion && spent >= requestTimeoutMs) {
+      auto callback = std::exchange(completion, {});
+      manager.cancelTask(task);
+      return callback(std::unexpected(QStringLiteral("Manifest request timed out")));
+    }
     switch (task->state()) {
     case DownloadTask::State::Complete: {
       QFile file(directory.filePath("manifest"));
@@ -294,7 +321,8 @@ QFuture<GameInstaller::ManifestResult> GameInstaller::fetchManifest(
         batch->promise.addResult(ManifestResult(std::unexpected(result.error())));
       batch->promise.finish();
     });
-    QTimer::singleShot(0, download, [download, url = urls[i]] { download->start(url); });
+    connect(operation, &QObject::destroyed, download, &ManifestDownload::abandon);
+    QTimer::singleShot(0, download, [download, url = urls[i], source] { download->start(url, source); });
   }
   return future;
 }

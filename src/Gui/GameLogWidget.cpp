@@ -186,7 +186,7 @@ GameLogWidget::GameLogWidget(QWidget *parent) : QWidget(parent) {
     view->document()->setDocumentMargin(8);
     layout->addWidget(view, 1);
     auto *footer = new QHBoxLayout;
-    auto *notice = new QLabel(tr("日志查看器（临时实现）"), this);
+    auto *notice = new QLabel(tr("临时日志查看器"), this);
     notice->setObjectName("gameLogNotice");
     count = new QLabel(this);
     count->setObjectName("gameLogCount");

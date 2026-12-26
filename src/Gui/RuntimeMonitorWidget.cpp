@@ -1,6 +1,8 @@
 #include "Gui/RuntimeMonitorWidget.hpp"
 #include "GameRunner/OfflineLaunchController.hpp"
+#include "RuntimeMonitorScale_p.hpp"
 
+#include <QCoreApplication>
 #include <QDateTime>
 #include <QFontDatabase>
 #include <QGridLayout>
@@ -8,13 +10,19 @@
 #include <QJsonArray>
 #include <QLabel>
 #include <QLineEdit>
+#include <QLinearGradient>
+#include <QMouseEvent>
 #include <QPainter>
+#include <QPainterPath>
 #include <QPlainTextEdit>
 #include <QPushButton>
 #include <QSplitter>
 #include <QTimer>
 #include <QTreeWidget>
 #include <QVBoxLayout>
+#include <algorithm>
+#include <cmath>
+#include <optional>
 
 namespace {
 QString bytes(qint64 n) {
@@ -34,61 +42,370 @@ QLabel *label(const QString &text, bool strong = false) {
 }
 }
 
-// 横轴使用 JVM 的运行时间，采样停顿时不补造数据。
+// 横轴使用 JVM 的运行时间（固定 60 秒窗口），采样停顿时不补造数据。
 class HeapHistory final : public QWidget {
+  Q_DECLARE_TR_FUNCTIONS(HeapHistory)
+    static constexpr qint64 kWindowMs = 60000;
+    static constexpr qint64 kMaxGapMs = 3000;
     struct Sample { qint64 time, used, committed; };
     QList<Sample> samples;
+    std::optional<QPointF> hoverPos;
+
+    static QColor mixColor(QColor a, QColor b, float ratio) {
+        return QColor::fromRgbF(std::lerp(a.redF(), b.redF(), ratio),
+                                std::lerp(a.greenF(), b.greenF(), ratio),
+                                std::lerp(a.blueF(), b.blueF(), ratio));
+    }
+
+    static qreal snap(qreal v) {
+        return std::floor(v) + 0.5;
+    }
+
 public:
     HeapHistory() {
-        setMinimumHeight(88);
-        setMaximumHeight(154);
+        setObjectName(QStringLiteral("runtimeHeapHistory"));
+        setMinimumHeight(118);
+        setMaximumHeight(178);
+        setMouseTracking(true);
         setAccessibleName(tr("最近 60 秒的堆内存使用量"));
     }
-    void clear() { samples.clear(); update(); }
+
+    void clear() {
+        samples.clear();
+        hoverPos.reset();
+        update();
+    }
+
     void append(qint64 time, qint64 used, qint64 committed) {
         if (time < 0 || used < 0) return;
+        if (!samples.isEmpty() && time < samples.last().time) return;
         samples.append(Sample{time, used, committed});
-        while (samples.size() > 61 || time - samples.first().time > 60000)
+        while (samples.size() > 61 || time - samples.first().time > kWindowMs)
             samples.removeFirst();
         update();
     }
+
 protected:
-    void paintEvent(QPaintEvent *) override {
-        QPainter p(this);
-        p.fillRect(rect(), palette().base());
-        const QRectF area = QRectF(rect()).adjusted(12, 12, -12, -fontMetrics().height() - 7);
-        p.setPen(palette().midlight().color());
-        for (int i = 0; i <= 4; ++i) {
-            const auto y = area.top() + area.height() * i / 4;
-            p.drawLine(QPointF(area.left(), y), QPointF(area.right(), y));
+    void mouseMoveEvent(QMouseEvent *event) override {
+        hoverPos = event->position();
+        if (!samples.isEmpty()) update();
+    }
+
+    void leaveEvent(QEvent *) override {
+        if (hoverPos.has_value()) {
+            hoverPos.reset();
+            update();
         }
-        p.setPen(palette().text().color());
+    }
+
+    void paintEvent(QPaintEvent *) override {
+        using namespace zml::runtime_monitor;
+
+        QPainter p(this);
+        const QColor baseColor = palette().color(QPalette::Base);
+        const QColor inkColor = palette().color(QPalette::Text);
+        const QColor usedColor = palette().color(QPalette::Highlight);
+        const bool dark = baseColor.lightness() < inkColor.lightness();
+
+        const QColor borderColor = mixColor(baseColor, inkColor, dark ? 0.24f : 0.16f);
+        const QColor gridColor = mixColor(baseColor, inkColor, dark ? 0.16f : 0.10f);
+        const QColor axisColor = mixColor(baseColor, inkColor, dark ? 0.34f : 0.26f);
+        const QColor labelColor = mixColor(baseColor, inkColor, 0.67f);
+        const QColor committedColor = mixColor(baseColor, inkColor, dark ? 0.52f : 0.45f);
+        const QColor crosshairColor = mixColor(baseColor, inkColor, dark ? 0.45f : 0.38f);
+
+        // 圆角外框背景
+        p.setRenderHint(QPainter::Antialiasing, true);
+        p.setPen(QPen(borderColor, 1.0));
+        p.setBrush(baseColor);
+        p.drawRoundedRect(QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5), 7.0, 7.0);
+
+        // 标尺字体
+        QFont axisFont = font();
+        if (axisFont.pointSizeF() > 0.0) {
+            axisFont.setPointSizeF(qMax<qreal>(8.0, axisFont.pointSizeF() - 1.5));
+        } else if (axisFont.pixelSize() > 0) {
+            axisFont.setPixelSize(qMax(10, axisFont.pixelSize() - 2));
+        }
+        p.setFont(axisFont);
+        const QFontMetricsF axisFm(axisFont);
+
+        constexpr qreal kTopPad = 6.0;
+        constexpr qreal kHeaderGap = 8.0;
+        constexpr qreal kTickLen = 4.0;
+        constexpr qreal kLabelGap = 3.0;
+        constexpr qreal kBottomPad = 6.0;
+        constexpr qreal kLeftPad = 8.0;
+        constexpr qreal kLeftLabelGap = 6.0;
+        constexpr qreal kRightPad = 12.0;
+
+        const qreal headerBottom = kTopPad + axisFm.height();
+        const qreal plotTop = std::ceil(headerBottom + kHeaderGap);
+        const qreal plotBottom = std::floor(height() - (kTickLen + kLabelGap + axisFm.height() + kBottomPad));
+        const qreal plotRight = std::floor(width() - kRightPad);
+        const qreal availableHeight = qMax<qreal>(1.0, plotBottom - plotTop);
+
+        const int yDivisions = (availableHeight / 4.0 < axisFm.height() + 4.0) ? 2 : 4;
+
+        qint64 maxUsed = 0;
+        qint64 maxCommitted = 0;
+        for (const auto &s : samples) {
+            maxUsed = qMax(maxUsed, s.used);
+            if (s.committed > 0) maxCommitted = qMax(maxCommitted, s.committed);
+        }
+        const MemoryAxisScale yScale = computeMemoryAxisScale(maxUsed, maxCommitted, yDivisions);
+
+        // 纵轴标签宽度预留（无数据时按 "512 MiB" 占位，避免首帧到来时左右跳动）
+        qreal maxLabelWidth = axisFm.horizontalAdvance(QStringLiteral("512 MiB"));
+        QStringList yLabels;
+        yLabels.reserve(yScale.divisions + 1);
+        for (int i = 0; i <= yScale.divisions; ++i) {
+            const QString text = samples.empty()
+                ? (i == 0 ? QStringLiteral("0") : QString())
+                : formatAxisBytes(yScale.stepBytes * i);
+            yLabels.append(text);
+            if (!text.isEmpty()) {
+                maxLabelWidth = qMax(maxLabelWidth, axisFm.horizontalAdvance(text));
+            }
+        }
+
+        const qreal plotLeft = std::ceil(kLeftPad + maxLabelWidth + kLeftLabelGap + kTickLen);
+        if (plotRight <= plotLeft + 10.0 || plotBottom <= plotTop + 10.0) return;
+
+        const QRectF area(QPointF(plotLeft, plotTop), QPointF(plotRight, plotBottom));
+        const qreal xLeftSnap = snap(area.left());
+        const qreal xRightSnap = snap(area.right());
+        const qreal yBottomSnap = snap(area.bottom());
+
+        // 关闭抗锯齿绘制半像素对齐的网格、坐标轴、刻度线和标签
+        p.setRenderHint(QPainter::Antialiasing, false);
+
+        QPen gridPen(gridColor, 1.0, Qt::DashLine);
+        p.setPen(gridPen);
+        for (int i = 1; i <= yScale.divisions; ++i) {
+            const qreal y = snap(area.bottom() - area.height() * i / yScale.divisions);
+            p.drawLine(QPointF(xLeftSnap, y), QPointF(xRightSnap, y));
+        }
+
+        const qreal timeLabelWidth = axisFm.horizontalAdvance(QStringLiteral("-60s"));
+        const int xStepSec = chooseTimeTickStepSeconds(area.width(), timeLabelWidth, static_cast<int>(kWindowMs / 1000));
+        for (int sec = xStepSec; sec < 60; sec += xStepSec) {
+            const qreal x = snap(area.right() - area.width() * sec / 60.0);
+            p.drawLine(QPointF(x, snap(area.top())), QPointF(x, yBottomSnap));
+        }
+
+        // 主坐标轴线
+        p.setPen(QPen(axisColor, 1.0, Qt::SolidLine));
+        p.drawLine(QPointF(xLeftSnap, snap(area.top())), QPointF(xLeftSnap, yBottomSnap));
+        p.drawLine(QPointF(xLeftSnap, yBottomSnap), QPointF(xRightSnap, yBottomSnap));
+
+        // 纵轴刻度线与标签
+        for (int i = 0; i <= yScale.divisions; ++i) {
+            const qreal y = snap(area.bottom() - area.height() * i / yScale.divisions);
+            p.setPen(QPen(axisColor, 1.0, Qt::SolidLine));
+            p.drawLine(QPointF(xLeftSnap - kTickLen, y), QPointF(xLeftSnap, y));
+            if (!yLabels[i].isEmpty()) {
+                p.setPen(labelColor);
+                const QRectF labelRect(kLeftPad, y - axisFm.height() / 2.0,
+                                       area.left() - kTickLen - kLeftLabelGap - kLeftPad, axisFm.height());
+                p.drawText(labelRect, Qt::AlignRight | Qt::AlignVCenter, yLabels[i]);
+            }
+        }
+
+        // 横轴刻度线与标签（-60s 左对齐、中间居中、0s 右对齐）
+        const qreal xLabelTop = area.bottom() + kTickLen + kLabelGap;
+        for (int sec = 0; sec <= 60; sec += xStepSec) {
+            const qreal x = snap(area.right() - area.width() * sec / 60.0);
+            p.setPen(QPen(axisColor, 1.0, Qt::SolidLine));
+            p.drawLine(QPointF(x, yBottomSnap), QPointF(x, yBottomSnap + kTickLen));
+
+            const QString text = sec == 0 ? QStringLiteral("0s") : QStringLiteral("-%1s").arg(sec);
+            const qreal tw = axisFm.horizontalAdvance(text) + 4.0;
+            QRectF labelRect;
+            Qt::Alignment align = Qt::AlignHCenter | Qt::AlignTop;
+            if (sec == 60) {
+                labelRect = QRectF(area.left(), xLabelTop, tw, axisFm.height());
+                align = Qt::AlignLeft | Qt::AlignTop;
+            } else if (sec == 0) {
+                labelRect = QRectF(area.right() - tw, xLabelTop, tw, axisFm.height());
+                align = Qt::AlignRight | Qt::AlignTop;
+            } else {
+                labelRect = QRectF(x - tw / 2.0, xLabelTop, tw, axisFm.height());
+            }
+            p.setPen(labelColor);
+            p.drawText(labelRect, align, text);
+        }
+
+        // 顶部图例（右侧）
+        const QString usedLegend = tr("已用");
+        const QString committedLegend = tr("已提交");
+        constexpr qreal kSwatchW = 14.0;
+        constexpr qreal kSwatchGap = 4.0;
+        constexpr qreal kLegendGap = 12.0;
+        const qreal headerCenterY = kTopPad + axisFm.height() / 2.0;
+        const qreal committedLegendW = kSwatchW + kSwatchGap + axisFm.horizontalAdvance(committedLegend);
+        const qreal usedLegendW = kSwatchW + kSwatchGap + axisFm.horizontalAdvance(usedLegend);
+        const qreal legendTotalW = usedLegendW + kLegendGap + committedLegendW;
+        qreal lx = plotRight - legendTotalW;
+
+        p.setPen(QPen(usedColor, 2.0, Qt::SolidLine));
+        p.drawLine(QPointF(lx, snap(headerCenterY)), QPointF(lx + kSwatchW, snap(headerCenterY)));
+        p.setPen(labelColor);
+        p.drawText(QRectF(lx + kSwatchW + kSwatchGap, kTopPad, axisFm.horizontalAdvance(usedLegend) + 2.0, axisFm.height()),
+                   Qt::AlignLeft | Qt::AlignVCenter, usedLegend);
+        lx += usedLegendW + kLegendGap;
+
+        p.setPen(QPen(committedColor, 1.5, Qt::DashLine));
+        p.drawLine(QPointF(lx, snap(headerCenterY)), QPointF(lx + kSwatchW, snap(headerCenterY)));
+        p.setPen(labelColor);
+        p.drawText(QRectF(lx + kSwatchW + kSwatchGap, kTopPad, axisFm.horizontalAdvance(committedLegend) + 2.0, axisFm.height()),
+                   Qt::AlignLeft | Qt::AlignVCenter, committedLegend);
+
+        const qreal titleMaxW = qMax<qreal>(0.0, plotRight - legendTotalW - 10.0 - plotLeft);
+        const auto drawHeaderTitle = [&](const QString &title, const QColor &color) {
+            if (titleMaxW <= 0.0) return;
+            p.setPen(color);
+            const QString elided = axisFm.elidedText(title, Qt::ElideRight, titleMaxW);
+            p.drawText(QRectF(plotLeft, kTopPad, titleMaxW, axisFm.height()),
+                       Qt::AlignLeft | Qt::AlignVCenter, elided);
+        };
+
         if (samples.empty()) {
-            p.drawText(rect(), Qt::AlignCenter, tr("等待堆内存数据"));
+            drawHeaderTitle(tr("堆内存 · 最近 60 秒"), labelColor);
+            p.setFont(font());
+            p.setPen(labelColor);
+            p.drawText(area, Qt::AlignCenter, tr("等待堆内存数据"));
             return;
         }
-        qint64 scale = 1;
-        for (const auto &s : samples) scale = qMax(scale, qMax(s.committed, s.used));
-        const auto end = samples.last().time;
-        const auto duration = qMax<qint64>(1000, qMin<qint64>(60000, end));
-        const QRectF foot(area.left(), area.bottom() + 3, area.width(), fontMetrics().height());
-        p.drawText(foot, Qt::AlignLeft, tr("最近 %1 秒").arg(duration / 1000));
-        p.drawText(foot, Qt::AlignRight, tr("纵轴上限 %1").arg(bytes(scale)));
-        p.setRenderHint(QPainter::Antialiasing);
-        const auto color = palette().highlight().color();
-        p.setPen(QPen(color, 2));
-        QPointF previous;
-        qint64 last = -1;
+
+        const qint64 end = samples.last().time;
+        const auto mapX = [&](qint64 t) {
+            const qint64 age = std::clamp<qint64>(end - t, 0, kWindowMs);
+            return area.right() - area.width() * static_cast<qreal>(age) / static_cast<qreal>(kWindowMs);
+        };
+        const auto mapY = [&](qint64 v) {
+            const qreal ratio = yScale.maxBytes > 0
+                ? std::clamp<qreal>(static_cast<qreal>(v) / static_cast<qreal>(yScale.maxBytes), 0.0, 1.0)
+                : 0.0;
+            return area.bottom() - area.height() * ratio;
+        };
+
+        // 绘图区域内开启抗锯齿绘制参考线、渐变面积与折线
+        p.save();
+        p.setClipRect(area.adjusted(-1.0, -4.0, 4.0, 1.0));
+        p.setRenderHint(QPainter::Antialiasing, true);
+
+        // 1. 已提交堆虚线参考线
+        p.setPen(QPen(committedColor, 1.25, Qt::DashLine));
+        p.setBrush(Qt::NoBrush);
+        QPointF prevCommitted;
+        qint64 lastCommittedTime = -1;
         for (const auto &s : samples) {
-            QPointF point(area.right() - area.width() * (end - s.time) / duration,
-                          area.bottom() - area.height() * s.used / scale);
-            if (last >= 0 && s.time - last <= 3000) p.drawLine(previous, point);
-            else p.drawPoint(point);
-            previous = point;
-            last = s.time;
+            if (s.committed < 0) {
+                lastCommittedTime = -1;
+                continue;
+            }
+            const QPointF pt(mapX(s.time), mapY(s.committed));
+            if (lastCommittedTime >= 0 && s.time - lastCommittedTime <= kMaxGapMs) {
+                p.drawLine(prevCommitted, pt);
+            } else {
+                p.drawPoint(pt);
+            }
+            prevCommitted = pt;
+            lastCommittedTime = s.time;
         }
-        p.setBrush(color);
-        p.drawEllipse(previous, 3, 3);
+
+        // 2. 已用堆分段渐变填充与折线
+        QLinearGradient fillGrad(0.0, area.top(), 0.0, area.bottom());
+        QColor topFill = usedColor;
+        topFill.setAlphaF(0.15);
+        QColor bottomFill = usedColor;
+        bottomFill.setAlphaF(0.0);
+        fillGrad.setColorAt(0.0, topFill);
+        fillGrad.setColorAt(1.0, bottomFill);
+
+        QVector<QPointF> segment;
+        const auto flushSegment = [&] {
+            if (segment.size() >= 2) {
+                QPainterPath areaPath;
+                areaPath.moveTo(segment.first().x(), area.bottom());
+                for (const auto &pt : segment) areaPath.lineTo(pt);
+                areaPath.lineTo(segment.last().x(), area.bottom());
+                areaPath.closeSubpath();
+                p.fillPath(areaPath, fillGrad);
+
+                QPainterPath linePath;
+                linePath.moveTo(segment.first());
+                for (qsizetype k = 1; k < segment.size(); ++k) linePath.lineTo(segment[k]);
+                p.setPen(QPen(usedColor, 2.0, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+                p.setBrush(Qt::NoBrush);
+                p.drawPath(linePath);
+            } else if (segment.size() == 1) {
+                p.setPen(QPen(usedColor, 2.0, Qt::SolidLine, Qt::RoundCap));
+                p.drawPoint(segment.first());
+            }
+            segment.clear();
+        };
+
+        qint64 lastUsedTime = -1;
+        for (const auto &s : samples) {
+            if (lastUsedTime >= 0 && s.time - lastUsedTime > kMaxGapMs) {
+                flushSegment();
+            }
+            segment.append(QPointF(mapX(s.time), mapY(s.used)));
+            lastUsedTime = s.time;
+        }
+        const QPointF latestPoint = segment.last();
+        flushSegment();
+
+        // 最新采样点实心圆点
+        p.setPen(Qt::NoPen);
+        p.setBrush(usedColor);
+        p.drawEllipse(latestPoint, 3.0, 3.0);
+
+        // 3. 交互式悬停十字标尺
+        const Sample *hovered = nullptr;
+        QPointF hoveredPt;
+        if (hoverPos.has_value() && area.adjusted(-4.0, -4.0, 4.0, 4.0).contains(*hoverPos)) {
+            qreal bestDist = 28.0;
+            for (const auto &s : samples) {
+                const qreal x = mapX(s.time);
+                const qreal dist = std::abs(x - hoverPos->x());
+                if (dist <= bestDist) {
+                    bestDist = dist;
+                    hovered = &s;
+                    hoveredPt = QPointF(x, mapY(s.used));
+                }
+            }
+        }
+
+        if (hovered) {
+            p.setRenderHint(QPainter::Antialiasing, false);
+            p.setPen(QPen(crosshairColor, 1.0, Qt::DashLine));
+            const qreal hx = snap(hoveredPt.x());
+            const qreal hy = snap(hoveredPt.y());
+            p.drawLine(QPointF(hx, snap(area.top())), QPointF(hx, yBottomSnap));
+            p.drawLine(QPointF(xLeftSnap, hy), QPointF(hx, hy));
+
+            p.setRenderHint(QPainter::Antialiasing, true);
+            p.setPen(QPen(baseColor, 1.5));
+            p.setBrush(usedColor);
+            p.drawEllipse(hoveredPt, 4.0, 4.0);
+        }
+        p.restore();
+
+        // 顶部左侧标题/悬停读数
+        if (hovered) {
+            const qint64 ageSec = std::lround(std::clamp<qint64>(end - hovered->time, 0, kWindowMs) / 1000.0);
+            const QString timeStr = ageSec == 0 ? QStringLiteral("0s") : QStringLiteral("-%1s").arg(ageSec);
+            QString readout = tr("%1 · 已用 %2").arg(timeStr, bytes(hovered->used));
+            if (hovered->committed >= 0) {
+                readout += tr(" · 已提交 %1").arg(bytes(hovered->committed));
+            }
+            drawHeaderTitle(readout, inkColor);
+        } else {
+            drawHeaderTitle(tr("堆内存 · 最近 60 秒"), labelColor);
+        }
     }
 };
 

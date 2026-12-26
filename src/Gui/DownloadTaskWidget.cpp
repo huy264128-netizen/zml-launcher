@@ -4,11 +4,14 @@
 #include <QLabel>
 #include <QLocale>
 #include <QProgressBar>
-#include <QUrl>
+#include <QPushButton>
+#include <QMessageBox>
 #include <QVBoxLayout>
 #include <utility>
 
 namespace {
+using Action = DownloadTask::Action;
+using State = DownloadTask::State;
 QString stateText(DownloadTask::State state) {
   switch (state) {
   case DownloadTask::State::Waiting:
@@ -18,7 +21,9 @@ QString stateText(DownloadTask::State state) {
   case DownloadTask::State::Paused:
     return DownloadTaskWidget::tr("已暂停");
   case DownloadTask::State::Complete:
-    return DownloadTaskWidget::tr("已完成");
+    return DownloadTaskWidget::tr("下载完成");
+  case DownloadTask::State::Retryable:
+    return DownloadTaskWidget::tr("等待重试");
   case DownloadTask::State::Failed:
     return DownloadTaskWidget::tr("下载失败");
   case DownloadTask::State::Removed:
@@ -38,20 +43,11 @@ DownloadTaskWidget::DownloadTaskWidget(DownloadTaskPtr task, QWidget *parent)
   setObjectName(QStringLiteral("downloadTaskCard"));
   setFrameShape(QFrame::StyledPanel);
   setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Maximum);
-  setStyleSheet(QStringLiteral(
-      "QFrame#downloadTaskCard { background: palette(base); "
-      "border: 1px solid palette(mid); border-radius: 10px; }"
-      "QFrame#downloadTaskCard QLabel { border: none; background: transparent; "
-      "}"
-      "QLabel#downloadTaskTitle { font-weight: 600; }"
-      "QProgressBar#downloadTaskProgress { border: none; border-radius: 4px; "
-      "background: palette(alternate-base); min-height: 8px; max-height: 8px; }"
-      "QProgressBar#downloadTaskProgress::chunk { "
-      "background: palette(highlight); border-radius: 4px; }"));
+  // 卡片外观由主窗口样式表统一提供（LauncherStyle_p.hpp）。
 
   auto *layout = new QVBoxLayout(this);
-  layout->setContentsMargins(16, 14, 16, 14);
-  layout->setSpacing(8);
+  layout->setContentsMargins(14, 10, 14, 10);
+  layout->setSpacing(6);
   auto *heading = new QHBoxLayout;
   title_ = new QLabel(this);
   title_->setObjectName(QStringLiteral("downloadTaskTitle"));
@@ -63,6 +59,14 @@ DownloadTaskWidget::DownloadTaskWidget(DownloadTaskPtr task, QWidget *parent)
   heading->addWidget(status_, 0, Qt::AlignTop);
   layout->addLayout(heading);
 
+  source_ = new QLabel(this);
+  source_->setObjectName("downloadTaskSource");
+  source_->setWordWrap(true);
+  source_->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+  auto *details = new QHBoxLayout;
+  details->addWidget(source_, 1);
+  layout->addLayout(details);
+
   progress_ = new QProgressBar(this);
   progress_->setObjectName(QStringLiteral("downloadTaskProgress"));
   progress_->setAccessibleName(tr("下载进度"));
@@ -71,6 +75,8 @@ DownloadTaskWidget::DownloadTaskWidget(DownloadTaskPtr task, QWidget *parent)
 
   size_ = new QLabel(this);
   size_->setObjectName(QStringLiteral("downloadTaskSize"));
+  size_->setWordWrap(true);
+  size_->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
   directory_ = new QLabel(this);
   directory_->setObjectName(QStringLiteral("downloadTaskDirectory"));
   directory_->setWordWrap(true);
@@ -80,59 +86,157 @@ DownloadTaskWidget::DownloadTaskWidget(DownloadTaskPtr task, QWidget *parent)
   error_->setWordWrap(true);
   error_->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
   error_->setTextInteractionFlags(Qt::TextSelectableByMouse);
-  for (QLabel *label : {title_, status_, size_, directory_, error_})
+  for (QLabel *label : {title_, status_, source_, size_, directory_, error_})
     label->setTextFormat(Qt::PlainText);
   layout->addWidget(size_);
   layout->addWidget(directory_);
   layout->addWidget(error_);
+
+  toggle_ = new QPushButton(tr("暂停"), this);
+  toggle_->setObjectName("downloadToggle");
+  cancel_ = new QPushButton(tr("取消"), this);
+  cancel_->setObjectName("downloadCancel");
+  retry_ = new QPushButton(tr("重试"), this);
+  retry_->setObjectName("downloadRetry");
+  for (auto *button : {toggle_, retry_, cancel_})
+    details->addWidget(button);
+  connect(toggle_, &QPushButton::clicked, this, [this] {
+    if (task_)
+      control(task_->state() == State::Paused ? Action::Resume : Action::Pause);
+  });
+  connect(cancel_, &QPushButton::clicked, this, &DownloadTaskWidget::confirmCancel);
+  connect(retry_, &QPushButton::clicked, this, [this] { control(Action::Retry); });
   refresh();
 }
 
+QString DownloadTaskWidget::categoryText(DownloadTask::Category category) {
+  using Category = DownloadTask::Category;
+  switch (category) {
+  case Category::Game: return tr("游戏安装");
+  case Category::Manifest: return tr("版本清单");
+  case Category::Java: return tr("Java 运行时");
+  case Category::LauncherUpdate: return tr("启动器更新");
+  case Category::Mod: return tr("模组安装");
+  case Category::ModUpdate: return tr("模组与整合包更新");
+  case Category::Resource: return tr("资源下载");
+  case Category::Other: return tr("其他下载");
+  }
+  return {};
+}
+
+void DownloadTaskWidget::setManager(DownloadManager *manager) {
+  manager_ = manager;
+  refresh();
+}
+
+void DownloadTaskWidget::confirmCancel() {
+  if (!manager_ || !manager_->can(task_, Action::Cancel))
+    return;
+  auto *box = new QMessageBox(QMessageBox::Question, tr("取消下载"),
+                              tr("确定取消「%1」的下载？").arg(title_->text()),
+                              QMessageBox::Yes | QMessageBox::No, this);
+  box->setObjectName("downloadCancelConfirmation");
+  box->setTextFormat(Qt::PlainText);
+  box->setInformativeText(tr("关联的安装或更新可能会中止。已完成的其他文件会保留。"));
+  box->setDefaultButton(QMessageBox::No);
+  box->setAttribute(Qt::WA_DeleteOnClose);
+  connect(box, &QMessageBox::finished, this, [this](int result) {
+    if (result == QMessageBox::Yes && manager_ && manager_->can(task_, Action::Cancel))
+      control(Action::Cancel);
+  });
+  box->open();
+}
+
+void DownloadTaskWidget::control(Action action) {
+  if (!manager_ || !task_)
+    return;
+  const QPointer<DownloadTaskWidget> guard(this);
+  const auto task = task_;
+  bool accepted = false;
+  switch (action) {
+  case Action::Pause: accepted = manager_->pauseTask(task); break;
+  case Action::Resume: accepted = manager_->resumeTask(task); break;
+  case Action::Cancel: accepted = manager_->cancelTask(task); break;
+  case Action::Retry: accepted = bool(manager_->retryTask(task)); break;
+  case Action::None: break;
+  }
+  if (!guard)
+    return;
+  refresh();
+  if (!accepted) {
+    error_->setText(tr("操作未受理，请检查任务状态和目标目录后重试。"));
+    error_->show();
+  }
+}
+
 void DownloadTaskWidget::refresh() {
+  auto can = [this](Action action) { return manager_ && manager_->can(task_, action); };
+  toggle_->setVisible(can(Action::Pause) || can(Action::Resume));
+  cancel_->setVisible(can(Action::Cancel));
+  retry_->setVisible(can(Action::Retry));
   if (!task_) {
     title_->setText(tr("未绑定下载任务"));
-    status_->clear();
     progress_->setRange(0, 1000);
     progress_->setValue(0);
-    size_->clear();
-    directory_->clear();
-    error_->hide();
     return;
   }
 
-  QString title = task_->fileName();
-  if (title.isEmpty() && !task_->urls().isEmpty())
-    title = QUrl(task_->urls().first()).fileName(QUrl::FullyDecoded);
-  if (title.isEmpty())
-    title = tr("下载任务");
+  const auto title = task_->displayName().isEmpty() ? tr("下载任务") : task_->displayName();
   title_->setText(title);
-  title_->setToolTip(title);
+  title_->setToolTip(title.toHtmlEscaped());
   setAccessibleName(title);
-  status_->setText(stateText(task_->state()));
+  toggle_->setText(task_->state() == State::Paused ? tr("继续") : tr("暂停"));
+  auto status = stateText(task_->state());
+  if (task_->state() == State::Retryable)
+    status = tr("等待重试 · %1 秒").arg(task_->retrySecondsLeft());
+  switch (task_->pendingAction()) {
+  case Action::Pause: status = tr("正在暂停…"); break;
+  case Action::Resume: status = tr("等待恢复…"); break;
+  case Action::Cancel: status = tr("正在取消…"); break;
+  default: break;
+  }
+  status_->setText(status);
+  QStringList info{categoryText(task_->category())};
+  const auto &hosts = task_->sourceHosts();
+  if (hosts.size() == 1)
+    info << hosts.first();
+  else if (!hosts.isEmpty())
+    info << tr("%1 等 %2 个来源").arg(hosts.first()).arg(hosts.size());
+  source_->setToolTip(hosts.join('\n').toHtmlEscaped());
+  if (task_->attempt() > 1)
+    info << tr("第 %1 次尝试").arg(task_->attempt());
+  source_->setText(info.join(" · "));
 
-  const qint64 completed = qMax(qint64{0}, task_->completedBytes());
-  const qint64 total = qMax(qint64{0}, task_->totalBytes());
-  const bool complete = task_->state() == DownloadTask::State::Complete;
-  const int progress =
-      complete    ? 1000
-      : total > 0 ? static_cast<int>(1000.0L * qMin(completed, total) / total)
-                  : 0;
-  if (total == 0 && task_->state() == DownloadTask::State::Active) {
-    // 服务器尚未提供总大小时，用忙碌动画表示下载仍在进行。
+  const auto completed = task_->completedBytes();
+  const auto total = task_->totalBytes();
+  const bool complete = task_->state() == State::Complete;
+  const int progress = complete ? 1000 :
+      total > 0 ? qMin(999, int(1000.0L * qMin(completed, total) / total)) : 0;
+  if (total == 0 && task_->state() == State::Active) {
     progress_->setRange(0, 0);
   } else {
     progress_->setRange(0, 1000);
     progress_->setValue(progress);
   }
-  size_->setText(total > 0 ? tr("%1 / %2 · %3%")
+  QString sizes = total > 0 ? tr("%1 / %2 · %3%")
                                  .arg(bytesText(completed), bytesText(total))
                                  .arg(progress / 10)
-                           : tr("已下载 %1").arg(bytesText(completed)));
-  progress_->setAccessibleDescription(size_->text());
-  const QString directory =
-      task_->directory().isEmpty() ? tr("默认下载目录") : task_->directory();
-  directory_->setText(tr("保存到：%1").arg(directory));
-  directory_->setToolTip(directory);
-  error_->setText(task_->error());
-  error_->setVisible(!task_->error().isEmpty());
+                           : tr("已下载 %1").arg(bytesText(completed));
+  if (task_->state() == State::Active)
+    sizes += tr(" · %1/s").arg(bytesText(task_->bytesPerSecond()));
+  size_->setText(sizes);
+  progress_->setAccessibleDescription(sizes);
+  const auto directory = task_->directory().isEmpty() ? tr("默认下载目录") : task_->directory();
+  directory_->setVisible(!task_->isManaged());
+  directory_->setText(tr("保存到 %1").arg(directory));
+  if (task_->isManaged() && complete)
+    status_->setToolTip(tr("文件已传输，校验和安装结果请在原页面查看。"));
+  directory_->setToolTip(directory.toHtmlEscaped());
+  QString error = task_->error();
+  if (task_->state() == State::Retryable)
+    error += tr("  倒计时结束后将放弃本次下载。");
+  if (task_->isManaged() && task_->isTerminal() && !complete)
+    error += tr("  请返回原页面重新发起操作。");
+  error_->setText(error);
+  error_->setVisible(!error.isEmpty());
 }

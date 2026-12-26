@@ -1,5 +1,6 @@
 #include "Download/AriaInstaller.hpp"
 
+#include <QCoreApplication>
 #include <QFile>
 #include <QHash>
 #include <QRegularExpression>
@@ -56,7 +57,7 @@ QString AriaInstaller::executablePath() {
 
 void AriaInstaller::install(Completion done) {
   if (pending_ || process_.state() != QProcess::NotRunning) {
-    done(false, QStringLiteral("aria2 安装正在进行"));
+    done(false, QCoreApplication::translate("Download", "aria2 安装正在进行"));
     return;
   }
   if (!executablePath().isEmpty()) {
@@ -81,12 +82,12 @@ void AriaInstaller::install(Completion done) {
     }
   }
   if (managerPath.isEmpty()) {
-    done(false, QStringLiteral("未找到受支持的包管理器，请手动安装 aria2"));
+    done(false, QCoreApplication::translate("Download", "未找到受支持的包管理器，请手动安装 aria2"));
     return;
   }
   const QString pkexec = QStandardPaths::findExecutable("pkexec");
   if (pkexec.isEmpty()) {
-    done(false, QStringLiteral("未找到 pkexec，请手动安装 aria2"));
+    done(false, QCoreApplication::translate("Download", "未找到 pkexec，请手动安装 aria2"));
     return;
   }
 

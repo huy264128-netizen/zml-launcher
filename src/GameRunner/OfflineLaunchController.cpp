@@ -1,11 +1,14 @@
 #include "GameRunner/OfflineLaunchController.hpp"
 #include "AppContext/AppContext.hpp"
 #include "AppContext/JvmScanner.hpp"
+#include "JavaRuntime/JavaRuntimeInstaller.hpp"
 #include "GameRunner/JniProcessGameRunner.hpp"
 #include "GameRunner/JvmGameRunner.hpp"
 #include "GameRunner/NativeImageGameRunner.hpp"
 #include "NativeImagePlan_p.hpp"
 
+#include <QJsonArray>
+#include <QLockFile>
 #include <QMutex>
 #include <QMetaMethod>
 #include <QMutexLocker>
@@ -13,7 +16,64 @@
 #include <atomic>
 #include <optional>
 
+namespace {
+// stdout/stderr 的一次读取并不保证包含完整令牌。仅保留可能跨块的前缀，
+// 其余字节原样交给每个会话自己的 UTF-8 解码器，不缓存整行或命令行。
+class LaunchLogFilter {
+public:
+    explicit LaunchLogFilter(const QString &token) : token(token.toUtf8()) {}
+
+    QByteArray append(const QByteArray &chunk) {
+        auto bytes = std::exchange(prefix, QByteArray{});
+        bytes += chunk;
+        if (token.isEmpty()) return bytes;
+        bytes.replace(token, "[redacted]");
+        const qsizetype start = std::max<qsizetype>(0, bytes.size() - token.size() + 1);
+        for (auto i = bytes.indexOf(token.front(), start); i >= 0; i = bytes.indexOf(token.front(), i + 1)) {
+            if (QByteArrayView(token).startsWith(QByteArrayView(bytes).sliced(i))) {
+                prefix = bytes.sliced(i);
+                bytes.truncate(i);
+                break;
+            }
+        }
+        return bytes;
+    }
+
+    QByteArray finish() {
+        token.clear();
+        return std::exchange(prefix, QByteArray{});
+    }
+
+private:
+    QByteArray token;
+    QByteArray prefix;
+};
+
+// Java 代码可以自行设置线程名。快照也会交给诊断工具，须在发出信号前过滤文本字段。
+QJsonObject filteredSnapshot(QJsonObject snapshot, const QString &token) {
+    if (token.isEmpty() || !snapshot.contains("threads")) return snapshot;
+    auto threads = snapshot.value("threads").toArray();
+    for (qsizetype i = 0; i < threads.size(); ++i) {
+        auto thread = threads.at(i).toObject();
+        auto name = thread.value("name").toString();
+        if (name.contains(token)) thread.insert("name", name.replace(token, "[redacted]"));
+        auto frames = thread.value("frames").toArray();
+        for (qsizetype j = 0; j < frames.size(); ++j) {
+            auto frame = frames.at(j).toString();
+            if (frame.contains(token)) frames[j] = frame.replace(token, "[redacted]");
+        }
+        thread.insert("frames", frames);
+        threads[i] = thread;
+    }
+    snapshot.insert("threads", threads);
+    return snapshot;
+}
+}
+
 struct OfflinePreparation {
+    // 页面在校验过程中关闭时，线程仍持有目录租约，结束前不能被另一个写入者抢占。
+    InstanceModLock::Ptr modLock;
+    std::shared_ptr<QLockFile> sharedFiles;
     QMutex mutex;
     std::optional<std::expected<LaunchPlan, VersionError>> result;
     LaunchAccount account;
@@ -23,6 +83,7 @@ struct OfflinePreparation {
     std::shared_ptr<Instance> instance;
     std::shared_ptr<NativeImagePlan> image;
     std::optional<GraalVMSearch> graal;
+    std::optional<zml::java::Target> fallbackJava;
     OfflineLaunchController::Backend backend;
 };
 
@@ -32,14 +93,23 @@ OfflineLaunchController::OfflineLaunchController(AppContext &context, QObject *p
 OfflineLaunchController::~OfflineLaunchController() {
     if (preparation)
         preparation->cancelled = true;
-    if (runner)
+    if (runner) {
+        disconnect(runner, nullptr, this, nullptr);
         runner->terminate();
+        delete runner.data();
+    }
     // 准备线程只持有快照和共享结果，不访问 controller、GUI 或 AppContext。
 }
 
 void OfflineLaunchController::setPhase(Phase phase) {
     currentPhase = phase;
-    if (phase == Phase::Idle) modLock.reset();
+    if (phase == Phase::Idle) {
+        modLock.reset();
+        verifyDirectories = {};
+    }
+    // 等待用户确认 Java 或重新登录时不占用整个游戏根。续跑由管理器重新调度并加锁。
+    if (phase == Phase::Idle || phase == Phase::Running || phase == Phase::InstallingJava ||
+        phase == Phase::Refreshing) sharedFiles.reset();
     emit phaseChanged(phase);
 }
 
@@ -62,35 +132,77 @@ void OfflineLaunchController::start(const DotMinecraft &minecraft, const Instanc
         return;
     }
     modLock = std::move(*lock);
-    startPrepared(minecraft, instance, *account, backend, context.settings.useGraalVM);
+    startPrepared(minecraft, instance, *account, backend);
 }
 
 void OfflineLaunchController::startPrepared(const DotMinecraft &minecraft, const Instance &instance,
-                                           const LaunchAccount &account, Backend backend, bool useGraalVM, bool retried) {
+                                           const LaunchAccount &account, Backend backend, bool retried) {
     auto job = std::make_shared<OfflinePreparation>();
     job->minecraft = std::make_shared<DotMinecraft>(minecraft);
     job->instance = std::make_shared<Instance>(instance);
-    if (useGraalVM) {
+    job->backend = backend;
+    job->account = account;
+    job->retried = retried;
+    if (instance.useGraalVM) {
         job->graal.emplace(context, instance.selectedJvm);
     } else if (job->instance->selectedJvm.isEmpty() && instance.usingVersion) {
         const int minimum = std::max(8, instance.usingVersion->requiredJavaMajorVersion());
         if (context.jvmList.isEmpty() && context.settings.scanJavaOnStartup) context.scanJvm();
         const auto runtime = context.findCompatibleJvm(minimum);
+        if ((!runtime || zml::java::updateDue(context, *runtime)) &&
+            isSignalConnected(QMetaMethod::fromSignal(&OfflineLaunchController::javaRequired))) {
+            preparation = job;
+            setPhase(Phase::InstallingJava);
+            if (preparation == job)
+                emit statusChanged(runtime ? tr("正在检查托管 Java 更新…") : tr("此实例需要 Java %1 或更高版本。").arg(minimum));
+            if (preparation == job)
+                emit javaRequired(runtime ? JvmScanner::parseMajorVersion(runtime->version) : minimum, runtime.has_value());
+            return;
+        }
         if (!runtime) {
             setPhase(Phase::Idle);
-            emit failed(tr("没有找到与本机架构兼容的 Java %1 或更高版本。请在全局设置中添加 Java。").arg(minimum), {});
+            emit failed(tr("未找到适合本机架构的 Java %1 或更高版本。请在“设置 → Java 运行时”中添加。").arg(minimum), {});
             emit finished(-1);
             return;
         }
         job->instance->selectedJvm = runtime->path.absolutePath();
     }
-    job->backend = backend;
-    job->account = account;
-    job->retried = retried;
+    beginPreparation(job);
+}
+
+void OfflineLaunchController::resumeAfterJava(const QString &error) {
+    if (currentPhase != Phase::InstallingJava || !preparation) return;
+    const auto job = std::move(preparation);
+    const auto runtime = context.findCompatibleJvm(job->instance->usingVersion->requiredJavaMajorVersion());
+    if (runtime && !error.isEmpty()) {
+        const auto target = zml::java::targetFor(context, JvmScanner::parseMajorVersion(runtime->version));
+        if (target) job->fallbackJava = *target;
+    }
+    if (!runtime || (!error.isEmpty() && !job->fallbackJava)) {
+        setPhase(Phase::Idle);
+        emit failed(error.isEmpty() ? tr("未找到兼容的 Java，请在启动设置中安装或指定 Java。") : error, {});
+        emit finished(-1);
+        return;
+    }
+    job->instance->selectedJvm = runtime->path.absolutePath();
+    if (!error.isEmpty()) emit sendLog(tr("[ZML] Java 更新失败，正在校验已有版本。%1\n").arg(error).toUtf8());
+    beginPreparation(job);
+}
+
+void OfflineLaunchController::beginPreparation(const std::shared_ptr<OfflinePreparation> &job) {
     preparation = job;
+    job->modLock = modLock;
+    job->sharedFiles = sharedFiles;
     setPhase(Phase::Preparing);
-    emit statusChanged(useGraalVM ? tr("正在检查游戏文件和 GraalVM 原生镜像…") : tr("正在检查游戏文件并准备启动…"));
+    if (!job->cancelled) emit statusChanged(job->graal ? tr("正在检查游戏文件和 GraalVM 原生镜像…") : tr("正在检查游戏文件并准备启动…"));
     auto *thread = QThread::create([job, profile = context.launcherProfileDir] {
+        if (job->fallbackJava && !zml::java::verifyInstalled(QDir(job->instance->selectedJvm),
+                                                            *job->fallbackJava, job->cancelled)) {
+            QMutexLocker lock(&job->mutex);
+            job->result.emplace(std::unexpected(VersionError{VersionErrorCode::InvalidContext,
+                job->instance->selectedJvm, tr("旧 Java 安装校验失败，请在启动设置中点击“安装或更新”修复后重试。")}));
+            return;
+        }
         // generateBootArg 只消费已有版本快照，不在此线程重新关联版本或读取上下文。
         auto result = job->instance->generateBootArg(job->account, job->graal ? LaunchTarget::NativeImage : LaunchTarget::Jvm);
         if (result && !job->cancelled && job->graal) {
@@ -115,6 +227,8 @@ void OfflineLaunchController::completePreparation(const std::shared_ptr<OfflineP
         result = std::move(job->result);
     }
     preparation.reset();
+    job->modLock.reset();
+    job->sharedFiles.reset();
     if (job->cancelled) {
         job->image.reset();
         setPhase(Phase::Idle);
@@ -122,11 +236,21 @@ void OfflineLaunchController::completePreparation(const std::shared_ptr<OfflineP
         emit finished(-1);
         return;
     }
+    if (!modLock || !modLock->covers(job->instance->directory) ||
+        (verifyDirectories && !verifyDirectories())) {
+        job->image.reset();
+        setPhase(Phase::Idle);
+        emit failed(tr("准备期间实例运行目录已改变，请重新加载。"), job->instance->directory.path());
+        emit finished(-1);
+        return;
+    }
     if (!job->account.isVerified()) {
         // 刷新后会重新准备。先释放当前镜像锁，避免同步刷新时锁住自己。
         job->image.reset();
         // 安装、解压或校验期间恰好过期。丢弃已组装的旧参数，保留原实例及本次加入的服务器。
-        if (!job->retried && isSignalConnected(QMetaMethod::fromSignal(&OfflineLaunchController::refreshRequired))) {
+        const bool fallbackFailed = job->fallbackJava && (!result || !*result);
+        if (!job->retried && !fallbackFailed &&
+            isSignalConnected(QMetaMethod::fromSignal(&OfflineLaunchController::refreshRequired))) {
             preparation = job;
             setPhase(Phase::Refreshing);
             if (preparation == job) emit refreshRequired(job->account.uuid);
@@ -147,11 +271,11 @@ void OfflineLaunchController::completePreparation(const std::shared_ptr<OfflineP
     }
     const auto &plan = result->value();
     AbstractGameRunner *game;
-    const bool nativeRun = job->image && !job->image->staging;
-    const bool build = job->image && job->image->staging;
+    const bool build = job->image && job->image->firstLaunch();
+    const bool nativeRun = job->image && !build;
     QString nativeLog;
     if (job->image) {
-        nativeLog = build ? tr("[ZML] %1将用 GraalVM 采集并构建。\n").arg(job->image->buildReason)
+        nativeLog = build ? tr("[ZML] %1自动进入首次启动模式，使用 GraalVM 采集并构建。\n").arg(job->image->buildReason)
                           : tr("[ZML] 原生镜像校验通过，直接运行。\n");
         auto *native = new NativeImageGameRunner(context, *job->minecraft, *job->instance, plan,
                                                  std::move(job->image), this);
@@ -165,7 +289,10 @@ void OfflineLaunchController::completePreparation(const std::shared_ptr<OfflineP
     } else if (job->backend == Backend::Jni) {
         auto *jni = new JniProcessGameRunner(context, *job->minecraft, *job->instance, plan, this);
         connect(jni, &JniProcessGameRunner::metricsUpdated, this, &OfflineLaunchController::metricsUpdated);
-        connect(jni, &JniProcessGameRunner::threadSnapshotReady, this, &OfflineLaunchController::threadSnapshotReady);
+        connect(jni, &JniProcessGameRunner::threadSnapshotReady, this,
+                [this, token = job->account.accessToken](const QJsonObject &snapshot) {
+            emit threadSnapshotReady(filteredSnapshot(snapshot, token));
+        });
         game = jni;
     } else
         game = new JvmGameRunner(context, *job->minecraft, *job->instance, plan, this);
@@ -173,23 +300,35 @@ void OfflineLaunchController::completePreparation(const std::shared_ptr<OfflineP
     // 即使下次启动替换快照或 controller 正在析构，也保持引用对象有效到 Runner 销毁。
     connect(game, &QObject::destroyed,
             [minecraft = job->minecraft, instance = job->instance] {});
-    connect(game, &AbstractGameRunner::sendLog, this, &OfflineLaunchController::sendLog);
-    connect(game, &AbstractGameRunner::streamFinished, this, [this, game, build](int code) {
+    connect(game, &AbstractGameRunner::processStarted, this, &OfflineLaunchController::processStarted);
+    auto filter = std::make_shared<LaunchLogFilter>(job->account.accessToken);
+    connect(game, &AbstractGameRunner::sendLog, this, [this, filter](const QByteArray &bytes) {
+        const auto safe = filter->append(bytes);
+        if (!safe.isEmpty()) emit sendLog(safe);
+    });
+    auto finish = [this, game, build, filter](int code) {
+        if (runner != game) return;
+        const auto tail = filter->finish();
+        if (!tail.isEmpty()) emit sendLog(tail);
         runner.clear();
         game->deleteLater();
         const bool stopped = currentPhase == Phase::Stopping;
         setPhase(Phase::Idle);
         if (build && stopped) emit statusChanged(tr("已取消采集或原生构建。"));
+        else if (stopped) emit statusChanged(tr("游戏已停止。"));
         else if (build && code == 0) emit statusChanged(tr("原生镜像已生成，下次启动将自动复用。"));
         else if (build) emit statusChanged(tr("采集或原生构建失败，退出码：%1。请查看日志。").arg(code));
         else emit statusChanged(code == 0 ? tr("游戏已退出。") : tr("游戏已退出，退出码：%1。请查看日志。").arg(code));
         emit finished(code);
-    });
+    };
+    connect(game, &AbstractGameRunner::streamFinished, this, finish);
     setPhase(Phase::Running);
-    emit statusChanged(build ? tr("正在用 GraalVM 采集，正常退出游戏后将开始构建…")
+    if (currentPhase == Phase::Running) emit statusChanged(build ? tr("首次启动模式：正在用 GraalVM 采集，正常退出游戏后将开始构建…")
                              : nativeRun ? tr("正在运行原生镜像…") : tr("正在运行游戏…"));
     if (!nativeLog.isEmpty()) emit sendLog(nativeLog.toUtf8());
-    game->launch();
+    // phaseChanged/statusChanged 的同步接收者可能已取消，未启动的 runner 无法自行发出结束信号。
+    if (currentPhase == Phase::Stopping) finish(-1);
+    else game->launch();
 }
 
 bool OfflineLaunchController::runtimeMonitorActive() const {
@@ -208,8 +347,17 @@ void OfflineLaunchController::resumeAfterRefresh(const Profile &profile) {
         failRefresh(tr("重新验证的账号与启动账号不匹配或会话无效，已取消启动。"));
         return;
     }
+    resumeVerified(*account);
+}
+
+void OfflineLaunchController::resumeVerified(const LaunchAccount &account) {
+    if (currentPhase != Phase::Refreshing || !preparation) return;
+    if (!account.isVerified() || account.uuid != preparation->account.uuid) {
+        failRefresh(tr("原账号验证失败，请重新登录。"));
+        return;
+    }
     const auto snapshot = std::move(preparation);
-    startPrepared(*snapshot->minecraft, *snapshot->instance, *account, snapshot->backend, snapshot->graal.has_value(), true);
+    startPrepared(*snapshot->minecraft, *snapshot->instance, account, snapshot->backend, true);
 }
 
 void OfflineLaunchController::failRefresh(const QString &message) {
@@ -221,6 +369,14 @@ void OfflineLaunchController::failRefresh(const QString &message) {
 }
 
 void OfflineLaunchController::stop() {
+    if (currentPhase == Phase::Stopping) return;
+    if (currentPhase == Phase::InstallingJava) {
+        preparation.reset();
+        setPhase(Phase::Idle);
+        emit statusChanged(tr("已取消 Java 安装及后续启动。"));
+        emit finished(-1);
+        return;
+    }
     if (currentPhase == Phase::Refreshing) {
         preparation.reset();
         setPhase(Phase::Idle);

@@ -30,8 +30,10 @@ struct LauncherSettings {
   QString preferredJava;
   QString defaultAccount; // QUuid::Id128
   QString defaultLaunchMode = "process";
-  bool useGraalVM = false;
+  QString language = "system";
+  QString theme; // themes 下的目录名，空值使用内置样式。
   bool scanJavaOnStartup = true;
+  bool checkLauncherUpdates = false; // 只检查稳定版，下载和替换均需用户操作。
   bool autoInstallJava = false;
   bool autoUpdateJava = false;
   bool initialized = false;
@@ -68,7 +70,11 @@ public:
   [[nodiscard]] std::expected<void, QString> saveLauncherSetup(LauncherSettings candidate,
       QList<jvmInfo> runtimes, const DotMinecraft &directory);
   [[nodiscard]] std::expected<void, QString> saveLauncherSettings(LauncherSettings candidate);
-  [[nodiscard]] std::expected<void, QString> setUseGraalVM(bool enabled);
+  [[nodiscard]] std::expected<void, QString> saveJavaSettings(const LauncherSettings &javaFields,
+      QList<jvmInfo> runtimes);
+  [[nodiscard]] std::expected<void, QString> saveDefaultAccount(const QString &baseline,
+      const QString &desired);
+  [[nodiscard]] std::expected<void, QString> saveCheckLauncherUpdates(bool baseline, bool enabled);
   [[nodiscard]] QString initialGameDirectory() const;
   // 按所需最低 Java 主版本与当前架构，从 jvmList 中择优匹配兼容运行时。
   [[nodiscard]] std::optional<jvmInfo> findCompatibleJvm(int requiredMajor) const;
@@ -76,6 +82,8 @@ public:
   [[nodiscard]] std::expected<void, QString> saveOfflineProfiles();
   // 异步保存微软在线账号元数据与 Keychain 中的 refreshToken。
   void saveOnlineProfiles(std::function<void(bool, const QString &)> done);
+  [[nodiscard]] bool lastOnlineProfilesCommitted() const;
+  [[nodiscard]] bool reloadOnlineProfiles();
   // 在初始在线账号（含 Keychain）读取完成后回调；若已完成则立即执行。
   void whenOnlineProfilesReady(std::function<void(bool, const QString &)> done);
   // 首次使用时独立读取存储账号。游戏登录和全局设置保存不触碰云端凭据。
@@ -93,9 +101,11 @@ private:
       ConfigWriteBatch *pending = nullptr);
   [[nodiscard]] std::expected<QList<DotMinecraft>, QString> stageGameDirectory(
       const DotMinecraft &directory, ConfigWriteBatch &batch);
+  bool startOnlineProfilesLoad();
   // 管理器持有各配置列表的引用，因此必须先于这些列表销毁。
   std::vector<std::unique_ptr<ConfigManager>> configManagers;
   ArrayConfigManager<MicrosoftOnlineProfile> *onlineProfilesManager = nullptr;
+  bool onlineProfilesLoading = false;
   bool onlineProfilesLoaded = false;
   bool onlineProfilesOk = true;
   QString onlineProfilesError;

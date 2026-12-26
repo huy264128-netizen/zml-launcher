@@ -54,8 +54,6 @@ auto children = minecraft.instanceChildren("原版");
 
 独立组件 `InstanceTreeWidget` 持有 `DotMinecraft &`；目录对象必须比组件存活更久。
 首页左侧已接入该组件，双击实例会同步首页的启动目标和启动设置中的版本；组件本身不自动启动游戏。
-主窗口“实例树预览”标签使用临时演示目录，包含嵌套集合、根实例和空目录；
-可以直接操作，修改在退出后清除，不读写用户现有游戏目录。
 
 ```cpp
 #include "Gui/InstanceTreeWidget.hpp"
@@ -69,25 +67,25 @@ QObject::connect(tree, &InstanceTreeWidget::operationFailed, owner, [](const QSt
 });
 ```
 
-树顶层显示“根目录”，集合和实例使用不同图标。创建目录、目录重命名和移动节点统一通过右键菜单操作，
-不再提供单独的三个按钮或操作栏。右键菜单使用树持有的 QAction，按当前节点自动更新启用状态。
+树顶层显示“根目录”，集合和实例使用不同图标。创建目录、目录重命名、移动节点和删除空目录统一通过右键菜单操作。
+只有不含实例和子目录的集合才能使用“删除空目录”。删除后选中父目录，保留当前启动实例和所有实例文件。
 
 实例和集合都可以拖到目标集合下，拖到根节点或树的空白区域则移回根目录。
 只能在同一棵树内移动；不能拖动根节点、拖到真实实例上、移入自身或后代。
 悬停合法目标时会高亮并展开目录，非法目标显示禁止放置的光标。
 拖放不直接修改 Qt 模型，仍须完成数据校验和保存才重建树；保存失败保留原关系。
 右键菜单的“移动节点”仍保留目标选择框，`/` 代表根目录。
-选中实例时创建的是同级目录；实例和根目录均不允许重命名，根目录不允许移动。
+选中实例时创建的是同级目录；根目录不能重命名或移动。首页的[实例重命名和回收站](next-wave/01-instance-operations.md)操作会更新实际目录及其关联记录，与集合改名分开处理。
 目录重命名同步替换它在所有父、子字段中的引用，不改变真实实例目录。
 
 也可以调用组件的 `createFolder(name, parent)`、`renameFolder(name, newName)`、
-`moveNode(name, parent)`；返回 bool 表示成功与否。每次操作先在候选副本上调用
+`moveNode(name, parent)`、`removeEmptyFolder(name)`；返回 bool 表示成功与否。每次操作先在候选副本上调用
 `DotMinecraft` 的对应方法，再用 `setInstanceNodes()` 校验并原子保存；保存成功后才
 提交原目录对象的内存关系、刷新界面并发送 `treeChanged`。失败只提示错误，数据和树保持不变。
 禁止重名、目标不存在、实例作为父节点、移动到自身或后代，以及其他非树结构。
-移走集合的最后一个子节点后，原集合仍保留为空集合。
+移走或删除集合的最后一个子节点后，原集合仍保留为空集合。
 
-`DotMinecraft::renameInstanceFolder()`、`moveInstanceNode()` 与 `createInstanceFolder()` 一样，
+`DotMinecraft::renameInstanceFolder()`、`moveInstanceNode()`、`removeEmptyInstanceFolder()` 与 `createInstanceFolder()` 一样，
 只校验并修改内存；调用方可以组合编辑后保存。`setInstanceNodes(candidate)` 则是保存后提交的接口。
 `instanceFolderNames()` 返回排序后的集合名称。
 

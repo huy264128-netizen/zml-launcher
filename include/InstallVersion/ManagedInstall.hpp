@@ -10,7 +10,8 @@ class ManagedInstall final : public QObject {
 public:
     ManagedInstall(GameInstaller &installer, const DotMinecraft &root, VersionSpec required,
                    QObject *receiver);
-    void start();
+    // 为尚未落盘的新实例预留名称。
+    void start(const QString &instanceName = {});
 
 signals:
     void installing(const QString &description);
@@ -31,6 +32,7 @@ private:
     GameInstaller::ManifestType loader = GameInstaller::Vanilla;
     QString loaderVersion;
     QString loaderName;
+    QString reservedName;
     QString name;
     enum class Stage { Manifest, Vanilla, Loader, Done } stage = Stage::Manifest;
 };

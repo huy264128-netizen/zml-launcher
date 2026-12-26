@@ -1,0 +1,228 @@
+"""Offline regression checks for the release boundary. No API calls or Git writes."""
+import hashlib
+import json
+import os
+from pathlib import Path
+import tarfile
+import tempfile
+import unittest
+from unittest.mock import patch
+import xml.etree.ElementTree as ET
+import zipfile
+
+import packages
+import release
+import source
+
+COMMIT = "a" * 40
+VERSION = "0.1.10"
+TAG = "v" + VERSION
+OWNER = release.REPOSITORY.split("/")[0]
+ENV = dict(GITHUB_REPOSITORY=release.REPOSITORY, GITHUB_EVENT_NAME="push",
+           GITHUB_REF_TYPE="tag", GITHUB_REF_PROTECTED="true", ZML_RELEASE_ENABLED="true",
+           GITHUB_ACTOR=OWNER, GITHUB_TRIGGERING_ACTOR=OWNER, GITHUB_REF_NAME=TAG, GITHUB_SHA=COMMIT)
+EVENT = dict(created=True, deleted=False, forced=False)
+
+
+class Rules(unittest.TestCase):
+    def test_only_owner_new_protected_tag(self):
+        self.assertEqual(release.release_identity(ENV, EVENT), (TAG, COMMIT))
+        for key, value in dict(GITHUB_ACTOR="other", GITHUB_TRIGGERING_ACTOR="other",
+                               GITHUB_REPOSITORY="elsewhere/fork", GITHUB_EVENT_NAME="pull_request",
+                               GITHUB_REF_TYPE="branch", GITHUB_REF_PROTECTED="false",
+                               ZML_RELEASE_ENABLED="", GITHUB_SHA="HEAD").items():
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                release.release_identity({**ENV, key: value}, EVENT)
+        for key in EVENT:
+            with self.assertRaises(ValueError):
+                release.release_identity(ENV, {**EVENT, key: not EVENT[key]})
+        for bad in ("v0.0.0", "v00.1.0", "1.2.3", "v1.2", "v1.2.3-rc1", "v1.2.3\nx=y",
+                    "v1.2.3$(id)", "v1.2.1000000000"):
+            with self.subTest(tag=bad), self.assertRaises(ValueError):
+                release.release_identity(dict(ENV, GITHUB_REF_NAME=bad), EVENT)
+
+    def test_tag_must_still_point_to_a_default_branch_commit(self):
+        target = {"object": {"type": "commit", "sha": COMMIT}}
+        repo = {"default_branch": "master"}
+        comparison = {"merge_base_commit": {"sha": COMMIT}}
+        with patch.object(release, "api", side_effect=[
+                {"object": {"type": "tag", "sha": "b" * 40}}, target, repo, comparison]):
+            release.check_ref(TAG, COMMIT)
+        with patch.object(release, "api", return_value=target), self.assertRaises(ValueError):
+            release.check_ref(TAG, "b" * 40)
+        with patch.object(release, "api", side_effect=[target, repo, {"merge_base_commit": {"sha": "c" * 40}}]):
+            with self.assertRaises(ValueError):
+                release.check_ref(TAG, COMMIT)
+
+    def test_version_order_and_existing_draft(self):
+        previous = dict(tag_name="v0.1.9", draft=False, prerelease=False)
+        release.check_versions(TAG, [previous], expect_draft=False)
+        for other in ("0.1.10", "v0.1.10", "v0.2.0", "v1.0.0"):
+            with self.assertRaises(ValueError):
+                release.check_versions(TAG, [dict(previous, tag_name=other)], expect_draft=False)
+        with self.assertRaises(ValueError):
+            release.check_versions(TAG, [dict(previous, tag_name=TAG, draft=True)], expect_draft=False)
+
+    def test_source_scope(self):
+        for name in (*source.REQUIRED, "include/MaoTL/LICENSE", "scripts/ci/smoke-windows.ps1",
+                     "docs/themes/青竹.qss"):
+            self.assertTrue(source.approved(name))
+        for name in (".aws/credentials", "build/windows-sdk/private.hpp", "src/.secret.cpp", "docs/../key.md",
+                     "src/mod.jar", "tests/accounts.json", "scripts/.env", "/src/path.cpp", "src//evil.cpp",
+                     "src/Gui/instance-icons/private.png", "tests/private.h", "packaging/other.spec",
+                     "tests/offline/LauncherScenarios.hpp.rej", "docs/next-wave/03-download-consumers.patch"):
+            self.assertFalse(source.approved(name))
+
+    def test_icon_dependencies_are_in_the_snapshot(self):
+        qrc = ET.parse(source.ROOT / source.ICONS / "instance_icons.qrc")
+        icons = {source.ICONS + entry.text for entry in qrc.iter("file")}
+        self.assertEqual(icons, {name for name in source.REQUIRED if name.endswith(".png")})
+
+    def test_local_snapshot_handles_deletions_without_changing_ci(self):
+        with patch.dict(os.environ, {"GITHUB_ACTIONS": "true"}), self.assertRaisesRegex(ValueError, "CI"):
+            source.source_files(worktree=True)
+        with patch.dict(os.environ, {"GITHUB_ACTIONS": "false"}), \
+                patch.object(source.subprocess, "check_output", side_effect=[
+                    b"src/Main/main.cpp\0src/old.cpp\0tests/local.hpp.orig\0docs/tmp.patch\0",
+                    b"src/old.cpp\0", b""]) as git:
+            self.assertEqual(source.source_files(worktree=True), ["src/Main/main.cpp"])
+            self.assertIn("--others", git.call_args_list[0].args[0])
+            self.assertIn("--exclude-standard", git.call_args_list[0].args[0])
+
+    def test_reproducible_zip_compatible_snapshot(self):
+        with tempfile.TemporaryDirectory() as directory, \
+                patch.object(source, "source_files", return_value=sorted(source.REQUIRED)):
+            first = Path(directory) / "first.tar.gz"
+            second = Path(directory) / "second.tar.gz"
+            for path in (first, second):
+                with patch("sys.argv", ["source.py", str(path)]), patch("builtins.print"):
+                    source.main()
+            self.assertEqual(first.read_bytes(), second.read_bytes())
+            with tarfile.open(first) as archive:
+                archive.extractall(directory, filter="data")
+            with zipfile.ZipFile(Path(directory) / "check.zip", "w") as archive:
+                archive.write(Path(directory) / "zml/LICENSE", "LICENSE")
+
+
+class Bundle(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.directory = Path(temp.name) / "release"
+        self.directory.mkdir()
+        license_text = (packages.ROOT / "LICENSE").read_bytes()
+        checkout = Path(temp.name) / "checkout"
+        (checkout / "cmake").mkdir(parents=True)
+        (checkout / "LICENSE").write_bytes(license_text)
+        self.enterContext(patch.object(packages, "ROOT", checkout))
+        digest = hashlib.sha256(b"test").hexdigest()
+        sdk = json.dumps({"archives": [{"file": "qt.tar.xz", "directory": "qt", "sha256": digest}],
+                          "jni": [{"file": "jni.h", "sha256": digest}]})
+        (checkout / "cmake/windows-dependencies.json").write_text(sdk)
+        (self.directory / "LICENSE").write_bytes(license_text)
+        snapshot = self.directory / f"zml-source-{TAG}.tar.gz"
+        self.enterContext(patch.object(source, "source_files", return_value=source.REQUIRED))
+        with tarfile.open(snapshot, "w:gz") as archive:
+            for name in sorted(source.REQUIRED):
+                archive.add(source.ROOT / name, arcname="zml/" + name)
+        (self.directory / f"zml_{VERSION}_amd64.deb").write_bytes(b"deb")
+        self.native = [f"zml-{VERSION}-1-x86_64.pkg.tar.zst", f"zml-{VERSION}-1.fc44.x86_64.rpm",
+                       f"zml-{VERSION}-1.el10.x86_64.rpm"]
+        for name in self.native:
+            (self.directory / name).write_bytes(name.encode())
+        for folder, exe in packages.PLATFORMS.items():
+            with zipfile.ZipFile(self.directory / (folder + ".zip"), "w") as archive:
+                info = zipfile.ZipInfo(folder + "/" + exe)
+                info.external_attr = 0o100755 << 16
+                archive.writestr(info, "binary")
+                archive.writestr(folder + "/LICENSE", license_text)
+                archive.writestr(folder + "/zml-version.txt", VERSION + "\n")
+                archive.write(snapshot, folder + "/sources/zml-source.tar.gz")
+                archive.writestr(folder + "/Privacy.md", "test")
+                if exe == "zml":
+                    extras = ["INSTALL.txt", "licenses/MaoTL-LICENSE",
+                              *(f"licenses/{name}.txt" for name in packages.LINUX_LIBRARIES)]
+                else:
+                    archive.writestr(folder + "/windows-dependencies.json", sdk)
+                    extras = ["build-info.json", "THIRD-PARTY-NOTICES.txt", "licenses/MaoTL/LICENSE",
+                              "licenses/gcc-runtime/copyright", "licenses/mingw-w64/copyright",
+                              "licenses/qt/LICENSE", "sources/qt.tar.xz", "sources/openjdk-jni/jni.h"]
+                for name in extras:
+                    archive.writestr(folder + "/" + name, "test")
+        packages.seal(self.directory, VERSION, COMMIT)
+
+    def test_native_packages_required_and_bound_to_manifest(self):
+        manifest = json.loads((self.directory / "manifest.json").read_text())
+        for name in self.native:
+            with self.subTest(package=name):
+                path = self.directory / name
+                self.assertIn(name, manifest["targets"])
+                self.assertEqual(manifest["assets"][name]["sha256"], packages.sha256(path))
+                path.unlink()
+                with self.assertRaisesRegex(ValueError, "Missing"):
+                    packages.seal(self.directory, VERSION, COMMIT, verify=True)
+                path.write_bytes(b"changed")
+                with self.assertRaisesRegex(ValueError, "manifest"):
+                    packages.seal(self.directory, VERSION, COMMIT, verify=True)
+                path.write_bytes(name.encode())
+
+    def test_manifest_enforces_commit_bytes_and_allowlist(self):
+        packages.seal(self.directory, VERSION, COMMIT, verify=True)
+        with self.assertRaises(ValueError):
+            packages.seal(self.directory, VERSION, "b" * 40, verify=True)
+        secret = self.directory / ".env"
+        secret.touch()
+        with self.assertRaises(ValueError):
+            packages.seal(self.directory, VERSION, COMMIT, verify=True)
+        secret.unlink()
+        (self.directory / f"zml_{VERSION}_amd64.deb").write_bytes(b"changed")
+        with self.assertRaises(ValueError):
+            packages.seal(self.directory, VERSION, COMMIT, verify=True)
+
+    def test_wrong_version_or_unsafe_zip(self):
+        archive = self.directory / "zml-linux-x64.zip"
+        source_hash = packages.sha256(self.directory / f"zml-source-{TAG}.tar.gz")
+        with self.assertRaises(ValueError):
+            packages.inspect_zip(archive, "0.1.9", source_hash)
+        with zipfile.ZipFile(archive, "a") as package:
+            package.writestr("zml-linux-x64/../data", "x")
+        with self.assertRaises(ValueError):
+            packages.inspect_zip(archive, VERSION, source_hash)
+
+    def test_source_must_match_the_checkout(self):
+        with patch.object(source, "source_files", return_value=source.REQUIRED | {"README.md"}):
+            with self.assertRaises(ValueError):
+                packages.seal(self.directory, VERSION, COMMIT, verify=True)
+        with tarfile.open(self.directory / f"zml-source-{TAG}.tar.gz", "w:gz") as archive:
+            archive.add(source.ROOT / "LICENSE", arcname="zml/src/Main/main.cpp")
+        with self.assertRaisesRegex(ValueError, "differs from checkout"):
+            packages.seal(self.directory, VERSION, COMMIT, verify=True)
+
+    def test_private_file_inside_a_zip_is_rejected(self):
+        with zipfile.ZipFile(self.directory / "zml-windows-x64.zip", "a") as archive:
+            archive.writestr("zml-windows-x64/zml/onlineProfiles.json", "[]")
+        with self.assertRaisesRegex(ValueError, "Unexpected zml-windows-x64 contents"):
+            packages.seal(self.directory, VERSION, COMMIT, verify=True)
+
+    def test_only_publish_after_github_matches_every_asset(self):
+        base = f"https://github.com/{release.REPOSITORY}/releases/"
+        assets = [dict(name=p.name, size=p.stat().st_size, state="uploaded", digest="sha256:" + packages.sha256(p),
+                       browser_download_url=base + f"download/{TAG}/{p.name}") for p in self.directory.iterdir()]
+        draft = dict(tag_name=TAG, id=7, html_url=base + "tag/" + TAG, draft=True, prerelease=False, assets=assets)
+        for tamper in (True, False):
+            current = json.loads(json.dumps(draft))
+            if tamper:
+                current["assets"][0]["digest"] = None
+            with patch("builtins.print"), patch.object(release, "preflight", side_effect=[None, current]), \
+                 patch.object(release.subprocess, "run") as create, \
+                 patch.object(release, "api", return_value=dict(draft, draft=False)) as publish:
+                if tamper:
+                    with self.assertRaises(ValueError):
+                        release.publish(TAG, COMMIT, self.directory)
+                    publish.assert_not_called()
+                else:
+                    release.publish(TAG, COMMIT, self.directory)
+                    publish.assert_called_once()
+                    self.assertIn("draft=false", publish.call_args.args)
+                self.assertIn("--verify-tag", create.call_args.args[0])
+                self.assertIn("--draft", create.call_args.args[0])

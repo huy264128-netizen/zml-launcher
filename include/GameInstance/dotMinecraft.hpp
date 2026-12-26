@@ -49,6 +49,7 @@ public:
                                                                 const QString &parent = {});
   [[nodiscard]] std::expected<void, QString> renameInstanceFolder(const QString &name,
                                                                 const QString &newName);
+  [[nodiscard]] std::expected<void, QString> removeEmptyInstanceFolder(const QString &name);
   [[nodiscard]] std::expected<void, QString> moveInstanceNode(const QString &name,
                                                             const QString &parent = {});
   [[nodiscard]] QStringList instanceFolderNames() const;
@@ -59,7 +60,9 @@ public:
   // 依赖须为匹配的托管版本；版本入口只允许新建，已有独立实例可修改版本要求。
   [[nodiscard]] std::expected<void, QString> storeInstance(const QString &name, const VersionSpec &required,
                                                          bool asVersion, const Version &dependency, bool create,
-                                                         const QString &stagedGame = {});
+                                                         const QString &stagedGame = {},
+                                                         const QJsonObject &packManifest = {},
+                                                         InstanceModLock::Ptr held = {});
   // 未出现在任何父节点下的实例/集合自动位于根目录。返回直接子节点名称。
   [[nodiscard]] QStringList instanceChildren(const QString &parent = {}) const;
   static std::optional<DotMinecraft> open(QDir directory, AppContext &context);

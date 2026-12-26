@@ -16,9 +16,9 @@ ROOT = Path(__file__).resolve().parents[1]
 MANIFEST = ROOT / "cmake/windows-dependencies.json"
 TOOLCHAIN = ROOT / "cmake/toolchains/windows-mingw-x64.cmake"
 SYSTEM_DLLS = set("advapi32 authz bcrypt comdlg32 crypt32 d3d11 d3d12 dnsapi dwmapi dwrite dxgi "
-                  "gdi32 imm32 iphlpapi kernel32 mscms ncrypt netapi32 ntdll ole32 oleaut32 secur32 "
+                  "gdi32 imm32 iphlpapi kernel32 mpr mscms ncrypt netapi32 ntdll ole32 oleaut32 secur32 "
                   "setupapi shcore shell32 shlwapi user32 userenv uxtheme version winhttp winmm "
-                  "ws2_32 wtsapi32 ucrtbase msvcrt".split())
+                  "ws2_32 wtsapi32 ucrtbase msvcrt xmllite".split())
 
 
 def digest(path):
@@ -29,13 +29,15 @@ def digest(path):
 def download(entry, directory):
     path = directory / entry["file"]
     path.parent.mkdir(parents=True, exist_ok=True)
+    if path.is_symlink() or not path.resolve().is_relative_to(directory.resolve()):
+        raise RuntimeError(f"Unexpected dependency path: {path}")
     if path.exists():
         if digest(path) != entry["sha256"]:
             raise RuntimeError(f"Checksum mismatch: {path}; remove this cache file and retry")
         return path
     temporary = path.with_name(path.name + ".part")
     print(f"Download {entry['file']}", flush=True)
-    subprocess.run(["curl", "--fail", "--location", "--retry", "3", "--connect-timeout", "20",
+    subprocess.run(["curl", "--fail", "--location", "--proto", "=https", "--retry", "3", "--connect-timeout", "20",
                     "--max-time", "600", "--output", str(temporary), entry["url"]], check=True)
     if digest(temporary) != entry["sha256"]:
         raise RuntimeError(f"Checksum mismatch: {temporary}")
@@ -72,8 +74,21 @@ class Build:
         self.run(name + "-build", ["cmake", "--build", build, "--parallel", self.args.jobs])
         self.run(name + "-install", ["cmake", "--install", build])
 
-    def build_sdk(self):
-        host = self.args.qt_host_path
+    def prepare_host(self):
+        # Match Qt's Linux installer layout. Never restore extracted tools from CI caches.
+        host = self.sdk / "qt-host"
+        if host.exists():
+            raise RuntimeError(f"{host} already exists, pass it to --qt-host-path or use a fresh --sdk-dir")
+        with tempfile.TemporaryDirectory(dir=self.sdk, prefix="host-") as temporary:
+            for entry in self.manifest["host"]:
+                package = download(entry, self.sdk / "downloads")
+                self.run(entry["file"] + "-extract", ["bsdtar", "-xf", package, "-C",
+                         Path(temporary) / entry["directory"]])
+            self.check_host(Path(temporary))
+            Path(temporary).rename(host)
+        print(f"Qt host tools: {host}")
+
+    def check_host(self, host):
         qtpaths = next((path for path in [host / "bin/qtpaths", host / "lib/qt6/bin/qtpaths",
                                          host / "bin/qtpaths6"] if path.is_file()), None)
         if qtpaths is None:
@@ -81,6 +96,10 @@ class Build:
         version = subprocess.check_output([str(qtpaths), "--qt-version"], text=True).strip()
         if version != self.manifest["qt_version"]:
             raise RuntimeError(f"Host Qt must be {self.manifest['qt_version']}; found {version}")
+        return version
+
+    def build_sdk(self):
+        version = self.check_host(self.args.qt_host_path)
         sources = self.sdk / "sources"
         sources.mkdir(exist_ok=True)
         for entry in self.manifest["archives"]:
@@ -101,7 +120,8 @@ class Build:
             "-DFEATURE_sql=OFF", "-DFEATURE_printsupport=OFF", "-DFEATURE_testlib=OFF"])
         self.dependency("qtnetworkauth", "qtnetworkauth-everywhere-src-" + version,
                         [f"-DQT_HOST_PATH={self.args.qt_host_path}", "-DQT_BUILD_TESTS=OFF", "-DQT_BUILD_EXAMPLES=OFF"])
-        self.dependency("qtkeychain", "qtkeychain-0.18.0", ["-DBUILD_TRANSLATIONS=OFF",
+        self.dependency("qtkeychain", "qtkeychain-0.18.0", [f"-DQT_HOST_PATH={self.args.qt_host_path}",
+                        "-DBUILD_TRANSLATIONS=OFF",
                         "-DBUILD_TESTING=OFF", "-DBUILD_TEST_APPLICATION=OFF", "-DBUILD_QTQUICK_DEMO=OFF"])
         self.dependency("zlib", "zlib-1.4", ["-DZLIB_BUILD_SHARED=OFF", "-DZLIB_BUILD_TESTING=OFF"])
         # zlib 1.4 names its MinGW static archive libzs.a; FindZLIB and zlib.pc use libz.a.
@@ -115,6 +135,7 @@ class Build:
     def build_app(self):
         self.run("zml-configure", ["cmake", "-S", ROOT, "-B", self.app, *self.common,
                  f"-DQT_HOST_PATH={self.args.qt_host_path}", f"-DZML_TARGET_JAVA_HOME={self.sdk / 'jni'}",
+                 f"-DZML_RELEASE_VERSION={self.args.release_version}",
                  "-DZML_STATIC_MINGW_RUNTIME=ON", "-DZML_STATIC_LIBARCHIVE=ON"])
         self.run("zml-build", ["cmake", "--build", self.app, "--parallel", self.args.jobs])
 
@@ -123,6 +144,9 @@ class Build:
         if not exe.is_file():
             raise RuntimeError(f"Executable missing: {exe}")
         pe = subprocess.check_output(["x86_64-w64-mingw32-objdump", "-p", str(exe)], text=True)
+        if ("file format pei-x86-64" not in pe or not re.search(r"^Subsystem\s+00000002\b", pe, re.M)
+                or not re.search(r"^Magic\s+020b\b", pe, re.M)):
+            raise RuntimeError("Expected a PE32+ x64 Windows GUI application")
         if "NvOptimusEnablement" not in pe:
             raise RuntimeError("NvOptimusEnablement missing from PE export table")
         imports = re.findall(r"DLL Name:\s*(\S+)", pe)
@@ -137,6 +161,11 @@ class Build:
 
     def write_package(self, out, exe, imports):
         shutil.copy2(exe, out / "zml.exe")
+        marker = self.app / "zml-version.txt"
+        version = marker.read_text(encoding="ascii").strip() if marker.is_file() else ""
+        if not re.fullmatch(r"(?:0|[1-9][0-9]{0,8})(?:\.(?:0|[1-9][0-9]{0,8})){2}", version):
+            raise RuntimeError("Invalid launcher version marker, rebuild the app before packaging")
+        (out / "zml-version.txt").write_text(version + "\n", encoding="ascii")
         shutil.copy2(ROOT / "LICENSE", out / "LICENSE")
         shutil.copy2(ROOT / "docs/Privacy.md", out / "Privacy.md")
         shutil.copy2(MANIFEST, out / MANIFEST.name)
@@ -157,45 +186,55 @@ class Build:
         for entry in self.manifest["archives"]:
             archive = download(entry, self.sdk / "downloads")
             shutil.copy2(archive, sources / entry["file"])
-            source = self.sdk / "sources" / entry["directory"]
-            # Keep license texts accessible without unpacking the source archives.
-            if (source / "LICENSES").is_dir():
-                shutil.copytree(source / "LICENSES", out / "licenses" / entry["directory"], dirs_exist_ok=True)
-            for name in ["COPYING", "LICENSE"]:
-                if (source / name).is_file():
-                    destination = out / "licenses" / entry["directory"] / name
+            # Read only license files from the verified archive, never from an old SDK tree.
+            found = False
+            with tarfile.open(archive) as package:
+                for item in package:
+                    path = Path(item.name)
+                    if (not item.isfile() or path.parts[0] != entry["directory"]
+                            or not re.fullmatch(r"(COPYING|LICENSE|LICENSES/[\w.+-]+\.txt)",
+                                                path.relative_to(entry["directory"]).as_posix())):
+                        continue
+                    destination = out / "licenses" / path
                     destination.parent.mkdir(parents=True, exist_ok=True)
-                    shutil.copy2(source / name, destination)
-        for package in ["mingw-w64-crt", "mingw-w64-winpthreads", "libgcc", "libstdc++"]:
-            license_dir = Path("/usr/share/licenses") / package
-            if license_dir.is_dir():
-                shutil.copytree(license_dir, out / "licenses" / package, dirs_exist_ok=True)
+                    destination.write_bytes(package.extractfile(item).read())
+                    found = True
+            if not found:
+                raise RuntimeError(f"No license found in {archive}")
+        for component, names in {
+            "mingw-w64": ["doc/mingw-w64-common/copyright", "licenses/mingw-w64-crt/COPYING.MinGW-w64.txt",
+                          "licenses/mingw-w64-crt/COPYING.MinGW-w64-runtime.txt"],
+            "gcc-runtime": ["doc/gcc-mingw-w64-base/copyright", "licenses/libgcc/RUNTIME.LIBRARY.EXCEPTION"],
+            "MaoTL": [ROOT / "include/MaoTL/LICENSE"],
+        }.items():
+            directory = out / "licenses" / component
+            directory.mkdir(parents=True)
+            for name in names:
+                path = Path("/usr/share") / name
+                if path.is_file():
+                    shutil.copyfile(path, directory / path.name)
+            if not any(directory.iterdir()):
+                raise RuntimeError(f"License text unavailable for {component}")
         for entry in self.manifest["jni"]:
             header = download(entry, self.sdk / "jni")
             destination = sources / "openjdk-jni" / entry["file"]
             destination.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(header, destination)
-        with tarfile.open(sources / "zml-source.tar.gz", "w:gz") as archive:
-            for name in ["src", "include", "cmake", "scripts", "docs", "tests", "CMakeLists.txt", "README.md", "LICENSE"]:
-                root = ROOT / name
-                for path in sorted(root.rglob("*")) if root.is_dir() else [root]:
-                    relative = path.relative_to(ROOT)
-                    if path.is_symlink():
-                        raise RuntimeError(f"Unexpected source symlink: {relative}")
-                    if path.is_dir():
-                        continue
-                    if (path.name not in {"CMakeLists.txt", "LICENSE"}
-                            and path != MANIFEST
-                            and path.suffix not in {".cpp", ".hpp", ".java", ".cmake", ".py", ".md", ".ui"}):
-                        raise RuntimeError(f"Review unexpected source file before packaging: {relative}")
-                    archive.add(path, arcname="zml/" + relative.as_posix(), recursive=False)
+        source = sources / "zml-source.tar.gz"
+        if self.args.source_archive:
+            subprocess.run([sys.executable, ROOT / "scripts/ci/source.py", "--verify",
+                            self.args.source_archive], check=True)
+            shutil.copyfile(self.args.source_archive, source)
+        else:
+            subprocess.run([sys.executable, ROOT / "scripts/ci/source.py", source], check=True)
         (out / "build-info.json").write_text(json.dumps({
             "compiler": subprocess.check_output(["x86_64-w64-mingw32-g++", "--version"], text=True).splitlines()[0],
             "imports": imports, "exe_sha256": digest(exe),
-            "build_command": "python3 scripts/build-windows.py --jobs 4"}, indent=2) + "\n")
+            "build_command": f"python3 scripts/build-windows.py --jobs 4 --release-version {version}"}, indent=2) + "\n")
         destination = self.app / "zml-windows-x64.zip"
         temporary = destination.with_suffix(".zip.part")
-        with zipfile.ZipFile(temporary, "w", zipfile.ZIP_DEFLATED) as archive:
+        # Source snapshots can carry the Unix epoch. ZIP dates begin in 1980.
+        with zipfile.ZipFile(temporary, "w", zipfile.ZIP_DEFLATED, strict_timestamps=False) as archive:
             for path in sorted(out.rglob("*")):
                 if path.is_file():
                     archive.write(path, "zml-windows-x64/" + path.relative_to(out).as_posix())
@@ -205,10 +244,12 @@ class Build:
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--stage", choices=["all", "sdk", "app", "package"], default="all")
+    parser.add_argument("--stage", choices=["all", "host", "sdk", "app", "package"], default="all")
     parser.add_argument("--sdk-dir", type=Path, default=ROOT / "build/windows-sdk")
     parser.add_argument("--build-dir", type=Path, default=ROOT / "build/windows-x64")
     parser.add_argument("--qt-host-path", type=Path, default=Path("/usr"))
+    parser.add_argument("--source-archive", type=Path, help="exact source snapshot used by this build")
+    parser.add_argument("--release-version", default="0.0.0", help="stable major.minor.patch for the app build")
     parser.add_argument("--jobs", type=int, default=4)
     args = parser.parse_args()
     if sys.version_info < (3, 12) or args.jobs < 1:
@@ -216,7 +257,12 @@ def main():
     for tool in ["cmake", "ninja", "curl", "javac", "x86_64-w64-mingw32-g++", "x86_64-w64-mingw32-objdump"]:
         if not shutil.which(tool):
             parser.error(f"Required program missing: {tool}")
+    args.qt_host_path = args.qt_host_path.resolve()
     build = Build(args)
+    if args.stage == "host":
+        if not shutil.which("bsdtar"):
+            parser.error("Required program missing: bsdtar (libarchive-tools)")
+        build.prepare_host()
     if args.stage in ("all", "sdk"):
         build.build_sdk()
     if args.stage in ("all", "app"):

@@ -19,7 +19,7 @@ struct VersionSpec {
   QString riftVersion;
   QString cleanroomLoaderVersion;
   QString neoforgeVersion;
-  bool managed = false; // 托管标志；还需 [Managed] 目录名前缀才能供独立实例引用
+  bool managed = false; // 托管标志，与目录名无关
   QString quiltVersion;
   bool operator==(const VersionSpec &) const;
   friend size_t qHash(const VersionSpec &v, size_t seed);

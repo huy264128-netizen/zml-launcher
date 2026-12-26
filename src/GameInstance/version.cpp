@@ -379,7 +379,7 @@ QString Version::id() const { return data ? data->id : QString{}; }
 QString Version::mainClassName() const { return data ? data->mainClass : QString{}; }
 int Version::requiredJavaMajorVersion() const { return data ? data->javaMajorVersion : 0; }
 bool Version::canUseForIndependentInstance() const {
-    return isLoaded() && IsManaged && spec.managed && directory.dirName().startsWith("[Managed]");
+    return isLoaded() && IsManaged && spec.managed;
 }
 
 QJsonObject Version::resolvedJson() const {

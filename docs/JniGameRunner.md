@@ -3,7 +3,7 @@
 启动器的 `launchMode = "jni"` 通过 `JniProcessGameRunner` 每次运行同一可执行文件
 `zml --jni-worker`，工作目录为实例目录。宿主只初始化 QCoreApplication 和 JniRuntime，
 不创建主窗口，不读取账号配置，也不调用 java 可执行程序。每个宿主只创建一次 JVM。
-关闭游戏后可直接再次启动。多个 Runner 可并行运行，首页仍一次管理一个游戏。
+关闭游戏后可直接再次启动。首页可同时管理[多个实例的运行会话](next-wave/04-run-sessions.md)，每个实例一次只运行一个会话。
 
 ## 父子进程通信
 
@@ -25,7 +25,8 @@
 原生 stdout 重定向到 stderr。父进程将 stderr 作为独立日志流处理。启动参数可能
 含访问令牌，不应写入命令行或日志。
 
-父进程先发送一次 Launch，保持写端打开。Stop 或父端断开均请求中断游戏线程组。
+父进程先发送一次 Launch，保持写端打开。宿主在创建 JVM 前先检查控制管道，
+若已收到完整的 Stop，直接返回退出码 -1。启动后收到 Stop 或父端断开时请求中断游戏线程组。
 发出停止请求 3 秒后仍未退出，父进程强制结束宿主。销毁 Runner 会直接结束宿主，
 未保存的游戏进度可能丢失。父进程仅在宿主正常退出、进程退出码为零且完整收到
 合法的响应流和唯一末包 Exit 时采纳游戏退出码，否则返回 -1。
@@ -147,7 +148,7 @@ Runner 析构同样只提出停止请求，不阻塞 GUI；工作线程仅使用
 [Runtime 的 JVM 终止说明](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/Runtime.html)。
 Linux Minecraft 26.3 已通过内嵌 JVM 完成音频/纹理初始化，并通过关闭游戏窗口正常返回退出码 0，宿主测试进程继续运行。
 该客户端此次关闭没有调用退出保护；显式 exit/halt 的保护由独立 Java 测试覆盖。
-进入世界、Optimus、窗口输入及 Windows 实机行为仍待验证。
+2026-12-25 在 Linux 上用[已保存的微软账号](OfflineLaunch.md#真实账号验证)和 Java 26 通过 JNI 独立宿主进入原版 26.3 单人世界，验证了键鼠操作、JVM 指标、线程快照、保存与正常退出。使用的是虚拟桌面和软件渲染，Optimus 及 Windows 实机行为仍待验证。
 
 ## Windows 独显偏好
 

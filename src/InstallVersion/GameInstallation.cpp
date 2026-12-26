@@ -5,6 +5,7 @@
 #include "GameInstance/dotMinecraft.hpp"
 #include "ForgeInstaller_p.hpp"
 #include "LegacyLoaders_p.hpp"
+#include <QCoreApplication>
 #include <QRegularExpression>
 #include <QDirIterator>
 
@@ -249,6 +250,7 @@ Result<InstallationCheck> GameInstaller::checkInstallation(const QDir &root, con
 
 // 下载管理器持有操作，确保安装器提前销毁或失败后，在途下载仍有有效的临时目录。
 class GameInstallOperation final : public QObject {
+  Q_DECLARE_TR_FUNCTIONS(GameInstallOperation)
 public:
     GameInstallOperation(GameInstaller &owner, const DotMinecraft &minecraft,
                          const QString &name, bool managed)
@@ -503,6 +505,12 @@ private:
         *cancelled = true;
         queue.clear();
         const QPointer<GameInstallOperation> guard(this);
+        // 只撤销本次安装还在写暂存目录的传输。同步取消可能重入 inspect。
+        const auto snapshot = transfers.values();
+        for (const auto &transfer : snapshot) {
+            if (manager && !transfer->verifying) manager->cancelTask(transfer->task);
+            if (!guard) return;
+        }
         if (owner) {
             if (owner->activeInstallation == this) owner->activeInstallation.clear();
             emit owner->installationFailed(name, error);
@@ -575,12 +583,26 @@ private:
             if (stage == Stage::LoaderChecksum || stage == Stage::LoaderArchive)
                 for (const auto &alternate : loaderAlternates)
                     urls.append(alternate + (stage == Stage::LoaderChecksum ? ".sha1" : ""));
-            transfer->task = manager->download(urls, directory, fileName);
+            // 登记会同步发出 taskAdded，接收方可能立即关闭安装器。
+            // 保持工作区和安装锁直到拿到任务身份，并只撤销本次创建的任务。
+            ++workers;
+            transfer->task = manager->downloadFor(DownloadTask::Category::Game, urls, directory,
+                                                  fileName, name + " · " + fileName);
             if (!guard) return;
-            if (!transfer->task) { failure(QStringLiteral("DownloadManager did not create an installation task")); return; }
+            --workers;
+            if (!transfer->task) {
+                if (reported) cleanup();
+                else failure(QStringLiteral("DownloadManager did not create an installation task"));
+                return;
+            }
             transfer->activity.start();
             transfers.insert(transfer->task.data(), transfer);
             timer.start();
+            if (reported) {
+                if (manager) manager->cancelTask(transfer->task);
+                if (guard) inspect(transfer);
+                return;
+            }
             if (owner) emit owner->installationTaskAdded(name, transfer->task);
             if (!guard) return;
             inspect(transfer); // 支持 download() 返回之前已经完成的后端。
@@ -617,14 +639,16 @@ private:
         }
         if (state == DownloadTask::State::Failed || state == DownloadTask::State::Removed) {
             transfers.remove(transfer->task.data());
-            if (loaderType == GameInstaller::Rift && transfer->file.url.host() == "www.dimdev.org")
+            if (state == DownloadTask::State::Removed)
+                failure(tr("已取消安装下载。"));
+            else if (loaderType == GameInstaller::Rift && transfer->file.url.host() == "www.dimdev.org")
                 failure(tr("Rift 历史依赖下载失败。请从可信的同版本安装中恢复此文件后重试。\n%1\n%2")
                         .arg(transfer->file.path, transfer->task->error()));
             else failure(QStringLiteral("Download failed: %1: %2").arg(transfer->file.path, transfer->task->error()));
             return;
         }
         if (state != DownloadTask::State::Complete) {
-            if (transfer->bytes != transfer->task->completedBytes() || state == DownloadTask::State::Paused) {
+            if (transfer->bytes != transfer->task->completedBytes() || transfer->task->excludesStallTimeout()) {
                 transfer->bytes = transfer->task->completedBytes();
                 transfer->activity.restart();
             } else if (transfer->activity.elapsed() > stallTimeoutMs) {
@@ -982,7 +1006,7 @@ private:
 };
 
 void GameInstaller::downloadModpack(const DotMinecraft &minecraft, std::shared_ptr<Modpack> pack) {
-    const QString id = QStringLiteral("Modrinth");
+    const QString id = pack && pack->updateManifest.value("source") == "curseforge" ? "CurseForge" : "Modrinth";
     if (!pack || isInstalling()) {
         QTimer::singleShot(0, this, [this, id] { emit installationFailed(id, tr("整合包无效或安装器忙。")); });
         return;

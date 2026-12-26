@@ -2,6 +2,7 @@
 #include "AppContext/ConfigManager.hpp"
 #include "StorageOAuth_p.hpp"
 
+#include <QTimer>
 #include <algorithm>
 
 namespace zml::storage {
@@ -77,6 +78,7 @@ void StorageManager::stopNetwork() {
 void StorageManager::complete(const QUuid &id, QString error) {
     const auto completedId = id;
     activeId = QUuid{};
+    checkingForSync = false;
     stopNetwork();
     changeState(readError.isEmpty() ? State::Ready : State::LoadError);
     emit finished(completedId, error);
@@ -90,6 +92,7 @@ bool StorageManager::reload() {
 
 void StorageManager::read(const QUuid &id, const QString &writeError) {
     reports.clear();
+    syncTokens.clear();
     changeState(State::Loading);
     staging.clear();
     config->readAsync([this, id, writeError](bool ok, const QString &message) {
@@ -116,6 +119,7 @@ void StorageManager::read(const QUuid &id, const QString &writeError) {
 
 void StorageManager::commit(const QUuid &id, QList<StorageAccount> next, std::function<void()> afterSave) {
     reports.remove(id);
+    syncTokens.remove(id);
     changeState(State::Saving);
     staging = std::move(next);
     config->writeAsync([this, id, afterSave = std::move(afterSave)](bool ok, const QString &error) {
@@ -173,9 +177,11 @@ bool StorageManager::remove(const QUuid &id) {
     return true;
 }
 
-bool StorageManager::check(const QUuid &id) {
+bool StorageManager::check(const QUuid &id, bool forSync) {
     if (current != State::Ready) return false;
+    checkingForSync = forSync;
     reports.remove(id);
+    syncTokens.remove(id);
     const auto it = findAccount(stored, id);
     if (it == stored.cend()) complete(id, tr("指定的存储账号不存在。"));
     else if (const auto valid = it->validate(); !valid) complete(id, valid.error());
@@ -187,6 +193,7 @@ bool StorageManager::check(const QUuid &id) {
 void StorageManager::authenticate(StorageAccount account, bool interactive) {
     activeId = account.uuid;
     reports.remove(activeId);
+    syncTokens.remove(activeId);
     auto *session = network = new QNetworkAccessManager(this);
     auto *auth = new StorageOAuth(*session, session);
     changeState(State::Authorizing);
@@ -223,10 +230,17 @@ void StorageManager::probe(StorageAccount account, AccessGrant access) {
     auto *probe = new StorageProbe(*session, session);
     changeState(State::Checking);
     if (session != network) return;
-    probe->start(std::move(account), std::move(access), [this, session](StorageProbe::Result report) {
+    const auto token = checkingForSync ? access.token : QByteArray{};
+    probe->start(std::move(account), std::move(access), [this, session, token](StorageProbe::Result report) {
         if (session != network) return;
         if (!report) return complete(activeId, report.error());
         reports.insert(report->accountId, *report);
+        if (!token.isEmpty()) {
+            syncTokens.insert(report->accountId, token);
+            QTimer::singleShot(std::chrono::minutes(5), this, [this, id = report->accountId, check = report->checkId] {
+                if (reports.value(id).checkId == check) syncTokens.remove(id);
+            });
+        }
         complete(activeId);
     });
 }

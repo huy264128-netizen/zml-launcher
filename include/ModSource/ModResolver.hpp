@@ -40,12 +40,35 @@ struct ModRemoval {
   InstalledModRecord snapshot;
 };
 
+// 界面只需发布标识和显示版本。实际文件和依赖始终由解析器重新确定。
+struct ModProjectOptions {
+  struct Version {
+    QString id;
+    QString label;
+  };
+  ModSummary project;
+  QList<Version> versions;
+  QSet<QString> optionalKeys;
+  bool required = false;
+};
+
+struct ModInstallChoices {
+  QSet<QString> optional;
+  QHash<QString, QString> versions; // 来源:项目 → 发布 ID
+  bool operator==(const ModInstallChoices &) const = default;
+};
+
+inline QString modProjectKey(const ModRef &ref) {
+  return ref.sourceId + ':' + ref.projectId;
+}
+
 struct ModInstallPlan {
   QList<PlannedMod> files;
   QList<SkippedMod> skipped;
   QList<ModRemoval> removals;
   QHash<QString, QString> optionalProjects;
   QStringList unresolved;
+  QHash<QString, ModProjectOptions> options;
 };
 
 using ModInfoLookup =
@@ -58,4 +81,5 @@ using ModInfoLookup =
 resolveMods(const ModRef &root, const ModFilter &filter, const QDir &target,
             const ModHashIndex &index, const QSet<QString> &selectedOptional,
             const ModInfoLookup &lookup,
-            const InstanceModIndex &installedMods = {});
+            const InstanceModIndex &installedMods = {},
+            const QHash<QString, QString> &selectedVersions = {});

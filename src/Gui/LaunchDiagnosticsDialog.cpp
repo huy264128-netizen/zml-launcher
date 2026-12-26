@@ -42,7 +42,7 @@ QString describeJava(const AppContext &context, const Version &version, const La
     const auto mode = LaunchModes::parse(input.mode);
     if (!mode) return QObject::tr("请选择有效的运行方式。");
     const int required = std::max(8, version.requiredJavaMajorVersion());
-    if (context.settings.useGraalVM)
+    if (input.useGraalVM)
         return QObject::tr("GraalVM 已开启。启动时自动校验镜像，仅在构建时需要 GraalVM（Java %1+）及 Native Image 工具链。").arg(required);
     std::optional<jvmInfo> selected;
     if (input.javaHome.isEmpty()) {
@@ -58,7 +58,7 @@ QString describeJava(const AppContext &context, const Version &version, const La
         if (selected) selected = JvmScanner::selectBest({*selected}, required, context.cpuArch);
     }
     if (!selected)
-        return QObject::tr("未找到可用的 Java %1+（%2）。请在全局设置中添加，或检查实例指定的路径。")
+        return QObject::tr("未找到可用的 Java %1+（%2）。请在启动设置中点击“安装或更新”，或检查实例指定的路径。")
             .arg(required).arg(context.cpuArch);
     const auto arch = JvmScanner::readOsArch(selected->path);
     return QObject::tr("%1 · %2 · 要求 %3+\n%4").arg(selected->version, arch.isEmpty() ? QObject::tr("架构未知") : arch)
@@ -66,13 +66,11 @@ QString describeJava(const AppContext &context, const Version &version, const La
 }
 }
 
-LaunchDiagnosticsDialog::LaunchDiagnosticsDialog(const AppContext &context, const Instance *instance,
-                                                   const Input &input, QWidget *parent) : QDialog(parent) {
-    setObjectName("launchDiagnosticsDialog");
-    setWindowTitle(tr("启动诊断"));
-    resize(660, 510);
+LaunchDiagnosticsDialog::LaunchDiagnosticsDialog(const AppContext &context, QWidget *parent)
+    : QWidget(parent), context(context) {
+    setObjectName("launchDiagnosticsPage");
     auto *layout = new QVBoxLayout(this);
-    layout->setContentsMargins(18, 18, 18, 18);
+    layout->setContentsMargins(12, 10, 12, 10);
     auto *hint = new QLabel(tr("本地检查不会上传日志。文件校验按版本清单进行，不检查存档或个人模组。"), this);
     hint->setWordWrap(true);
     layout->addWidget(hint);
@@ -90,15 +88,31 @@ LaunchDiagnosticsDialog::LaunchDiagnosticsDialog(const AppContext &context, cons
     repair->setEnabled(false);
     buttons->addWidget(repair);
     buttons->addStretch();
-    auto *close = new QPushButton(tr("关闭"), this);
-    buttons->addWidget(close);
-    connect(close, &QPushButton::clicked, this, &QDialog::reject);
+    auto *refresh = new QPushButton(tr("刷新诊断"), this);
+    refresh->setObjectName("refreshDiagnostics");
+    buttons->addWidget(refresh);
+    connect(refresh, &QPushButton::clicked, this, &LaunchDiagnosticsDialog::refreshRequested);
     connect(check, &QPushButton::clicked, this, &LaunchDiagnosticsDialog::inspect);
     connect(repair, &QPushButton::clicked, this, [this] {
+        if (!version) return;
         if (QMessageBox::question(this, tr("确认修复"),
             tr("将按本地版本清单下载并替换缺失或校验不符的客户端、共享依赖和资源。请确认版本来源可信，并已备份手动修改的文件。继续吗？"),
-            QMessageBox::Yes | QMessageBox::No, QMessageBox::No) == QMessageBox::Yes) accept();
+            QMessageBox::Yes | QMessageBox::No, QMessageBox::No) == QMessageBox::Yes) {
+            emit repairRequested(version);
+        }
     });
+    check->setEnabled(false);
+}
+
+LaunchDiagnosticsDialog::~LaunchDiagnosticsDialog() { *cancelled = true; }
+
+void LaunchDiagnosticsDialog::setReport(const Instance *instance, const Input &input) {
+    *cancelled = true;
+    cancelled = std::make_shared<std::atomic_bool>(false);
+    ++generation;
+    root = QDir();
+    version.reset();
+    repair->setEnabled(false);
 
     QStringList lines;
     if (!instance) lines << tr("请先在首页双击选择实例。");
@@ -111,7 +125,7 @@ LaunchDiagnosticsDialog::LaunchDiagnosticsDialog(const AppContext &context, cons
                   << tr("Java    %1").arg(describeJava(context, *version, input));
         } else if (instance->versionError)
             lines << tr("版本读取失败，请检查 JSON 及父版本。\n%1").arg(instance->versionError->path);
-        else lines << tr("尚未关联版本。请在实例管理中安装，或由启动流程补装。");
+        else lines << tr("尚未关联版本。请在首页「基本设置」中安装，或在启动游戏时自动安装。");
         try {
             lines << tr("JVM 参数    %1 个自定义参数组").arg(instance->getJvmArgs().toArgs().size());
         } catch (const std::invalid_argument &) {
@@ -130,17 +144,18 @@ LaunchDiagnosticsDialog::LaunchDiagnosticsDialog(const AppContext &context, cons
     check->setEnabled(version && !input.busy);
 }
 
-LaunchDiagnosticsDialog::~LaunchDiagnosticsDialog() { *cancelled = true; }
-
 void LaunchDiagnosticsDialog::inspect() {
+    if (!version) return;
     check->setEnabled(false);
     repair->setEnabled(false);
     report->setPlainText(summary + tr("\n\n正在校验客户端、依赖和资源…"));
     using Result = std::expected<InstallationCheck, QString>;
+    const auto token = generation;
     auto *watcher = new QFutureWatcher<Result>(this);
-    connect(watcher, &QFutureWatcherBase::finished, this, [this, watcher] {
+    connect(watcher, &QFutureWatcherBase::finished, this, [this, watcher, token] {
         const auto result = watcher->result();
         watcher->deleteLater();
+        if (token != generation) return;
         check->setEnabled(true);
         QStringList lines;
         if (!result) lines << tr("校验失败。%1").arg(result.error());

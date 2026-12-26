@@ -40,7 +40,44 @@ list(APPEND ZML_SOURCES ${PLATFORM_SOURCES})
 
 # Keep configuration usable while the source tree is still being created.
 if(ZML_SOURCES)
-  qt_add_executable(zml ${ZML_SOURCES})
+  qt_add_executable(zml ${ZML_SOURCES} src/Gui/instance-icons/instance_icons.qrc)
+  set(ZML_EN_TS "${CMAKE_CURRENT_SOURCE_DIR}/translations/zml_en.ts")
+  if(CMAKE_CROSSCOMPILING)
+    # The static Windows SDK has Qt Base but no target LinguistTools package.
+    find_program(ZML_LRELEASE NAMES lrelease6 lrelease
+        HINTS "${QT_HOST_PATH}/bin" "${QT_HOST_PATH}/lib/qt6/bin" /usr/lib/qt6/bin
+        REQUIRED NO_CMAKE_FIND_ROOT_PATH)
+    set(ZML_EN_QM "${CMAKE_CURRENT_BINARY_DIR}/zml_en.qm")
+    add_custom_command(OUTPUT "${ZML_EN_QM}"
+        COMMAND "${ZML_LRELEASE}" -nounfinished "${ZML_EN_TS}" -qm "${ZML_EN_QM}"
+        DEPENDS "${ZML_EN_TS}" VERBATIM)
+    qt_add_resources(zml translations PREFIX "/i18n"
+        BASE "${CMAKE_CURRENT_BINARY_DIR}" FILES "${ZML_EN_QM}")
+  else()
+    find_package(Qt6 6.9 REQUIRED COMPONENTS LinguistTools)
+    # Always extract both platforms and the private headers, including inline views.
+    file(GLOB ZML_TRANSLATION_SOURCES CONFIGURE_DEPENDS
+        "src/*/*.hpp" "src/*/linux/*.cpp" "src/*/win/*.cpp")
+    qt_add_translations(TARGETS zml SOURCE_TARGETS zml
+        TS_FILES "${ZML_EN_TS}" SOURCES ${ZML_TRANSLATION_SOURCES}
+        RESOURCE_PREFIX "/i18n"
+        LUPDATE_OPTIONS -source-language zh_CN -locations none -no-obsolete
+        LRELEASE_OPTIONS -nounfinished)
+  endif()
+  set(ZML_RELEASE_VERSION "0.0.0" CACHE STRING "Stable version without v, or 0.0.0 for development builds")
+  if(NOT ZML_RELEASE_VERSION MATCHES "^(0|[1-9][0-9]*)[.](0|[1-9][0-9]*)[.](0|[1-9][0-9]*)$")
+    message(FATAL_ERROR "ZML_RELEASE_VERSION must be a numeric major.minor.patch version")
+  elseif(CMAKE_MATCH_1 GREATER 999999999 OR CMAKE_MATCH_2 GREATER 999999999 OR CMAKE_MATCH_3 GREATER 999999999)
+    message(FATAL_ERROR "Each ZML_RELEASE_VERSION component may have up to nine digits")
+  endif()
+  set_property(SOURCE src/Update/LauncherUpdater.cpp APPEND PROPERTY COMPILE_DEFINITIONS
+        "ZML_RELEASE_VERSION=\"${ZML_RELEASE_VERSION}\"")
+  # Only publish the version marker after a successful link, so reconfiguring alone
+  # cannot label an old executable with a new version during a package-only run.
+  file(GENERATE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/zml-version.pending" CONTENT "${ZML_RELEASE_VERSION}\n")
+  add_custom_command(TARGET zml POST_BUILD
+      COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${CMAKE_CURRENT_BINARY_DIR}/zml-version.pending"
+              "$<TARGET_FILE_DIR:zml>/zml-version.txt" VERBATIM)
   if(WIN32)
     set_target_properties(zml PROPERTIES WIN32_EXECUTABLE TRUE)
     target_compile_definitions(zml PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX
@@ -71,7 +108,8 @@ if(ZML_SOURCES)
     target_compile_definitions(zml PRIVATE LIBARCHIVE_STATIC)
     target_link_libraries(zml PRIVATE ZLIB::ZLIB)
     if(WIN32)
-      target_link_libraries(zml PRIVATE bcrypt)
+      # Static LibArchive's writer table can also reference the system XmlLite API.
+      target_link_libraries(zml PRIVATE bcrypt xmllite)
     endif()
   endif()
   if(WIN32 AND MINGW)
@@ -83,4 +121,5 @@ if(ZML_SOURCES)
   include(GNUInstallDirs)
   install(TARGETS zml RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}")
   install(FILES LICENSE DESTINATION "${CMAKE_INSTALL_DATADIR}/zml")
+  install(FILES include/MaoTL/LICENSE DESTINATION "${CMAKE_INSTALL_DATADIR}/zml" RENAME MaoTL-LICENSE)
 endif()

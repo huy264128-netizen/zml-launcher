@@ -1,5 +1,4 @@
 #include "CloudStorage/StorageManager.hpp"
-#include "Gui/StorageAccountsDialog.hpp"
 #include "../../src/CloudStorage/StorageOAuth_p.hpp"
 
 #include <QComboBox>
@@ -12,12 +11,11 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QListWidget>
-#include <QNetworkReply>
+#include "MockNetwork.hpp"
 #include <QPushButton>
 #include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QTest>
-#include <QTimer>
 #include <QTreeWidget>
 #include <QUrlQuery>
 
@@ -26,55 +24,7 @@ using enum Capability;
 using enum Support;
 
 namespace {
-struct Response {
-    int status;
-    QByteArray body;
-    QList<QNetworkReply::RawHeaderPair> headers{};
-};
-
-class Reply final : public QNetworkReply {
-    QByteArray body;
-public:
-    Reply(const QNetworkRequest &req, Response answer, QObject *parent)
-        : QNetworkReply(parent), body(std::move(answer.body)) {
-        setRequest(req);
-        setUrl(req.url());
-        setAttribute(QNetworkRequest::HttpStatusCodeAttribute, answer.status);
-        for (auto &[name, value] : answer.headers) setRawHeader(name, value);
-        if (answer.status >= 400) setError(ContentAccessDenied, "do-not-expose");
-        open(ReadOnly | Unbuffered);
-        QTimer::singleShot(0, this, [this] {
-            if (isFinished()) return;
-            emit readyRead();
-            setFinished(true);
-            emit finished();
-        });
-    }
-    qint64 bytesAvailable() const override { return body.size() + QIODevice::bytesAvailable(); }
-    void abort() override { setFinished(true); }
-    qint64 readData(char *target, qint64 max) override {
-        if (body.isEmpty()) return -1;
-        const auto size = qMin(max, body.size());
-        std::memcpy(target, body.constData(), size);
-        body.remove(0, size);
-        return size;
-    }
-};
-
-class MockNetwork final : public QNetworkAccessManager {
-public:
-    QList<Response> answers;
-    QList<QNetworkRequest> requests;
-    QList<QByteArray> bodies;
-    QList<Operation> methods;
-
-    QNetworkReply *createRequest(Operation op, const QNetworkRequest &request, QIODevice *body) override {
-        requests << request;
-        methods << op;
-        bodies << (body ? body->readAll() : QByteArray{});
-        return new Reply(request, answers.isEmpty() ? Response{500, {}} : answers.takeFirst(), this);
-    }
-};
+using namespace zml::storage::testing;
 
 StorageAccount local(const QString &path, const QString &name = "本地") {
     StorageAccount item;
@@ -484,42 +434,6 @@ private slots:
         QVERIFY(finished.last()[1].toString().isEmpty());
         QVERIFY(manager.capabilities(id));
         QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
-    }
-
-    void dialog() {
-        QTemporaryDir dir;
-        StorageManager manager(QDir(dir.path()));
-        StorageAccountsDialog window(manager);
-        window.show();
-        auto *add = window.findChild<QPushButton *>("addStorage");
-        auto *check = window.findChild<QPushButton *>("checkStorage");
-        QVERIFY(add && check);
-        QVERIFY(!check->isEnabled());
-        add->click();
-        QPointer<QDialog> editor = window.findChild<QDialog *>("storageAccountEditor");
-        QVERIFY(editor);
-        auto *providers = editor->findChild<QComboBox *>("storageProvider");
-        auto *path = editor->findChild<QLineEdit *>("storagePath");
-        auto *password = editor->findChild<QLineEdit *>("storagePassword");
-        QVERIFY(providers && path && password);
-        QCOMPARE(providers->count(), 6);
-        QCOMPARE(password->echoMode(), QLineEdit::Password);
-        QVERIFY(!path->isVisible() && password->isVisible());
-        providers->setCurrentIndex(providers->findData(Provider::Local));
-        QVERIFY(path->isVisible() && !password->isVisible());
-        editor->findChild<QLineEdit *>("storageName")->setText("NAS 备份");
-        path->setText(dir.path());
-        editor->findChild<QPushButton *>("saveStorage")->click();
-        QTRY_VERIFY(!editor);
-        QVERIFY(check->isEnabled());
-        check->click();
-        QTRY_VERIFY(!manager.busy());
-        auto *table = window.findChild<QTreeWidget *>("storageFeatures");
-        QVERIFY(table->isVisible());
-        QCOMPARE(table->topLevelItemCount(), 13);
-        if (qEnvironmentVariableIsSet("ZML_STORAGE_SCREENSHOT"))
-            QVERIFY(window.grab().save(qEnvironmentVariable("ZML_STORAGE_SCREENSHOT")));
-        window.close();
     }
 };
 

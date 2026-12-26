@@ -3,11 +3,19 @@
 #include "ModLibrary/InstanceModManager.hpp"
 #include <QAbstractTableModel>
 
+class InstalledIconLoader;
+
 class InstalledModsModel final : public QAbstractTableModel {
   Q_OBJECT
 public:
   enum Column { State, Name, Version, Loader, Source, File, ColumnCount };
-  enum Role { SearchRole = Qt::UserRole + 1, EnabledRole, WarningRole };
+  enum Role {
+    SearchRole = Qt::UserRole + 1,
+    EnabledRole,
+    WarningRole,
+    BadgeRole,
+    SummaryRole
+  };
   explicit InstalledModsModel(QObject *parent = nullptr);
   int rowCount(const QModelIndex &parent = {}) const override;
   int columnCount(const QModelIndex &parent = {}) const override;
@@ -27,5 +35,6 @@ signals:
   void toggleRequested(int row, bool enabled);
 
 private:
+  InstalledIconLoader *icons;
   QList<InstalledModInfo> items;
 };

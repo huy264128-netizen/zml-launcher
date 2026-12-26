@@ -8,6 +8,22 @@ public final class OfflineFixture {
         public String toString() { return "REFLECTION_OK"; }
     }
 
+    // A mod can choose an arbitrary thread name. Only the method, never this
+    // name, should be present in the assistant's filtered snapshot.
+    private static final class Probe extends Thread {
+        Probe() {
+            super("fixture-private-name Notch mc-jwt-token");
+            setDaemon(true);
+        }
+        public void run() {
+            try {
+                Thread.sleep(60000);
+            } catch (InterruptedException expected) {
+                // The JNI host is stopping.
+            }
+        }
+    }
+
     public static void main(String[] args) throws Exception {
         if ((args.length & 1) != 0) throw new IllegalArgumentException("Expected argument pairs");
         Map<String, String> options = new HashMap<>();
@@ -34,7 +50,9 @@ public final class OfflineFixture {
         String feature = System.getProperty("zml.reflect");
         if (feature != null) System.out.println(Class.forName(feature).getConstructor().newInstance());
         System.err.println("stderr-marker");
-        if ("wait".equals(options.get("--test-mode"))) {
+        boolean assistant = "assistant".equals(options.get("--test-mode"));
+        if (assistant) new Probe().start();
+        if (assistant || "wait".equals(options.get("--test-mode"))) {
             System.out.println("READY");
             try {
                 Thread.sleep(60000);

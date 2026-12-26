@@ -6,10 +6,12 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QMap>
 #include <QSet>
 #include <archive.h>
 #include <archive_entry.h>
 #include <memory>
+#include <utility>
 
 namespace {
 constexpr qsizetype kMaxManifestBytes = 2 * 1024 * 1024;
@@ -31,6 +33,32 @@ QString normalizeEntryPath(QString path) {
   while (path.startsWith('/'))
     path.remove(0, 1);
   return path;
+}
+
+void addIcon(QStringList &paths, const QString &raw) {
+  if (paths.size() >= 8 || raw.isEmpty() || raw.size() > 1024)
+    return;
+  const auto path = normalizeEntryPath(raw.trimmed());
+  if (!path.isEmpty() && !path.contains(':') && !path.contains(QChar::Null) &&
+      !path.split('/').contains("..") && !paths.contains(path))
+    paths.append(path);
+}
+
+void addJsonIcons(QStringList &paths, const QJsonValue &icon) {
+  if (icon.isString()) {
+    addIcon(paths, icon.toString());
+    return;
+  }
+  // 尺寸表优先选择足够高分屏使用的最小规格，其次从大到小尝试其余规格。
+  QMap<QPair<bool, int>, QString> sizes;
+  const auto entries = icon.toObject();
+  for (auto it = entries.begin(); it != entries.end() && sizes.size() < 32; ++it) {
+    const int size = it.key().toInt();
+    if (size > 0 && it.value().isString())
+      sizes.insert({size < 96, size < 96 ? -size : size}, it.value().toString());
+  }
+  for (const auto &path : std::as_const(sizes))
+    addIcon(paths, path);
 }
 
 bool isPlaceholderVersion(const QString &version) {
@@ -73,6 +101,9 @@ void addModId(QStringList &ids, const QString &raw) {
 }
 
 void mergeInfo(ModMetadata &target, const ModMetadata &incoming) {
+  target.relations.append(incoming.relations);
+  for (const auto &path : incoming.iconPaths)
+    addIcon(target.iconPaths, path);
   for (const auto &id : incoming.modIds)
     addModId(target.modIds, id);
   if (target.loader.isEmpty() && !incoming.loader.isEmpty())
@@ -84,6 +115,19 @@ void mergeInfo(ModMetadata &target, const ModMetadata &incoming) {
     target.version = incoming.version;
   else if (target.version.isEmpty() && !incoming.version.isEmpty())
     target.version = incoming.version;
+}
+
+QString relationRange(const QJsonValue &value) {
+  if (value.isString())
+    return value.toString().left(96);
+  QStringList values;
+  for (const auto &entry : value.toArray()) {
+    if (values.size() >= 4)
+      break;
+    if (entry.isString())
+      values.append(entry.toString().left(48));
+  }
+  return values.join(" | ").left(96);
 }
 
 ModMetadata parseFabricJson(const QByteArray &bytes) {
@@ -100,8 +144,22 @@ ModMetadata parseFabricJson(const QByteArray &bytes) {
   }
   if (!result.modIds.isEmpty()) {
     result.loader = QStringLiteral("fabric");
+    addJsonIcons(result.iconPaths, obj.value("icon"));
     result.displayName = obj.value("name").toString().trimmed();
     result.version = obj.value("version").toString().trimmed();
+    for (const auto field :
+         {"depends", "breaks", "conflicts", "recommends", "suggests"}) {
+      const auto deps = obj.value(field).toObject();
+      const auto kind = QByteArrayView(field) == "depends" ? "required"
+                        : QByteArrayView(field) == "breaks" ||
+                                QByteArrayView(field) == "conflicts"
+                            ? "incompatible"
+                            : "optional";
+      for (auto it = deps.begin();
+           it != deps.end() && result.relations.size() < 128; ++it)
+        result.relations.append(
+            {it.key().left(96).toLower(), kind, relationRange(it.value())});
+    }
   }
   return result;
 }
@@ -122,9 +180,26 @@ ModMetadata parseQuiltJson(const QByteArray &bytes) {
   }
   if (!result.modIds.isEmpty()) {
     result.loader = QStringLiteral("quilt");
+    addJsonIcons(result.iconPaths, loader.value("metadata").toObject().value("icon"));
     result.displayName =
         loader.value("metadata").toObject().value("name").toString().trimmed();
     result.version = loader.value("version").toString().trimmed();
+    for (const auto field : {"depends", "breaks"}) {
+      for (const auto &entry : loader.value(field).toArray()) {
+        if (result.relations.size() >= 128)
+          break;
+        const auto value = entry.toObject();
+        const auto id =
+            entry.isString() ? entry.toString() : value["id"].toString();
+        if (!id.isEmpty())
+          result.relations.append({id.left(96).toLower(),
+                                   QByteArrayView(field) == "breaks"
+                                       ? "incompatible"
+                                   : value["optional"].toBool() ? "optional"
+                                                                : "required",
+                                   relationRange(value["versions"])});
+      }
+    }
   }
   return result;
 }
@@ -145,6 +220,7 @@ ModMetadata parseMcmodInfo(const QByteArray &bytes) {
       continue;
     const auto obj = item.toObject();
     addModId(result.modIds, obj.value("modid").toString());
+    addIcon(result.iconPaths, obj.value("logoFile").toString());
     if (result.displayName.isEmpty())
       result.displayName = obj.value("name").toString().trimmed();
     if (result.version.isEmpty())
@@ -215,13 +291,13 @@ QString parseTomlStringValue(const QString &raw) {
   return {};
 }
 
-// 仅解析 [[mods]] 表中的 modId、displayName 和 version，跳过 [[dependencies.*]]
-// 及其他段；正确跨越三引号多行字符串。
+// 依赖段的 modId 只记录为关系，不作为此 JAR 提供的模组。
 ModMetadata parseModsToml(const QByteArray &bytes, const QString &loaderName) {
   ModMetadata result;
   const QString text = QString::fromUtf8(bytes);
   const QStringList lines = text.split('\n');
   bool inModsSection = false;
+  ModRelation *dependency = nullptr;
   QString multilineQuote; // "\"\"\"" 或 "'''"
 
   for (QString line : lines) {
@@ -243,10 +319,17 @@ ModMetadata parseModsToml(const QByteArray &bytes, const QString &loaderName) {
       const QString section =
           cleaned.mid(2, cleaned.size() - 4).trimmed().toLower();
       inModsSection = (section == "mods");
+      dependency = nullptr;
+      if (section.startsWith("dependencies.") &&
+          result.relations.size() < 128) {
+        result.relations.append(ModRelation{{}, "unknown", {}});
+        dependency = &result.relations.last();
+      }
       continue;
     }
     if (cleaned.startsWith('[') && cleaned.endsWith(']')) {
       inModsSection = false;
+      dependency = nullptr;
       continue;
     }
 
@@ -264,6 +347,19 @@ ModMetadata parseModsToml(const QByteArray &bytes, const QString &loaderName) {
       continue;
     }
 
+    if (dependency) {
+      const auto parsed = parseTomlStringValue(value).left(96);
+      if (key == "modId")
+        dependency->id = parsed.toLower();
+      else if (key == "versionRange")
+        dependency->versionRange = parsed;
+      else if (key == "mandatory" && (value == "true" || value == "false"))
+        dependency->kind = value == "true" ? "required" : "optional";
+      else if (key == "type" && (parsed == "required" || parsed == "optional" ||
+                                 parsed == "incompatible"))
+        dependency->kind = parsed;
+      continue;
+    }
     if (!inModsSection)
       continue;
 
@@ -272,12 +368,16 @@ ModMetadata parseModsToml(const QByteArray &bytes, const QString &loaderName) {
       continue;
     if (key == "modId")
       addModId(result.modIds, parsed);
+    else if (key == "logoFile")
+      addIcon(result.iconPaths, parsed);
     else if (key == "displayName" && result.displayName.isEmpty())
       result.displayName = parsed.trimmed();
     else if (key == "version" && result.version.isEmpty())
       result.version = parsed.trimmed();
   }
 
+  result.relations.removeIf(
+      [](const ModRelation &item) { return item.id.isEmpty(); });
   if (!result.modIds.isEmpty())
     result.loader = loaderName;
   return result;
@@ -388,4 +488,47 @@ std::expected<ModMetadata, QString> readModMetadata(const QString &jarPath,
         QStringLiteral("No mod metadata found in %1").arg(jarPath));
   }
   return result;
+}
+
+QList<QByteArray> readModIcons(const QString &jarPath) {
+  const auto metadata = readModMetadata(jarPath, true);
+  if (!metadata)
+    return {};
+  auto paths = metadata->iconPaths;
+  if (!metadata->modIds.isEmpty() &&
+      (metadata->loader == "fabric" || metadata->loader == "quilt"))
+    addIcon(paths, QStringLiteral("assets/%1/icon.png").arg(metadata->modIds.first()));
+  if (paths.isEmpty())
+    return {};
+
+  // ZIP 条目顺序不固定，图标可能位于清单之前。
+  std::unique_ptr<archive, decltype(&archive_read_free)> reader(
+      archive_read_new(), archive_read_free);
+  auto *zip = reader.get();
+  if (!zip || archive_read_support_format_zip(zip) != ARCHIVE_OK ||
+      openArchiveFile(zip, jarPath) != ARCHIVE_OK)
+    return {};
+
+  QMap<int, QByteArray> found;
+  qsizetype remaining = 2 * 1024 * 1024;
+  archive_entry *entry = nullptr;
+  while (remaining > 0 && found.size() < paths.size() &&
+         archive_read_next_header(zip, &entry) == ARCHIVE_OK) {
+    const auto *name = archive_entry_pathname_utf8(entry);
+    if (!name || archive_entry_filetype(entry) != AE_IFREG ||
+        archive_entry_is_encrypted(entry) || archive_entry_hardlink(entry) ||
+        archive_entry_symlink(entry))
+      continue;
+    const int rank = paths.indexOf(normalizeEntryPath(QString::fromUtf8(name)));
+    const auto size = archive_entry_size(entry);
+    if (rank < 0 || found.contains(rank) || size <= 0 || size > remaining)
+      continue;
+    remaining -= size;
+    QByteArray bytes(size, Qt::Uninitialized);
+    char extra;
+    if (archive_read_data(zip, bytes.data(), size) == size &&
+        archive_read_data(zip, &extra, 1) == 0)
+      found.insert(rank, std::move(bytes));
+  }
+  return found.values();
 }

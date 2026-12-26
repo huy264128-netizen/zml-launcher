@@ -25,8 +25,11 @@ struct ModrinthMirror {
 // 在创建该对象的 Qt 线程发起请求。
 class ModrinthSource final : public ModSource {
 public:
-  // 无参构造使用当前全局默认镜像（初始为官方源）。
+  // 无参构造随设置路由。显式构造或指定自定义默认镜像时使用指定端点。
   ModrinthSource();
+#ifdef ZML_RESOURCE_TESTS
+  static void setFixturePort(quint16 port);
+#endif
   explicit ModrinthSource(ModrinthMirror mirror);
 
   [[nodiscard]] static ModrinthMirror officialMirror();
@@ -53,12 +56,18 @@ public:
   [[nodiscard]] QFuture<std::expected<QHash<QString, QString>, ModSourceError>>
   projectNames(const QStringList &ids);
 
+  // 仅在用户主动检查整合包更新时按原始 .mrpack 的 SHA-512 查找精确发布。
+  [[nodiscard]] QFuture<std::expected<ModRef, ModSourceError>>
+  archiveVersion(const QString &sha512);
+
 private:
   using Response = std::expected<QJsonDocument, ModSourceError>;
   void get(const QString &path, const QUrlQuery &query,
            std::function<void(Response)> done);
   void clearCache();
 
+  bool followRoutes = false;
+  QStringList cachedRoutes;
   ModrinthMirror activeMirror;
   QNetworkAccessManager network;
   QString cachedProjectId;

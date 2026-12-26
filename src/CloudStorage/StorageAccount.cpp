@@ -1,6 +1,7 @@
 #include "CloudStorage/StorageAccount.hpp"
 #include "AppContext/ConfigManager.hpp"
 
+#include <QCoreApplication>
 #include <QCryptographicHash>
 #include <QRegularExpression>
 #include <QUrl>
@@ -20,41 +21,41 @@ QString StorageAccount::credentialScope() const {
 
 std::expected<void, QString> StorageAccount::validate(bool requireCredentials) const {
     if (uuid.isNull() || name.trimmed().isEmpty() || name.contains('\n') || name.contains('\r'))
-        return std::unexpected(QStringLiteral("请填写有效的存储账号名称和标识。"));
+        return std::unexpected(QCoreApplication::translate("CloudStorage", "请填写有效的存储账号名称和标识。"));
     const bool local = provider == Provider::Local;
     const bool dav = provider == Provider::WebDav;
     const bool s3 = provider == Provider::S3;
     if (!local && !dav && !s3 && !usesOAuth())
-        return std::unexpected(QStringLiteral("未知的存储服务。"));
+        return std::unexpected(QCoreApplication::translate("CloudStorage", "未知的存储服务。"));
     if ((!local && !rootDirectory.isEmpty()) || (!dav && !s3 && !endpoint.isEmpty()) ||
         (!dav && (!username.isEmpty() || !password.isEmpty())) ||
         (!s3 && (!region.isEmpty() || !accessKeyId.isEmpty() || !secretAccessKey.isEmpty())) ||
         (!usesOAuth() && (!clientId.isEmpty() || !refreshToken.isEmpty() || !grantedScopes.isEmpty())) ||
         (provider != Provider::GoogleDrive && !clientSecret.isEmpty()))
-        return std::unexpected(QStringLiteral("账号包含与当前服务不匹配的字段。"));
+        return std::unexpected(QCoreApplication::translate("CloudStorage", "账号包含与当前服务不匹配的字段。"));
     if (local && (!QDir::isAbsolutePath(rootDirectory) || rootDirectory.startsWith(':')))
-        return std::unexpected(QStringLiteral("请指定本地文件夹的绝对路径。"));
+        return std::unexpected(QCoreApplication::translate("CloudStorage", "请指定本地文件夹的绝对路径。"));
     if (dav || s3) {
         const QUrl url(endpoint, QUrl::StrictMode);
         if (!url.isValid() || url.scheme() != "https" || url.host().isEmpty() ||
             url.authority().contains('@') || url.hasQuery() || url.hasFragment() ||
             url.adjusted(QUrl::NormalizePathSegments).path() != url.path())
-            return std::unexpected(QStringLiteral("请填写 HTTPS 地址，不含账号、密码、查询或片段。"));
+            return std::unexpected(QCoreApplication::translate("CloudStorage", "请填写 HTTPS 地址，不含账号、密码、查询或片段。"));
     }
     if (dav && (username.contains(':') || username.trimmed().isEmpty() ||
                 (requireCredentials && password.isEmpty())))
-        return std::unexpected(QStringLiteral("请填写 WebDAV 用户名和密码，用户名不能包含冒号。"));
+        return std::unexpected(QCoreApplication::translate("CloudStorage", "请填写 WebDAV 用户名和密码，用户名不能包含冒号。"));
     if (s3) {
         static const QRegularExpression regionPattern(QStringLiteral("\\A[a-z0-9-]+\\z"));
         static const QRegularExpression keyPattern(QStringLiteral("\\A[A-Za-z0-9_-]+\\z"));
         if (!regionPattern.match(region).hasMatch() ||
             (requireCredentials && (!keyPattern.match(accessKeyId).hasMatch() || secretAccessKey.isEmpty())))
-            return std::unexpected(QStringLiteral("请检查 S3 区域、Access Key ID 和 Secret Access Key。"));
+            return std::unexpected(QCoreApplication::translate("CloudStorage", "请检查 S3 区域、Access Key ID 和 Secret Access Key。"));
     }
     if (usesOAuth() && (clientId.trimmed().isEmpty() || clientId.contains(QRegularExpression("\\s")) ||
         (requireCredentials && (refreshToken.isEmpty() ||
          (provider == Provider::GoogleDrive && clientSecret.isEmpty())))))
-        return std::unexpected(QStringLiteral("请填写桌面应用凭据并完成存储账号授权。"));
+        return std::unexpected(QCoreApplication::translate("CloudStorage", "请填写桌面应用凭据并完成存储账号授权。"));
     return {};
 }
 

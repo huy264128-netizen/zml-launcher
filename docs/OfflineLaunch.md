@@ -1,18 +1,17 @@
 # 登录与启动游戏
 
 首页使用左右布局：左侧是游戏目录、实例树和底部启动按钮，右侧是堆叠内容区及底部标签。
-右侧提供“下载管理”、“游戏日志”和“运行监控”三个底部标签；下载页展示本页安装器发布的真实安装任务，外层“下载预览”仍为独立演示页。
-账号、Java 和运行方式设置通过“启动设置”弹窗访问。游戏日志页的临时查看器支持按级别着色和筛选。
+右侧“启动与运行 → 启动设置”标签可设置当前实例的账号、Java 和 GraalVM 开关，以及当前游戏目录的运行方式。游戏日志页的临时查看器支持按级别着色和筛选。
 启动入口会检查实例要求的版本，按需补装原版和单个加载器。已有版本的依赖缺失时显示具体路径，可在[启动诊断](LauncherSettings.md)中确认修复。
 
 ## 使用
 
 1. 构建并运行 `zml`，进入首个“首页”标签。
 2. 选择包含 `versions`、`libraries`、`assets` 的完整 `.minecraft` 目录，点击“加载”。
-3. 在左侧实例树双击选择版本，选择会保存并在重新加载目录时恢复。
-4. 点击“启动设置”，选择“登录微软账号”，在系统浏览器中完成登录。等待验证游戏所有权、玩家资料并保存账号。
-5. 保留自动匹配或手动输入 Java 安装目录、可执行文件路径。需要时可在此编辑实例 JVM 参数。
-6. 确认“运行目录”和运行方式，可单独保存设置。关闭弹窗后点击左侧底部“启动游戏”，也可以使用右下角的“服务器”直接加入。
+3. 在左侧实例树双击选择实例，选择会保存并在重新加载目录时恢复。
+4. 在“启动设置”中点击“管理账号…”，选择登录微软账号，在系统浏览器中完成登录。等待验证游戏所有权、玩家资料并保存账号。
+5. 保留自动匹配或手动输入 Java 安装目录、可执行文件路径。可点击[安装或更新](JavaRuntime.md) 获取兼容 Java。自动匹配找不到 Java 时，启动器默认先询问，安装完成后继续启动。需要时可在此编辑实例 JVM 参数。
+6. 确认“运行目录”和运行方式，可单独保存设置。点击左侧底部“启动游戏”，也可以使用“启动与运行 → 服务器”直接加入。
 
 游戏始终使用实例自己的 gameDir：版本实例为 `versions/<名称>`，独立实例为 `instances/<名称>`。
 存档、模组、设置和游戏日志使用此目录；libraries/assets 等依赖仍从所选游戏根目录读取。
@@ -21,9 +20,9 @@
 
 独立 JVM 可反复启动，停止时先请求退出再按 Runner 的超时策略强制结束。
 JNI 模式每次启动独立的 [ZML 宿主进程](JniGameRunner.md)，可以重复启动。
-停止时先中断游戏线程组，3 秒后仍未退出则强制结束宿主。首页同时管理一个游戏。
+停止时先中断游戏线程组，3 秒后仍未退出则强制结束宿主。首页支持[多个实例同时运行](next-wave/04-run-sessions.md)。
 
-要试用 [GraalVM Native Image](NativeImage.md)，在顶部「GraalVM」选项卡勾选「使用 GraalVM 启动」，回到首页照常启动。
+要试用 [GraalVM Native Image](NativeImage.md)，选中目标实例后，在首页「启动设置」中勾选「使用 GraalVM 启动（实验性）」并保存。
 ZML 沿用目录的运行方式，自动决定采集构建还是直接运行。首次采集后请在游戏内正常退出，等待编译结束。
 
 准备阶段的文件检查和解压在后台执行，期间界面继续处理事件；实例树和启动设置暂时禁用。
@@ -57,12 +56,12 @@ FATAL 为紫红色。Java 异常堆栈随错误显示，支持 ANSI 和 Minecraf
 
 安装或准备期间登录过期时，控制器向首页请求刷新原账号。首页等待重新验证和钥匙串保存成功，控制器检查 UUID 后，使用原实例快照重新生成启动参数，最多重试一次。取消、账号不匹配或再次过期都会结束本次启动。未接入 `refreshRequired` 的调用方会收到过期错误。
 
-启动设置保存在应用目录的 `dotMinecraft.json` 和实例的 `zml/config.json`。前者记录游戏根目录与 `launchMode`，后者保存 `selectedJvm`、`selectedOnlineAccount` 和 `selectedAccountType`。实例 JVM 参数仍在 `zml/jvmArgs.json` 中。
+启动设置保存在应用目录的 `dotMinecraft.json` 和实例的 `zml/config.json`。前者记录游戏根目录与 `launchMode`，后者保存 `selectedJvm`、`useGraalVM`、`selectedOnlineAccount` 和 `selectedAccountType`。实例 JVM 参数仍在 `zml/jvmArgs.json` 中。
 
 ## 代码接口
 
 `TabManager::setupTabView(QTabBar *, QStackedWidget *)` 支持独立标签栏和堆叠页面，
-首页用它将标签放在右侧内容下方，注册下载列表、临时日志页和运行监控页。重新加载目录前会先销毁树，
+首页用它将标签放在右侧内容下方，提供游戏日志、运行监控、启动设置、服务器和启动诊断。重新加载目录前会先销毁树，
 然后替换目录对象，避免树组件持有失效的引用。
 
 `HomePage(context, downloads)` 接收 `DownloadManager &`，不创建具体下载后端。
@@ -92,22 +91,21 @@ GUI 由控制器持有目录/实例快照，并在所属 Qt 线程创建 Runner�
 ```cpp
 GameInstaller installer(downloadManager, owner, false); // downloadManager 必须比 installer 存活更久
 OfflineLaunchController controller(context, owner);
-minecraft->launchMode = "process"; // 可用 process 或 jni，GraalVM 开关由控制器单独读取。
+minecraft->launchMode = "process"; // 可用 process 或 jni，GraalVM 开关取自 instance.useGraalVM。
 const Profile &profile = player; // 必须提供已验证的启动快照
 minecraft->launchInstance(instance, profile, controller, installer);
 // controller / installer 需要保持有效；从 controller 接收状态、错误、日志和 finished。
 ```
 
 先重新读取原关联目录的版本 JSON，再按 `requiredVersion` 搜索磁盘上的匹配版本；
-版本内容匹配忽略 requiredVersion 中的 managed 存储标志，但独立实例只接受目录名以
-`[Managed]` 开头且 ZML 配置 `managed: true` 的版本；匹配、关联和启动准备均检查该限制。
+版本内容匹配忽略 requiredVersion 中的 managed 存储标志，但独立实例只接受已成功加载且 ZML 配置 `managed: true` 的版本；匹配、关联和启动准备均检查该限制。
 `Instance::versionAsInstance` 默认 false（独立实例），扫描 versions 得到的兼容实例设为 true，
 因此普通版本仍可作为自己的实例启动，不会被独立实例自动复用。
-缺失原版时获取官方清单，统一安装到 `versions/[Managed]<Minecraft 版本号>`，
+缺失原版时获取官方清单，默认安装到 `versions/[Managed]<Minecraft 版本号>`，
 写入 `managed: true`，安装成功后重新关联版本并在后台准备。
 例如 1.21.1 安装为 `[Managed]1.21.1`，目录内 JSON/JAR 也使用该名称，上游 JSON 的 id 不改写。
-托管版本保留在版本库中，不再扫描成可直接选择的普通实例；旧版只有 managed 标志但没有前缀的版本不符合独立实例引用条件。
-单加载器版本的目录名追加 `-<加载器名>-<加载器版本>`。安装流程与实例管理共用 `ManagedInstall`，详见[安装说明](GameInstaller.md)。OptiFine 缺失时需先在实例管理中选择可信的本地包。原关联 JSON 损坏或目标目录冲突会报错。
+托管版本保留在版本库中，不再扫描成可直接选择的普通实例。目录名不影响托管身份，已有目录无需改名。
+单加载器版本的目录名追加 `-<加载器名>-<加载器版本>`。安装流程与实例管理共用 `ManagedInstall`，详见[安装说明](GameInstaller.md)。OptiFine 缺失时需先在首页「基本设置」中选择可信的本地包。原关联 JSON 损坏会报错。自动安装的目标名称已占用时，在完整名称后依次追加 `-2`、`-3` 等，已有目录保持不变。
 取消查询/安装阶段只取消后续启动，已提交的安装可继续完成。
 `OfflineLaunchController::start()` 仍提供仅本地准备的入口。
 同一控制器同时只允许一个准备/运行任务，支持 `stop()`，并发送状态、日志、错误和退出通知。
@@ -124,11 +122,21 @@ ctest --test-dir build/offline-tests --output-on-failure
 测试使用临时安装和 Java 主类，通过本机回环模拟认证服务，验证登录与所有权、启动参数、继承、natives、页面启动、
 错误后重试、后台准备取消、运行停止、独立/JNI 后端以及配置恢复。
 目录启动接口另覆盖缺失原版的清单获取、下载后启动、下载失败、取消、损坏 JSON 及未知启动模式。
-窗口测试以 offscreen 模式检查顶部标签、最小化/关闭和拖动事件入口；系统实际拖动仍需桌面验证。
+窗口测试以 offscreen 模式检查顶部标签、最小化、关闭和拖动事件入口。另在 Linux 的 Xvfb 和 Openbox 桌面验证了标签切换、窗口拖动、最小化、还原和关闭。
 自动测试显式禁用桌面平台主题插件，避免依赖本机 KDE/DBus 服务。
 
 Linux 上可在配置时添加 `-DZML_TEST_KEYCHAIN=ON`，安装 Python 3、`dbus-run-session` 和 `gnome-keyring-daemon` 后运行
 `ctest --test-dir build/offline-tests -R offline_accountKeychain --output-on-failure`。
 该测试创建临时 HOME 和独立的 Secret Service，使用模拟账号检查重新加载、启动时刷新、保存新令牌、移除账号及钥匙串不可用时拒绝启动。它不访问用户的钥匙串。
 
-真实游戏请从首页登录并验证。自动测试使用独立的 Java 测试类，不提供用模拟账号启动本机游戏的选项。
+启动游戏前请在“设置 → 游戏账号”中完成登录。自动测试使用独立的 Java 测试类，不提供用模拟账号启动本机游戏的选项。
+
+### 真实账号验证
+
+2026-12-25 在 Linux x64 上使用系统钥匙串中已保存的微软账号、Java 26 和原版 Minecraft 26.3 进行验证。测试使用临时配置和独立的游戏目录副本，启动器按正常流程将刷新的凭据保存到钥匙串。
+
+1. 重启后先拒绝未验证的启动请求。通过首页刷新登录，依次完成微软令牌刷新、Xbox Live、XSTS、Minecraft 登录、Java 版权益和玩家资料验证。
+2. 通过首页启动游戏，确认使用所选玩家的已验证身份。JNI 独立宿主创建并保存单人世界，独立 JVM 重新打开同一存档。两种方式都能进入世界、移动、保存并以退出码 0 退出。
+3. 退出后检查启动按钮恢复、会话释放和钥匙串重读。账号 JSON 未保存令牌，皮肤窗口能读取并预览所选玩家的皮肤。
+
+本次使用 Xvfb 和 Mesa 软件渲染。首次浏览器授权、多人联机、硬件显卡和 Windows 实机不在本次验证范围内。

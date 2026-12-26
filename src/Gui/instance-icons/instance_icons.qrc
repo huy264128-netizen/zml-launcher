@@ -1,0 +1,13 @@
+<RCC>
+    <qresource prefix="/instance-icons">
+        <file>Minecraft.png</file>
+        <file>Forge.png</file>
+        <file>NeoForge.png</file>
+        <file>Fabric.png</file>
+        <file>OptiFine.png</file>
+        <file>LiteLoader.png</file>
+        <file>Rift.png</file>
+        <file>CleanroomLoader.png</file>
+        <file>Quilt.png</file>
+    </qresource>
+</RCC>

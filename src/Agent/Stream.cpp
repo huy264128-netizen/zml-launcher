@@ -1,4 +1,5 @@
 #include "Agent/Stream.hpp"
+#include <QCoreApplication>
 #include <QJsonDocument>
 
 namespace zml::agent {
@@ -27,22 +28,22 @@ std::expected<QString, QString> Stream::feed(QByteArray bytes, bool eof) {
       if (data != "[DONE]") {
         const auto doc = QJsonDocument::fromJson(data);
         if (!doc.isObject() || !dispatch(doc.object(), delta))
-          return std::unexpected(QStringLiteral("模型流返回错误或无效事件"));
+          return std::unexpected(QCoreApplication::translate("Agent", "模型流返回错误或无效事件"));
       }
       data.clear();
     }
   }
   pending.remove(0, start);
-  if (eof && (protocol == Protocol::Responses ? completed.isEmpty()
-                                              : reason.isEmpty()))
-    return std::unexpected(QStringLiteral("模型流中断，未收到结束事件"));
+  if (eof && (protocol != Protocol::Gemini ? completed.isEmpty()
+                                           : reason.isEmpty()))
+    return std::unexpected(QCoreApplication::translate("Agent", "模型流中断，未收到结束事件"));
   return delta;
 }
 
 bool Stream::dispatch(const QJsonObject &event, QString &delta) {
   if (event["error"].isObject())
     return false;
-  if (protocol == Protocol::Responses) {
+  if (protocol != Protocol::Gemini) {
     const auto type = event["type"].toString();
     if (type == "error" || type == "response.failed" ||
         type == "response.incomplete")
@@ -69,7 +70,7 @@ bool Stream::dispatch(const QJsonObject &event, QString &delta) {
 }
 
 QJsonObject Stream::response() const {
-  if (protocol == Protocol::Responses)
+  if (protocol != Protocol::Gemini)
     return completed;
   QJsonObject candidate{{"finishReason", reason},
                         {"content", QJsonObject{{"parts", parts}}}};

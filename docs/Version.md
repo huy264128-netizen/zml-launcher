@@ -4,7 +4,7 @@
 ZML 配置文件分开。返回 `std::expected<void, VersionError>`；解析失败保留上一次加载的数据。
 只读取本地文件，不下载、不写配置、不执行 Java。
 若 ZML 版本配置存在，也读取其中的 `managed` 标志；该配置损坏时同样返回错误，不覆盖旧状态。
-`canUseForIndependentInstance()` 要求版本已加载、managed 标志为 true，且目录名以 `[Managed]` 开头；
+`canUseForIndependentInstance()` 要求版本已加载且 `managed` 标志为 true，与目录名无关。
 独立 Instance 在关联和启动准备时均检查，普通版本不能被独立实例引用。
 ZML 配置中的 minecraftVersion 和各加载器版本字段会恢复到 VersionSpec；加载器安装后仍保留原版版本身份。
 `resolvedJson()` 导出已解析的启动元数据快照（含完整 downloads、规则和合并后的参数/依赖），用于加载器安装；不下载文件。
@@ -94,7 +94,7 @@ Runner 持有计划，JNI 工作线程额外持有租约，Runner 析构不会�
 `loadJson()` 本身不更新实例关联；`AppContext::initializeInstances()` 已负责发现和关联版本，
 `Instance::generateBootArg()` 返回统一计划。启动 UI 及后台控制器见 [OfflineLaunch.md](OfflineLaunch.md)。
 JNI 仍保持进程 cwd；native/资源路径应保持绝对路径。运行时不得用异平台计划或不匹配架构的 JVM。
-目前未验证真实 Minecraft 或 Windows 实机启动。
+Linux 上的原版游戏验证见[登录与启动游戏](OfflineLaunch.md#真实账号验证)。Windows 实机启动仍待验证。
 
 ## 验证
 

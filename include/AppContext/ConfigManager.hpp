@@ -1,5 +1,6 @@
 #pragma once
 
+#include <QCoreApplication>
 #include <QDebug>
 #include <QDir>
 #include <QFile>
@@ -34,6 +35,10 @@ class ConfigWriteBatch {
   std::vector<Entry> files;
 
 public:
+  // 常规设置页据此提示回滚失败，避免在界面显示配置文件路径。
+  static QString restoreFailurePrefix() {
+    return QCoreApplication::translate("AppContext", "\n原配置未能恢复，请检查 ");
+  }
   [[nodiscard]] std::expected<void, QString> stage(const QString &path, QByteArray json);
   [[nodiscard]] std::expected<void, QString> commit(const std::atomic_bool *cancelled = nullptr);
 };
@@ -94,6 +99,7 @@ private:
   struct WriteTask {
     QString key;
     QString value;
+    bool removeOnFailure = false;
   };
   struct ReadState {
     QList<T> items;
@@ -104,6 +110,7 @@ private:
     QByteArray json;
     std::vector<WriteTask> writes;
     std::vector<QString> deletions;
+    QString failure;
     Completion done;
   };
 
@@ -123,6 +130,8 @@ private:
   QString identityKey;
   std::function<QString(const T &)> identityValue;
   bool operationPending = false;
+  bool rollbackNewSecrets = false;
+  bool committed = false;
   std::shared_ptr<bool> alive = std::make_shared<bool>(true);
 
   QString secretKey(const T &item, const SecretBinding &binding) const {
@@ -348,7 +357,7 @@ private:
 
   void startDelete(const std::shared_ptr<WriteState> &state, size_t index) {
     if (index == state->deletions.size()) {
-      finishWrite(state, true);
+      finishWrite(state, state->failure.isEmpty(), state->failure);
       return;
     }
     auto *job = new QKeychain::DeletePasswordJob(keychainService);
@@ -369,13 +378,27 @@ private:
     job->start();
   }
 
+  void abortWrite(const std::shared_ptr<WriteState> &state, size_t written,
+                  const QString &error) {
+    if (!rollbackNewSecrets)
+      return finishWrite(state, false, error);
+    // 未发布 JSON 时保留旧凭据，只清理本次已经成功写入的新条目。
+    state->failure = error.isEmpty() ? QStringLiteral("Config write failed") : error;
+    state->deletions.clear();
+    for (size_t i = 0; i < written; ++i)
+      if (state->writes[i].removeOnFailure)
+        state->deletions.push_back(state->writes[i].key);
+    startDelete(state, 0);
+  }
+
   void startWrite(const std::shared_ptr<WriteState> &state, size_t index) {
     if (index == state->writes.size()) {
       QString error;
       if (!saveJson(state->json, error)) {
-        finishWrite(state, false, error);
+        abortWrite(state, index, error);
         return;
       }
+      committed = true;
       // JSON 提交后再删旧密钥，避免写入失败时丢失旧账号的敏感值。
       startDelete(state, 0);
       return;
@@ -390,7 +413,7 @@ private:
       if (guard.expired())
         return;
       if (finished->error() != QKeychain::NoError) {
-        finishWrite(state, false, finished->errorString());
+        abortWrite(state, index, finished->errorString());
         return;
       }
       startWrite(state, index + 1);
@@ -412,9 +435,14 @@ public:
   // 保存会重建整个数组，需要保留损坏条目的页面可选择拒绝读取。
   void requireObjectEntries() { rejectNonObjects = true; }
 
+  // 仅限每次更换凭据时都分配全新、独占的 Keychain 键的配置。
+  void rollbackNewSecretsOnFailure() { rollbackNewSecrets = true; }
+  // 在 writeAsync 完成回调中区分提交失败与提交后清理旧凭据失败。
+  [[nodiscard]] bool lastWriteCommitted() const { return committed; }
+
   [[nodiscard]] std::expected<void, QString> stage(ConfigWriteBatch &batch) const {
     if (!secretConfigs.empty())
-      return std::unexpected(QStringLiteral("请通过钥匙串异步保存含凭据的配置。"));
+      return std::unexpected(QCoreApplication::translate("AppContext", "请通过钥匙串异步保存含凭据的配置。"));
     return batch.stage(File, makeJson());
   }
 
@@ -512,6 +540,7 @@ public:
       if (done) done(false, QStringLiteral("Config operation already pending"));
       return;
     }
+    committed = false;
     QString error;
     if (!validateSecrets(error) ||
         (!secretConfigs.empty() && !validateIds(bindedList, error))) {
@@ -523,6 +552,7 @@ public:
     state->json = makeJson();
     if (secretConfigs.empty()) {
       const bool ok = saveJson(state->json, error);
+      committed = ok;
       if (state->done) state->done(ok, error);
       return;
     }
@@ -545,10 +575,11 @@ public:
         if (key.isEmpty())
           continue;
         const auto previous = known.find(key);
-        if (obsolete.remove(key) && previous != known.end() &&
+        const bool existing = obsolete.remove(key);
+        if (existing && previous != known.end() &&
             previous->second == item.*binding.member)
           continue;
-        state->writes.push_back({key, item.*binding.member});
+        state->writes.push_back({key, item.*binding.member, !existing && previous == known.end()});
       }
     }
     state->deletions.assign(obsolete.cbegin(), obsolete.cend());

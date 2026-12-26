@@ -1,12 +1,34 @@
 #include "Gui/InstalledModsModel.hpp"
-#include <QApplication>
-#include <QStyle>
+#include "ModLibrary/ModMetadata.hpp"
+#include "ResourceItemStyle_p.hpp"
+#include "InstalledIconLoader_p.hpp"
+#include <QDateTime>
+#include <QFileInfo>
+
+namespace {
+QImage loadIcon(const InstalledModInfo &item) {
+  const QFileInfo file(item.absolutePath);
+  const auto id = regularFileIdentity(file.filesystemFilePath());
+  if (!id || item.record.identity != *id ||
+      file.size() != item.record.fileSize ||
+      file.lastModified().toMSecsSinceEpoch() != item.record.lastModifiedMs)
+    return {};
+
+  for (const auto &bytes : readModIcons(item.absolutePath)) {
+    auto image = InstalledIconLoader::decode(bytes);
+    if (!image.isNull())
+      return image;
+  }
+  return {};
+}
+} // namespace
 
 InstalledModsModel::InstalledModsModel(QObject *parent)
-    : QAbstractTableModel(parent) {}
+    : QAbstractTableModel(parent), icons(new InstalledIconLoader(this)) {}
 
 void InstalledModsModel::replace(QList<InstalledModInfo> rows) {
   beginResetModel();
+  icons->reset(rows.isEmpty());
   items = std::move(rows);
   endResetModel();
 }
@@ -22,6 +44,8 @@ int InstalledModsModel::columnCount(const QModelIndex &parent) const {
 QString InstalledModsModel::sourceLabel(const InstalledModRecord &record) {
   if (record.sourceId == "modrinth")
     return QStringLiteral("Modrinth");
+  if (record.sourceId == "curseforge")
+    return QStringLiteral("CurseForge");
   if (!record.sourceId.isEmpty())
     return record.sourceId;
   return record.libraryEntry.isEmpty() ? tr("本地") : tr("未知");
@@ -67,6 +91,12 @@ QVariant InstalledModsModel::data(const QModelIndex &index, int role) const {
     return {};
   const auto &item = items.at(index.row());
   const auto &rec = item.record;
+  if (role == Qt::DecorationRole && index.column() == Name) {
+    if (item.storage == ModStorage::Unknown || !rec.identity)
+      return {};
+    return icons->get(index, {item.absolutePath, rec.identity, rec.fileSize, rec.lastModifiedMs},
+                      [item] { return loadIcon(item); });
+  }
   if (role == EnabledRole)
     return rec.enabled;
   if (role == WarningRole)
@@ -78,21 +108,36 @@ QVariant InstalledModsModel::data(const QModelIndex &index, int role) const {
         .join('\n');
   if (role == Qt::CheckStateRole && index.column() == State)
     return rec.enabled ? Qt::Checked : Qt::Unchecked;
-  if (role == Qt::DecorationRole && index.column() == Name &&
-      !item.warnings.isEmpty())
-    return QApplication::style()->standardIcon(QStyle::SP_MessageBoxWarning);
-  if (role == Qt::ToolTipRole) {
-    QStringList lines{rec.displayName, rec.fileName, rec.modIds.join(", "),
-                      storageLabel(item.storage)};
+  if (role == BadgeRole)
+    return item.warnings.isEmpty() ? rec.version : tr("有警告");
+  if (role == SummaryRole) {
+    QStringList parts;
+    if (!item.warnings.isEmpty() && !rec.version.isEmpty())
+      parts << rec.version;
+    if (!rec.loader.isEmpty())
+      parts << ResourceItemStyle::loaderName(rec.loader, rec.loader);
+    parts << sourceLabel(rec);
+    if (!rec.displayName.isEmpty() && rec.displayName != rec.fileName)
+      parts << rec.fileName;
+    else if (!item.warnings.isEmpty())
+      parts << item.warnings.first();
+    return parts.join(QStringLiteral("  ·  "));
+  }
+  if (role == Qt::ToolTipRole || role == Qt::AccessibleTextRole) {
+    QStringList lines{rec.displayName, rec.fileName, rec.version, rec.loader,
+                      sourceLabel(rec), rec.enabled ? tr("已启用") : tr("已禁用"),
+                      rec.modIds.join(", "), storageLabel(item.storage)};
     lines.append(item.warnings);
     lines.removeAll({});
+    if (role == Qt::AccessibleTextRole)
+      return lines.join(QStringLiteral(", "));
     return lines.join('\n').toHtmlEscaped().replace('\n', "<br>");
   }
   if (role != Qt::DisplayRole)
     return {};
   switch (index.column()) {
   case State:
-    return rec.enabled ? tr("启用") : tr("禁用");
+    return rec.enabled ? tr("已启用") : tr("已禁用");
   case Name:
     return rec.displayName.isEmpty() ? rec.fileName : rec.displayName;
   case Version:

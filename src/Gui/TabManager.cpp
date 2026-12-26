@@ -1,10 +1,12 @@
 #include "Gui/TabManager.hpp"
 #include "Gui/TopBar.hpp"
+#include <QShortcut>
 #include <QString>
 #include <QTabBar>
 #include <QStackedWidget>
 #include <QWidget>
 #include <cassert>
+#include <utility>
 void TabManager::createTab(QString title, QWidget *content) {
   // 标题与页面同步追加，二者的相同索引用于切换页面。
   tabTitles.append(title);
@@ -16,6 +18,24 @@ void TabManager::selectTab(QWidget *page) {
   if (launcherTabs && index >= 0)
     launcherTabs->setCurrentIndex(static_cast<int>(index));
 }
+void TabManager::setTabTitle(QWidget *page, const QString &title) {
+  const auto index = tabContents.indexOf(page);
+  if (index < 0)
+    return;
+  tabTitles[index] = title;
+  if (!launcherTabs)
+    return;
+  const int tabIndex = static_cast<int>(index);
+  launcherTabs->setTabText(tabIndex, title);
+  if (tabIndex < 9) {
+    const QKeySequence keys(Qt::ControlModifier |
+                            static_cast<Qt::Key>(Qt::Key_1 + tabIndex));
+    launcherTabs->setTabToolTip(tabIndex, title + "  " +
+                                              keys.toString(QKeySequence::NativeText));
+  } else {
+    launcherTabs->setTabToolTip(tabIndex, title);
+  }
+}
 void TabManager::setupTopBar(QHBoxLayout *layout, TopBar *topbar) {
   auto tabBar = new QTabBar(topbar);
   launcherTabs = tabBar;
@@ -25,22 +45,15 @@ void TabManager::setupTopBar(QHBoxLayout *layout, TopBar *topbar) {
   tabBar->setUsesScrollButtons(true);
   tabBar->setElideMode(Qt::ElideRight);
   tabBar->setCursor(Qt::PointingHandCursor);
-  // 颜色跟随应用调色板，与下载卡片使用相同的强调色。
-  tabBar->setStyleSheet(QStringLiteral(
-      "QTabBar#launcherTabs { background: transparent; border: none; }"
-      "QTabBar#launcherTabs::tab { background: transparent; "
-      "color: palette(window-text); border: 1px solid transparent; "
-      "border-radius: 8px; padding: 7px 16px; margin-right: 4px; "
-      "min-width: 64px; max-width: 220px; font-weight: 600; }"
-      "QTabBar#launcherTabs::tab:!selected:hover { "
-      "background: palette(alternate-base); border-color: palette(mid); }"
-      "QTabBar#launcherTabs::tab:selected { background: palette(highlight); "
-      "color: palette(highlighted-text); border-color: palette(highlight); }"
-      "QTabBar#launcherTabs::tab:disabled { color: palette(mid); }"));
-  for (auto title : tabTitles) {
-    tabBar->addTab(title);
+  tabBar->setAccessibleName(QObject::tr("主导航"));
+  tabBar->setFocusPolicy(Qt::StrongFocus);
+  for (const auto &title : std::as_const(tabTitles)) {
+    const auto index = tabBar->addTab(title);
+    if (index >= 9) continue;
+    const QKeySequence keys(Qt::ControlModifier | static_cast<Qt::Key>(Qt::Key_1 + index));
+    tabBar->setTabToolTip(index, title + "  " + keys.toString(QKeySequence::NativeText));
+    new QShortcut(keys, tabBar, [tabBar, index] { tabBar->setCurrentIndex(index); });
   }
-  tabBar->setFixedHeight(36);
   layout->addWidget(tabBar);
   // 同步当前标签，鼠标和键盘切换都与页面保持一致。
   topbar->connect(tabBar, &QTabBar::currentChanged, topbar,

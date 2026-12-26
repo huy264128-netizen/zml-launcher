@@ -1,63 +1,26 @@
 #include "Agent/Agent.hpp"
 #include "Agent/Stream.hpp"
-#include "Gui/AssistantSettingsDialog.hpp"
 #include "Gui/ChatPage.hpp"
 #include "Gui/MainWindow.hpp"
+#include "Gui/SettingsPage.hpp"
 #include "Gui/TabManager.hpp"
-#include <QTcpServer>
-#include <QTcpSocket>
+#include "Server.hpp"
 #include <QtTest>
+#include <atomic>
 
 using namespace zml::agent;
 
 namespace {
-const QByteArray calls = R"({"status":"completed","error":null,"output":[
-{"type":"function_call","name":"inspect","call_id":"a","arguments":"{\"id\":1}"},
-{"type":"function_call","name":"inspect","call_id":"b","arguments":"{\"id\":2}"}]})";
+const QByteArray calls =
+    "{\"status\":\"completed\",\"error\":null,\"output\":["
+    "{\"type\":\"function_call\",\"name\":\"inspect\",\"call_id\":\"a\","
+    "\"arguments\":\"{\\\"id\\\":1}\"},"
+    "{\"type\":\"function_call\",\"name\":\"inspect\",\"call_id\":\"b\","
+    "\"arguments\":\"{\\\"id\\\":2}\"}]}";
 const QByteArray answer =
     R"({"status":"completed","error":null,"output":[{"type":"message","content":[{"type":"output_text","text":"done"}]}]})";
 const ToolDefinition inspect{"inspect", "read", "{}"};
 
-class Server : public QTcpServer {
-public:
-  QList<QByteArray> replies, headers;
-  QList<QJsonObject> requests;
-
-  Server() {
-    connect(this, &QTcpServer::newConnection, this, [this] {
-      auto *socket = nextPendingConnection();
-      connect(socket, &QTcpSocket::readyRead, this,
-              [this, socket, data = QByteArray{}]() mutable {
-                data += socket->readAll();
-                auto pos = data.indexOf("\r\n\r\n");
-                if (pos < 0)
-                  return;
-                auto header = data.left(pos).toLower();
-                int length = 0;
-                for (auto line : header.split('\n'))
-                  if (line.startsWith("content-length:"))
-                    length = line.mid(15).trimmed().toInt();
-                if (data.size() < pos + 4 + length)
-                  return;
-                headers.append(header);
-                requests.append(
-                    QJsonDocument::fromJson(data.mid(pos + 4)).object());
-                if (replies.isEmpty())
-                  return;
-                auto body = replies.takeFirst();
-                socket->write(
-                    "HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Type: "
-                    "application/json\r\nContent-Length: " +
-                    QByteArray::number(body.size()) + "\r\n\r\n" + body);
-                socket->disconnectFromHost();
-              });
-    });
-  }
-  Model model(Protocol protocol = Protocol::Responses) {
-    return {protocol, QUrl(QString("http://127.0.0.1:%1/v1").arg(serverPort())),
-            "test", "dummy"};
-  }
-};
 } // namespace
 
 class AgentTest : public QObject {
@@ -92,6 +55,124 @@ private slots:
     QCOMPARE(input.at(3).toObject()["output"].toString(), "1");
     QCOMPARE(input.at(4).toObject()["call_id"].toString(), "b");
     QCOMPARE(agent.history().messages().size(), 5);
+  }
+
+  void approvalQueue() {
+    Server server;
+    QVERIFY(server.listen(QHostAddress::LocalHost));
+    Agent agent(server.model());
+    std::atomic_int reads = 0;
+    QVERIFY(agent.addTool(
+        inspect,
+        [&](const QJsonObject &args, auto) {
+          ++reads;
+          return QString("result-%1").arg(args["id"].toInt());
+        },
+        [](const auto &) { return true; }));
+    QSignalSpy finished(&agent, &Agent::finished);
+    QSignalSpy canceled(&agent, &Agent::canceled);
+    QSignalSpy failed(&agent, &Agent::failed);
+    History history;
+    QVERIFY(history.append({Role::User, "inspect"}));
+    server.replies = {calls, answer};
+    QVERIFY(agent.start(history));
+    QTRY_COMPARE(finished.size(), 1);
+    QCOMPARE(reads.load(), 0);
+    QVERIFY(
+        !QJsonDocument(server.requests.last()).toJson().contains("result-"));
+
+    QList<ApprovalReply> pending;
+    bool selected = true;
+    RunOptions options{.timeoutMs = 650,
+                       .stillSelected = [&] { return selected; },
+                       .authorize =
+                           [&](const QString &name, const QJsonObject &args,
+                               ApprovalReply reply) {
+                             QCOMPARE(name, "inspect");
+                             QCOMPARE(args["id"].toInt(), pending.size() + 1);
+                             pending.append(std::move(reply));
+                           }};
+    server.replies = {calls, answer};
+    QVERIFY(agent.start(history, options));
+    QTRY_COMPARE(pending.size(), 1);
+    QTest::qWait(options.timeoutMs + 60);
+    QCOMPARE(failed.size(), 0);
+    const auto first = pending.first();
+    first(true);
+    first(false);
+    QCOMPARE(pending.size(), 2);
+    QCOMPARE(reads.load(), 0);
+    pending.last()(false);
+    pending.last()(true);
+    QTRY_COMPARE(finished.size(), 2);
+    QCOMPARE(reads.load(), 1);
+    auto input = server.requests.last()["input"].toArray();
+    QCOMPARE(input.at(3).toObject()["output"].toString(), "result-1");
+    QVERIFY(input.at(4).toObject()["output"].toString().contains("declined"));
+
+    pending.clear();
+    server.replies = {calls};
+    QVERIFY(agent.start(history, options));
+    QTRY_COMPARE(pending.size(), 1);
+    const auto stale = pending.first();
+    agent.cancel();
+    pending.clear();
+    server.replies = {calls};
+    QVERIFY(agent.start(history, options));
+    QTRY_COMPARE(pending.size(), 1);
+    stale(true);
+    QCOMPARE(pending.size(), 1);
+    selected = false;
+    pending.first()(true);
+    QCOMPARE(canceled.size(), 2);
+    QCOMPARE(reads.load(), 1);
+    QCOMPARE(server.requests.size(), 6);
+    QVERIFY(agent.history().buildContext());
+  }
+
+  void lateChangeCompletion() {
+    Server server;
+    QVERIFY(server.listen(QHostAddress::LocalHost));
+    const auto steps =
+        QJsonDocument::fromJson(calls).object()["output"].toArray();
+    for (const auto &step : steps)
+      server.replies.append(
+          QJsonDocument(QJsonObject{{"status", "completed"},
+                                    {"output", QJsonArray{step}}})
+              .toJson());
+    server.replies.append(answer);
+    Agent agent(server.model());
+    QList<ToolCompletion> callbacks;
+    QVERIFY(agent.addReviewedTool(inspect, [&](const auto &, auto) {
+      return ToolReview{"step", "local", "ok",
+                        [&](QObject *, std::stop_token, ToolCompletion done) {
+                          callbacks.append(std::move(done));
+                        }};
+    }));
+    connect(&agent, &Agent::reviewRequested, &agent,
+            [&] { agent.decideReview(true); });
+    QSignalSpy finished(&agent, &Agent::finished);
+    QSignalSpy committed(&agent, &Agent::reviewFinished);
+    History history;
+    QVERIFY(history.append({Role::User, "two changes"}));
+    QVERIFY(agent.start(history));
+    QTRY_COMPARE(callbacks.size(), 1);
+    const auto first = callbacks.first();
+    first({{"status", "applied"}, {"step", 1}});
+    QTRY_COMPARE(callbacks.size(), 2);
+    first({{"status", "failed"}, {"error", "stale"}});
+    QCOMPARE(committed.size(), 1);
+    callbacks.last()({{"status", "applied"}, {"step", 2}});
+    QTRY_COMPARE(finished.size(), 1);
+    QCOMPARE(committed.size(), 2);
+    QCOMPARE(server.requests.size(), 3);
+    const auto output = server.requests.last()["input"]
+                            .toArray()
+                            .last()
+                            .toObject()["output"]
+                            .toString();
+    QCOMPARE(QJsonDocument::fromJson(output.toUtf8()).object()["step"].toInt(),
+             2);
   }
 
   void gemini() {
@@ -193,6 +274,71 @@ private slots:
     QCOMPARE(agent.history().messages().size(), 2);
     QCOMPARE(agent.history().messages().last().text, "done");
     QCOMPARE(server.requests.size(), 2);
+  }
+
+  void asyncToolLifetime() {
+    Server server;
+    QVERIFY(server.listen(QHostAddress::LocalHost));
+    Agent agent(server.model());
+    QMap<int, ToolCompletion> pending;
+    QList<QPointer<QObject>> owners;
+    QVERIFY(
+        agent.addAsyncTool(inspect, [&](QObject *owner, const QJsonObject &args,
+                                        std::stop_token, ToolCompletion done) {
+          QCOMPARE(QThread::currentThread(), agent.thread());
+          owners.append(owner);
+          pending.insert(args["id"].toInt(), std::move(done));
+        }));
+    QSignalSpy finished(&agent, &Agent::finished),
+        cancelled(&agent, &Agent::canceled), failed(&agent, &Agent::failed);
+    History history;
+    QVERIFY(history.append({Role::User, "query"}));
+    server.replies = {calls, answer};
+    QVERIFY(agent.start(history));
+    QTRY_COMPARE(pending.size(), 2);
+    pending.value(2)({{"value", 2}});
+    pending.value(2)({{"value", "duplicate"}});
+    QCOMPARE(server.requests.size(), 1);
+    pending.value(1)({{"value", QString(25000, 'x')}});
+    QTRY_COMPARE(finished.size(), 1);
+    const auto results = server.requests.last()["input"].toArray();
+    QCOMPARE(results.size(), 5);
+    QVERIFY(results.at(3).toObject()["output"].toString().contains("error"));
+    QCOMPARE(results.at(4).toObject()["output"].toString(), R"({"value":2})");
+    QTRY_VERIFY(owners.first().isNull() && owners.last().isNull());
+
+    pending.clear();
+    server.replies = {calls, answer};
+    QVERIFY(agent.start(history));
+    QTRY_COMPARE(pending.size(), 2);
+    agent.cancel();
+    QCOMPARE(cancelled.size(), 1);
+    QVERIFY(agent.history().buildContext());
+    QVERIFY(agent.start(history));
+    for (const auto &late : std::as_const(pending))
+      late({{"value", "late"}});
+    QTRY_COMPARE(finished.size(), 2);
+    QCOMPARE(agent.history().messages().size(), 2);
+    QVERIFY(!QJsonDocument(server.requests.last()).toJson().contains("late"));
+
+    pending.clear();
+    bool selected = true;
+    server.replies = {calls};
+    QVERIFY(agent.start(history, {.stillSelected = [&] { return selected; }}));
+    QTRY_COMPARE(pending.size(), 2);
+    selected = false;
+    for (const auto &result : std::as_const(pending))
+      result({{"value", "stale"}});
+    QCOMPARE(cancelled.size(), 2);
+    QCOMPARE(server.requests.size(), 5);
+    pending.clear();
+    server.replies = {calls};
+    QVERIFY(agent.start(history, {.timeoutMs = 500}));
+    QTRY_COMPARE(pending.size(), 2);
+    QTRY_COMPARE(failed.size(), 1);
+    QTRY_VERIFY(owners.last().isNull());
+    QVERIFY(agent.history().buildContext());
+    QCOMPARE(server.requests.size(), 6);
   }
 
   void replayScope() {
@@ -349,12 +495,13 @@ data: {"candidates":[{"content":{"parts":[{"text":"案"}]},"finishReason":"STOP"
 
   void modelValidation() {
     Model model{Protocol::Responses, {}, "demo", "token"};
-    for (auto url : {"", "ftp://localhost/v1", "http://localhost/v1",
-                     "http://example.org/v1", "https://user:secret@example.org/v1",
-                     "https://@example.org/v1", "https://example.org/v1?k=v",
-                     "https://example.org/v1#", "https://example.org:0/",
-                     "https://example.org/v1/responses/", "https://example.org/../v1",
-                     "https://example.org/v1/chat/completions"}) {
+    for (auto url :
+         {"", "ftp://localhost/v1", "http://localhost/v1",
+          "http://example.org/v1", "https://user:secret@example.org/v1",
+          "https://@example.org/v1", "https://example.org/v1?k=v",
+          "https://example.org/v1#", "https://example.org:0/",
+          "https://example.org/v1/responses/", "https://example.org/../v1",
+          "https://example.org/v1/chat/completions"}) {
       model.baseUrl = QUrl(url, QUrl::StrictMode);
       QVERIFY2(!model.validate(), url);
     }
@@ -363,6 +510,10 @@ data: {"candidates":[{"content":{"parts":[{"text":"案"}]},"finishReason":"STOP"
       model.baseUrl = QUrl(url);
       QVERIFY2(model.validate(), url);
     }
+    model.baseUrl = QUrl("http://127.0.0.1/");
+    QCOMPARE(model.endpoint().path(), "/responses");
+    model.baseUrl = QUrl("https://example.org/v1///");
+    QCOMPARE(model.endpoint().path(), "/v1/responses");
     model.apiKey = "bad\r\nvalue";
     QVERIFY(!model.validate());
     model.apiKey = {};
@@ -371,132 +522,13 @@ data: {"candidates":[{"content":{"parts":[{"text":"案"}]},"finishReason":"STOP"
     QVERIFY(!model.validate());
     model.name = "models/test-1.2";
     QVERIFY(model.validate());
-    QCOMPARE(model.endpoint(true).path(), "/v1/models/test-1.2:streamGenerateContent");
+    QCOMPARE(model.endpoint(true).path(),
+             "/v1/models/test-1.2:streamGenerateContent");
     AssistantConfig config{model};
     config.timeoutSeconds = 0;
     QVERIFY(!config.validate());
     config.timeoutSeconds = AssistantConfig::maxTimeoutSeconds + 1;
     QVERIFY(!config.validate());
-  }
-
-  void settingsFailureAndRecovery() {
-    QTemporaryDir dir;
-    QVERIFY(dir.isValid());
-    const auto path = dir.filePath("assistant.json");
-    QFile file(path);
-    QVERIFY(file.open(QIODevice::WriteOnly));
-    file.write("[broken");
-    file.close();
-    AssistantSettings settings(QDir(dir.path()));
-    AssistantSettingsDialog dialog(settings);
-    dialog.show();
-    QCOMPARE(settings.state(), AssistantSettings::State::LoadError);
-    auto *retry = dialog.findChild<QPushButton *>("retryAssistantSettings");
-    auto *save = dialog.findChild<QPushButton *>("saveAssistantSettings");
-    auto *model = dialog.findChild<QLineEdit *>("assistantModelId");
-    auto *key = dialog.findChild<QLineEdit *>("assistantApiKey");
-    auto *url = dialog.findChild<QLineEdit *>("assistantBaseUrl");
-    auto *once = dialog.findChild<QPushButton *>("useAssistantOnce");
-    QVERIFY(retry && save && model && key && url && once);
-    model->setText("valid");
-    key->setText("session-token");
-    QVERIFY(once->isEnabled());
-    QVERIFY(!save->isEnabled() && retry->isVisible());
-    QVERIFY(file.open(QIODevice::ReadOnly));
-    QCOMPARE(file.readAll(), "[broken");
-    file.close();
-    QVERIFY(file.remove());
-    retry->click();
-    QCOMPARE(settings.state(), AssistantSettings::State::Ready);
-    QVERIFY(key->text().isEmpty());
-    QVERIFY(model->text().isEmpty());
-    url->setText("http://127.0.0.1:7777/v1");
-    model->setText("local");
-    QVERIFY(save->isEnabled());
-    QVERIFY(QDir().mkdir(path));
-    save->click();
-    QVERIFY(dialog.isVisible());
-    QVERIFY(!settings.configured());
-    QVERIFY(dialog.findChild<QLabel *>("assistantSettingsStatus")->text().contains("失败"));
-    QCOMPARE(model->text(), "local");
-    QVERIFY(QDir().rmdir(path));
-    key->setText("session-token");
-    once->click();
-    QVERIFY(settings.configured() && settings.temporary());
-    QCOMPARE(settings.current().model.apiKey, "session-token");
-    QVERIFY(!file.exists());
-  }
-
-  void testConnection() {
-    QTemporaryDir dir;
-    QVERIFY(dir.isValid());
-    Server server;
-    QVERIFY(server.listen(QHostAddress::LocalHost));
-    AssistantSettings settings(QDir(dir.path()));
-    AssistantSettingsDialog dialog(settings);
-    dialog.show();
-    auto *protocol = dialog.findChild<QComboBox *>("assistantProtocol");
-    auto *url = dialog.findChild<QLineEdit *>("assistantBaseUrl");
-    auto *name = dialog.findChild<QLineEdit *>("assistantModelId");
-    auto *key = dialog.findChild<QLineEdit *>("assistantApiKey");
-    auto *check = dialog.findChild<QPushButton *>("testAssistantConnection");
-    auto *save = dialog.findChild<QPushButton *>("saveAssistantSettings");
-    auto *status = dialog.findChild<QLabel *>("assistantSettingsStatus");
-    auto *stream = dialog.findChild<QCheckBox *>("assistantStream");
-    QVERIFY(protocol && url && name && key && check && save && status && stream);
-    QVERIFY(stream->isChecked());
-    QVERIFY(!check->isEnabled());
-    key->setText("old");
-    url->setText("http://example.org/v1");
-    QVERIFY(key->text().isEmpty());
-    name->setText("model");
-    QVERIFY(!save->isEnabled() && !check->isEnabled());
-    url->setText(server.model().baseUrl.toString());
-    key->setText("probe-key");
-    server.replies = {"data: {\"type\":\"response.completed\",\"response\":" + answer + "}\n\n"};
-    QVERIFY(server.requests.isEmpty());
-    check->click();
-    QVERIFY(!save->isEnabled() && !url->isEnabled());
-    QTRY_VERIFY(status->text().contains("成功"));
-    QCOMPARE(server.requests.size(), 1);
-    QVERIFY(server.headers.first().contains("authorization: bearer probe-key"));
-    const auto request = server.requests.first();
-    QVERIFY(request["stream"].toBool());
-    QCOMPARE(request["input"].toArray().size(), 1);
-    QCOMPARE(request["input"].toArray().first().toObject()["content"].toString(), "请只回复 OK");
-    QVERIFY(!request.contains("tools"));
-    QVERIFY(!settings.configured());
-    QVERIFY(!QFile::exists(dir.filePath("assistant.json")));
-
-    protocol->setCurrentIndex(1);
-    QCOMPARE(url->text(), Model::defaultBaseUrl(Protocol::Gemini).toString());
-    QVERIFY(name->text().isEmpty() && key->text().isEmpty());
-    QVERIFY(!status->text().contains("成功"));
-    url->setText(server.model().baseUrl.toString());
-    name->setText("wrong/id");
-    QVERIFY(!check->isEnabled() && !save->isEnabled());
-    name->setText("models/demo");
-    stream->setChecked(false);
-    server.replies = {R"({"candidates":[{"finishReason":"STOP","content":{"parts":[{"text":"ok"}]}}]})"};
-    check->click();
-    QTRY_VERIFY(status->text().contains("成功"));
-    QCOMPARE(server.requests.size(), 2);
-    QVERIFY(server.headers.last().contains("/v1/models/demo:generatecontent "));
-    QVERIFY(!server.headers.last().contains("probe-key"));
-    QVERIFY(!server.requests.last().contains("tools"));
-    server.replies = {R"({"error":"probe-key"})"};
-    check->click();
-    QTRY_VERIFY(status->text().contains("失败"));
-    QVERIFY(!status->text().contains("probe-key"));
-    check->click();
-    QTRY_COMPARE(server.requests.size(), 4);
-    check->click();
-    QVERIFY(save->isEnabled() && status->text().contains("停止"));
-    check->click();
-    QTRY_COMPARE(server.requests.size(), 5);
-    dialog.reject();
-    QVERIFY(!settings.configured());
-    QVERIFY(!QFile::exists(dir.filePath("assistant.json")));
   }
 
   void switchingModels() {
@@ -521,15 +553,10 @@ data: {"candidates":[{"content":{"parts":[{"text":"案"}]},"finishReason":"STOP"
     QTRY_VERIFY(output->toPlainText().endsWith("done"));
     QVERIFY(!first.requests.first().contains("stream"));
 
-    // 已有凭据不能回填到输入控件。相同服务仅调整超时时保留密钥和历史。
-    choose->click();
-    QPointer<QDialog> dialog = page.findChild<QDialog *>("assistantSettingsDialog");
-    QVERIFY(dialog && dialog->isVisible());
-    auto *key = dialog->findChild<QLineEdit *>("assistantApiKey");
-    QVERIFY(key->text().isEmpty() && key->placeholderText().contains("沿用"));
-    dialog->findChild<QSpinBox *>("assistantTimeout")->setValue(2);
-    dialog->findChild<QPushButton *>("useAssistantOnce")->click();
-    QTRY_VERIFY(!dialog);
+    // 相同服务仅调整超时时保留密钥和历史。
+    AssistantConfig updated = settings.current();
+    updated.timeoutSeconds = 2;
+    QVERIFY(settings.apply(updated, true));
     QCOMPARE(settings.current().model.apiKey, "dummy");
     QVERIFY(output->toPlainText().contains("private"));
 
@@ -539,11 +566,10 @@ data: {"candidates":[{"content":{"parts":[{"text":"案"}]},"finishReason":"STOP"
     QVERIFY(!choose->isEnabled());
     QCOMPARE(first.requests.last()["input"].toArray().size(), 3);
     input->setPlainText("draft");
-    AssistantSettingsDialog editor(settings);
-    editor.show();
-    editor.findChild<QLineEdit *>("assistantBaseUrl")->setText(second.model().baseUrl.toString());
-    editor.findChild<QLineEdit *>("assistantModelId")->setText("second-model");
-    editor.findChild<QPushButton *>("useAssistantOnce")->click();
+    auto next = second.model();
+    next.name = "second-model";
+    next.apiKey.clear();
+    QVERIFY(settings.apply({next, false}, true));
     QVERIFY(settings.current().model.apiKey.isEmpty());
     QVERIFY(choose->isEnabled() && choose->text().contains("second-model"));
     QCOMPARE(input->toPlainText(), "draft");
@@ -558,8 +584,13 @@ data: {"candidates":[{"content":{"parts":[{"text":"案"}]},"finishReason":"STOP"
     QCOMPARE(sent.size(), 1);
     QCOMPARE(sent.first().toObject()["content"].toString(), "draft");
     QVERIFY(!QFile::exists(dir.filePath("assistant.json")));
+    input->setPlainText("already sent");
+    send->click();
+    QTRY_COMPARE(second.requests.size(), 2);
     QVERIFY(settings.clear());
     QVERIFY(!settings.configured() && output->toPlainText().isEmpty());
+    QVERIFY(input->toPlainText().isEmpty());
+    QVERIFY(!QFile::exists(dir.filePath("assistant.json")));
   }
 
   void chatPage() {
@@ -577,6 +608,23 @@ data: {"candidates":[{"content":{"parts":[{"text":"案"}]},"finishReason":"STOP"
     tabs.createTab("首页", new QWidget);
     auto *page = new ChatPage(settings);
     tabs.createTab("助手", page);
+    auto *settingsPage = new SettingsPage;
+    QVERIFY(settingsPage->registerPage(
+        {"assistant", "AI 助手", {}, 50, [](QWidget *parent) {
+           auto *section =
+               new SettingsSection(SettingsSection::SaveMode::Managed, parent);
+           section->setObjectName("assistantSettingsSlot");
+           return section;
+         }}));
+    tabs.createTab("设置", settingsPage);
+    int settingsOpened = 0;
+    page->setSettingsHandler([&] {
+      ++settingsOpened;
+      if (!settingsPage->selectPage("assistant"))
+        return false;
+      tabs.selectTab(settingsPage);
+      return true;
+    });
     MainWindow window(tabs);
     window.show();
     auto *bar = window.findChild<QTabBar *>("launcherTabs");
@@ -590,19 +638,23 @@ data: {"candidates":[{"content":{"parts":[{"text":"案"}]},"finishReason":"STOP"
     QVERIFY(input && messages && button && model);
     QVERIFY(!button->isEnabled());
     model->click();
-    auto *dialog = page->findChild<QDialog *>("assistantSettingsDialog");
-    QVERIFY(dialog && dialog->isVisible());
-    dialog->findChild<QLineEdit *>("assistantBaseUrl")->setText(server.model().baseUrl.toString());
-    dialog->findChild<QLineEdit *>("assistantModelId")->setText("test");
-    QCOMPARE(dialog->findChild<QLineEdit *>("assistantApiKey")->echoMode(), QLineEdit::Password);
-    dialog->findChild<QPushButton *>("saveAssistantSettings")->click();
+    QCOMPARE(settingsOpened, 1);
+    QTRY_VERIFY(settingsPage->isVisible());
+    QCOMPARE(settingsPage->currentPageKey(), "assistant");
+    QVERIFY(settingsPage->findChild<SettingsSection *>("assistantSettingsSlot"));
+    QTRY_COMPARE(settings.state(), AssistantSettings::State::Ready);
+    QVERIFY(settings.apply({server.model()}, true));
     QVERIFY(settings.configured());
-    QVERIFY(model->text().contains("test"));
+    QTRY_VERIFY(model->text().contains("test"));
+    bar->setCurrentIndex(1);
+    QTRY_VERIFY(page->isVisible());
     input->setPlainText("test");
     QTest::keyClick(input, Qt::Key_Return, Qt::ShiftModifier);
     QVERIFY(input->toPlainText().contains('\n'));
     QTest::keyClick(input, Qt::Key_Return);
-    QTRY_VERIFY(messages->toPlainText().endsWith("done"));
+    QTRY_VERIFY2(messages->toPlainText().endsWith("done"),
+                 qPrintable(QString("text=%1 requests=%2").arg(
+                     messages->toPlainText()).arg(server.requests.size())));
     QVERIFY(!messages->toPlainText().contains("dodone"));
     input->setPlainText("another");
     button->click();
@@ -646,10 +698,21 @@ data: {"candidates":[{"content":{"parts":[{"text":"案"}]},"finishReason":"STOP"
     QTRY_VERIFY(messages->toPlainText().endsWith("done"));
     QCOMPARE(server.requests.size(), 4);
     auto request = server.requests.at(2);
-    QCOMPARE(request["tools"].toArray().size(), 5);
+    QSet<QString> names;
+    for (const auto &tool : request["tools"].toArray())
+      names.insert(tool.toObject()["name"].toString());
+    const QSet<QString> expected{
+        "ask_user",       "instance_info", "check_java",      "search_mods",
+        "duplicate_mods", "log_summary",   "read_log_errors", "list_config",
+        "read_config",    "search_files",  "edit_config",     "manage_file"};
+    QCOMPARE(names, expected);
     QCOMPARE(request["tool_choice"].toObject()["name"].toString(),
              "instance_info");
     QCOMPARE(request["input"].toArray().size(), 2);
+    const auto rules = request["input"].toArray().first().toObject();
+    QCOMPARE(rules["role"].toString(), "developer");
+    QCOMPARE(rules["content"].toString(), instanceInstructions());
+    QVERIFY(!messages->toPlainText().contains(instanceInstructions()));
     const auto payload = QJsonDocument(server.requests.last()).toJson();
     QVERIFY(payload.contains("1.21"));
     QVERIFY(!payload.contains("/private/"));
@@ -666,12 +729,16 @@ data: {"candidates":[{"content":{"parts":[{"text":"案"}]},"finishReason":"STOP"
     auto *top = window.findChild<TopBar *>();
     auto controls =
         top->findChildren<QToolButton *>(Qt::FindDirectChildrenOnly);
-    QCOMPARE(controls.size(), 2);
+    QCOMPARE(controls.size(), 3);
     QTest::mousePress(top, Qt::LeftButton);
     QTest::mouseRelease(top, Qt::LeftButton);
     controls.first()->click();
     QVERIFY(window.isMinimized());
     window.showNormal();
+    controls[1]->click();
+    QVERIFY(window.isMaximized());
+    controls[1]->click();
+    QVERIFY(!window.isMaximized());
     controls.last()->click();
     QVERIFY(!window.isVisible());
   }

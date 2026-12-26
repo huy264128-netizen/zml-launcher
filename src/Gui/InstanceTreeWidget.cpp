@@ -3,6 +3,7 @@
 #include <QAction>
 #include <QDrag>
 #include <QDragEnterEvent>
+#include <QDragLeaveEvent>
 #include <QDragMoveEvent>
 #include <QDropEvent>
 #include <QMimeData>
@@ -12,11 +13,15 @@
 #include <QPointer>
 #include <QInputDialog>
 #include <QLabel>
+#include <QKeyEvent>
 #include <QLineEdit>
 #include <QMenu>
+#include <QPainter>
 #include <QSet>
 #include <QStyle>
+#include "LauncherIcon_p.hpp"
 #include <QTreeWidget>
+#include <QVariantAnimation>
 #include <QVBoxLayout>
 #include <algorithm>
 
@@ -35,10 +40,30 @@ public:
         setDragDropMode(QAbstractItemView::DragDrop);
         setDefaultDropAction(Qt::MoveAction);
         setDropIndicatorShown(false);
+        highlight.setDuration(140);
+        highlight.setStartValue(0.0);
+        highlight.setEndValue(1.0);
+        highlight.setEasingCurve(QEasingCurve::OutCubic);
+        connect(&highlight, &QVariantAnimation::valueChanged, this, [this] {
+            if (dropTarget.isValid()) viewport()->update();
+        });
     }
     std::function<bool(const QString &, const QString &, bool)> handleMove;
+    std::function<void(QTreeWidgetItem *)> activateInstance;
 
 protected:
+    void keyPressEvent(QKeyEvent *event) override {
+        if ((event->key() == Qt::Key_Return || event->key() == Qt::Key_Enter) &&
+            event->modifiers() == Qt::NoModifier && currentItem()) {
+            if (currentItem()->data(0, folderRole).toBool())
+                currentItem()->setExpanded(!currentItem()->isExpanded());
+            else if (!event->isAutoRepeat())
+                activateInstance(currentItem());
+            event->accept();
+            return;
+        }
+        QTreeWidget::keyPressEvent(event);
+    }
     QStringList mimeTypes() const override { return {QString::fromLatin1(nodeMime)}; }
     QMimeData *mimeData(const QList<QTreeWidgetItem *> &items) const override {
         if (items.size() != 1 || !items.first()->flags().testFlag(Qt::ItemIsDragEnabled)) return nullptr;
@@ -50,10 +75,14 @@ protected:
     }
     Qt::DropActions supportedDropActions() const override { return Qt::MoveAction; }
     void startDrag(Qt::DropActions) override {
-        auto *mime = mimeData(selectedItems());
+        const auto items = selectedItems();
+        auto *mime = mimeData(items);
         if (!mime) return;
         QPointer<QDrag> drag = new QDrag(this);
         drag->setMimeData(mime);
+        drag->setPixmap(dragPreview(items.first()));
+        // 预览略偏离指针，避免遮住落点。
+        drag->setHotSpot(QPoint(-12, -8));
         drag->exec(Qt::MoveAction, Qt::MoveAction);
         if (drag) drag->deleteLater();
     }
@@ -70,17 +99,22 @@ protected:
         const auto parent = targetName(event->position().toPoint());
         if (name.isEmpty() || !parent || !(event->possibleActions() & Qt::MoveAction) ||
             !handleMove || !handleMove(name, *parent, false)) {
+            setDropTarget(nullptr);
             event->ignore();
             return;
         }
-        if (auto *target = itemAt(event->position().toPoint())) {
-            setCurrentItem(target);
-            target->setExpanded(true);
-        }
+        auto *target = itemAt(event->position().toPoint());
+        setDropTarget(target ? target : topLevelItem(0));
+        if (target) target->setExpanded(true);
         event->setDropAction(Qt::MoveAction);
         event->accept();
     }
+    void dragLeaveEvent(QDragLeaveEvent *event) override {
+        setDropTarget(nullptr);
+        QTreeWidget::dragLeaveEvent(event);
+    }
     void dropEvent(QDropEvent *event) override {
+        setDropTarget(nullptr);
         const auto name = sourceName(event->mimeData());
         const auto parent = targetName(event->position().toPoint());
         if (name.isEmpty() || !parent || !(event->possibleActions() & Qt::MoveAction) ||
@@ -92,7 +126,54 @@ protected:
         event->accept();
     }
 
+    void drawRow(QPainter *painter, const QStyleOptionViewItem &option,
+                 const QModelIndex &index) const override {
+        QTreeWidget::drawRow(painter, option, index);
+        if (index != dropTarget) return;
+        painter->save();
+        painter->setRenderHint(QPainter::Antialiasing);
+        painter->setOpacity(highlight.currentValue().toReal());
+        auto accent = palette().highlight().color();
+        painter->setPen(accent);
+        accent.setAlpha(42);
+        painter->setBrush(accent);
+        painter->drawRoundedRect(option.rect.adjusted(1, 1, -1, -1), 5, 5);
+        painter->restore();
+    }
+
 private:
+    QPersistentModelIndex dropTarget;
+    QVariantAnimation highlight;
+    void setDropTarget(QTreeWidgetItem *item) {
+        const auto index = indexFromItem(item);
+        if (dropTarget == index) return;
+        highlight.stop();
+        if (dropTarget.isValid()) viewport()->update();
+        dropTarget = index;
+        if (index.isValid()) highlight.start();
+    }
+    QPixmap dragPreview(const QTreeWidgetItem *item) const {
+        const auto labelFont = item->font(0).resolve(font());
+        const QFontMetrics metrics(labelFont);
+        const int icon = style()->pixelMetric(QStyle::PM_SmallIconSize, nullptr, this);
+        const auto label = metrics.elidedText(item->text(0), Qt::ElideRight, 240);
+        const QSize size(10 + icon + 6 + metrics.horizontalAdvance(label) + 10,
+                         std::max(icon, metrics.height()) + 12);
+        QPixmap preview(size * devicePixelRatioF());
+        preview.setDevicePixelRatio(devicePixelRatioF());
+        preview.fill(Qt::transparent);
+        QPainter painter(&preview);
+        painter.setRenderHint(QPainter::Antialiasing);
+        painter.setPen(palette().highlight().color());
+        painter.setBrush(palette().base());
+        painter.drawRoundedRect(QRectF(QPointF(), size).adjusted(1, 1, -1, -1), 7, 7);
+        item->icon(0).paint(&painter, 10, (size.height() - icon) / 2, icon, icon);
+        painter.setFont(labelFont);
+        painter.setPen(palette().text().color());
+        painter.drawText(QRect(QPoint(), size).adjusted(16 + icon, 0, -8, 0),
+                         Qt::AlignVCenter | Qt::AlignLeft | Qt::TextSingleLine, label);
+        return preview;
+    }
     const QString identity = QUuid::createUuid().toString();
     QString sourceName(const QMimeData *mime) const {
         const auto object = QJsonDocument::fromJson(mime->data(nodeMime)).object();
@@ -112,8 +193,12 @@ private:
 InstanceTreeWidget::InstanceTreeWidget(DotMinecraft &minecraft, QWidget *parent)
     : QWidget(parent), minecraft(minecraft) {
     auto *layout = new QVBoxLayout(this);
+    layout->setContentsMargins(0, 0, 0, 0);
+    layout->setSpacing(8);
     create = new QAction(tr("创建目录"), this);
     rename = new QAction(tr("目录重命名"), this);
+    removeEmpty = new QAction(tr("删除空目录"), this);
+    removeEmpty->setObjectName("removeEmptyFolderAction");
     move = new QAction(tr("移动节点"), this);
     selection = new QLabel(this);
     selection->setObjectName("selectedInstanceLabel");
@@ -129,7 +214,10 @@ InstanceTreeWidget::InstanceTreeWidget(DotMinecraft &minecraft, QWidget *parent)
         return candidate.moveInstanceNode(name, parent).has_value();
     };
     tree->setObjectName("instanceTree");
+    tree->setAccessibleName(tr("游戏实例"));
+    tree->setAccessibleDescription(tr("双击或按回车选择实例。使用右键菜单管理分组。"));
     tree->setHeaderHidden(true);
+    tree->setUniformRowHeights(true);
     tree->setSelectionMode(QAbstractItemView::SingleSelection);
     tree->setEditTriggers(QAbstractItemView::NoEditTriggers);
     tree->setContextMenuPolicy(Qt::CustomContextMenu);
@@ -142,9 +230,10 @@ InstanceTreeWidget::InstanceTreeWidget(DotMinecraft &minecraft, QWidget *parent)
     layout->addWidget(error);
     connect(create, &QAction::triggered, this, &InstanceTreeWidget::promptCreate);
     connect(rename, &QAction::triggered, this, &InstanceTreeWidget::promptRename);
+    connect(removeEmpty, &QAction::triggered, this, [this] { removeEmptyFolder(currentNode()); });
     connect(move, &QAction::triggered, this, &InstanceTreeWidget::promptMove);
     connect(tree, &QTreeWidget::itemSelectionChanged, this, &InstanceTreeWidget::updateActions);
-    connect(tree, &QTreeWidget::itemDoubleClicked, this, [this](QTreeWidgetItem *item, int) {
+    view->activateInstance = [this](QTreeWidgetItem *item) {
         if (!validTree || item->data(0, folderRole).toBool()) return;
         const auto name = item->data(0, nameRole).toString();
         if (const auto result = this->minecraft.selectInstance(name); !result) {
@@ -154,11 +243,23 @@ InstanceTreeWidget::InstanceTreeWidget(DotMinecraft &minecraft, QWidget *parent)
         error->hide();
         updateSelectedInstance();
         emit instanceSelected(name);
-    });
+    };
+    connect(tree, &QTreeWidget::itemDoubleClicked, this, view->activateInstance);
     connect(tree, &QTreeWidget::customContextMenuRequested, this, [this](const QPoint &pos) {
         tree->setCurrentItem(tree->itemAt(pos) ? tree->itemAt(pos) : items.value(QString{}));
         QMenu menu(this);
-        menu.addActions({create, rename, move});
+        menu.addAction(create);
+        if (!renameInstance || !renameInstance->isEnabled()) menu.addAction(rename);
+        menu.addAction(move);
+        if (rename->isEnabled()) menu.addAction(removeEmpty);
+        if (renameInstance && renameInstance->isEnabled()) {
+            menu.addSeparator();
+            menu.addActions({renameInstance, trashInstance});
+        }
+        if (openTrash && (currentNode().isEmpty() || renameInstance->isEnabled())) {
+            menu.addSeparator();
+            menu.addAction(openTrash);
+        }
         menu.exec(tree->viewport()->mapToGlobal(pos));
     });
     refresh();
@@ -191,7 +292,9 @@ void InstanceTreeWidget::refresh() {
     auto *root = new QTreeWidgetItem(tree, {tr("根目录")});
     root->setData(0, nameRole, QString{});
     root->setData(0, folderRole, true);
-    root->setIcon(0, style()->standardIcon(QStyle::SP_DirIcon));
+    const QIcon folderIcon(new LauncherIcon(LauncherIcon::Folder));
+    const QIcon instanceIcon(new LauncherIcon(LauncherIcon::Instance));
+    root->setIcon(0, folderIcon);
     root->setFlags((root->flags() & ~Qt::ItemIsDragEnabled) | Qt::ItemIsDropEnabled);
     items.insert(QString{}, root);
     const auto folderNames = minecraft.instanceFolderNames();
@@ -213,7 +316,7 @@ void InstanceTreeWidget::refresh() {
             item->setData(0, folderRole, folder);
             item->setFlags((item->flags() | Qt::ItemIsDragEnabled) & ~Qt::ItemIsDropEnabled);
             if (folder) item->setFlags(item->flags() | Qt::ItemIsDropEnabled);
-            item->setIcon(0, style()->standardIcon(folder ? QStyle::SP_DirIcon : QStyle::SP_FileIcon));
+            item->setIcon(0, folder ? folderIcon : instanceIcon);
             items.insert(name, item);
             if (folder) pending.append(name);
         }
@@ -232,7 +335,7 @@ void InstanceTreeWidget::refresh() {
 
 void InstanceTreeWidget::updateSelectedInstance() {
     const auto name = minecraft.selectedInstance;
-    selection->setText(name.isEmpty() ? tr("当前版本：未选择（双击实例选择）") : tr("当前版本：%1").arg(name));
+    selection->setText(name.isEmpty() ? tr("双击或按回车选择实例") : tr("当前实例 · %1").arg(name));
     for (auto it = items.cbegin(); it != items.cend(); ++it) {
         auto font = it.value()->font(0);
         font.setBold(!name.isEmpty() && it.key() == name);
@@ -246,7 +349,14 @@ void InstanceTreeWidget::updateActions() {
     const bool folder = selected && item->data(0, folderRole).toBool();
     create->setEnabled(validTree);
     rename->setEnabled(folder && !currentNode().isEmpty());
+    removeEmpty->setEnabled(folder && !currentNode().isEmpty() && item->childCount() == 0);
     move->setEnabled(selected && !currentNode().isEmpty());
+    if (renameInstance) {
+        const bool instance = selected && !folder && !currentNode().isEmpty();
+        renameInstance->setEnabled(instance);
+        trashInstance->setEnabled(instance);
+        openTrash->setEnabled(validTree);
+    }
 }
 
 bool InstanceTreeWidget::apply(
@@ -272,6 +382,11 @@ bool InstanceTreeWidget::createFolder(const QString &name, const QString &parent
 }
 bool InstanceTreeWidget::renameFolder(const QString &name, const QString &newName) {
     return apply([&](DotMinecraft &candidate) { return candidate.renameInstanceFolder(name, newName); }, newName);
+}
+bool InstanceTreeWidget::removeEmptyFolder(const QString &name) {
+    const auto *item = items.value(name);
+    const auto parent = item && item->parent() ? item->parent()->data(0, nameRole).toString() : QString{};
+    return apply([&](DotMinecraft &candidate) { return candidate.removeEmptyInstanceFolder(name); }, parent);
 }
 bool InstanceTreeWidget::moveNode(const QString &name, const QString &parent) {
     return apply([&](DotMinecraft &candidate) { return candidate.moveInstanceNode(name, parent); }, name);

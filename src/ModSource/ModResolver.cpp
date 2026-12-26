@@ -1,16 +1,14 @@
 #include "ModSource/ModResolver.hpp"
 #include "ModLibrary/ModMetadata.hpp"
+#include <QCoreApplication>
 #include <QFileInfo>
 #include <algorithm>
 
 namespace {
-QString projectKey(const ModRef &ref) {
-  return ref.sourceId + ':' + ref.projectId;
-}
-
 struct Requirement {
   ModRef ref;
   QStringList path;
+  QString optionalKey;
 };
 
 struct Selected {
@@ -149,7 +147,8 @@ ModInstallPlan resolveMods(const ModRef &root, const ModFilter &filter,
                            const QDir &target, const ModHashIndex &index,
                            const QSet<QString> &selectedOptional,
                            const ModInfoLookup &lookup,
-                           const InstanceModIndex &installedMods) {
+                           const InstanceModIndex &installedMods,
+                           const QHash<QString, QString> &selectedVersions) {
   ModInstallPlan plan;
   QHash<QString, Selected> selected;
   QSet<QString> attempted;
@@ -172,7 +171,7 @@ ModInstallPlan resolveMods(const ModRef &root, const ModFilter &filter,
   using Reply = std::expected<ModInfo, ModSourceError>;
   QHash<QString, Reply> cache;
   const auto fetch = [&](const ModRef &ref, const ModFilter &criteria = {}) {
-    const auto key = projectKey(ref) + ':' + ref.releaseId + ':' +
+    const auto key = modProjectKey(ref) + ':' + ref.releaseId + ':' +
                      criteria.minecraftVersion + ':' + criteria.loader;
     if (const auto cached = cache.constFind(key); cached != cache.cend())
       return *cached;
@@ -186,7 +185,7 @@ ModInstallPlan resolveMods(const ModRef &root, const ModFilter &filter,
       response->releases.append(page->releases);
       if (page->nextCursor == response->nextCursor) {
         response = std::unexpected(ModSourceError{
-            ModSourceError::Code::InvalidData, "版本分页游标未推进。"});
+            ModSourceError::Code::InvalidData, QCoreApplication::translate("ModSource", "版本分页游标未推进。")});
         break;
       }
       response->nextCursor = page->nextCursor;
@@ -210,7 +209,7 @@ ModInstallPlan resolveMods(const ModRef &root, const ModFilter &filter,
 
   QString rootKey;
   if (!root.projectId.isEmpty())
-    rootKey = projectKey(root);
+    rootKey = modProjectKey(root);
 
   QSet<QString> removalFileNames;
   const auto addRemoval = [&](const InstalledModRecord &rec,
@@ -228,7 +227,7 @@ ModInstallPlan resolveMods(const ModRef &root, const ModFilter &filter,
     for (auto &item : layer) {
       if (!canonicalize(item))
         continue;
-      const auto key = projectKey(item.ref);
+      const auto key = modProjectKey(item.ref);
       if (rootKey.isEmpty())
         rootKey = key;
       if (!groups.contains(key))
@@ -245,15 +244,30 @@ ModInstallPlan resolveMods(const ModRef &root, const ModFilter &filter,
           plan.unresolved.append(item.path.join(" → ") + " · " + message);
       };
       QSet<QString> pinned;
-      for (const auto &item : requests)
+      auto &options = plan.options[key];
+      for (const auto &item : requests) {
+        if (item.optionalKey.isEmpty())
+          options.required = true;
+        else
+          options.optionalKeys.insert(item.optionalKey);
         if (!item.ref.releaseId.isEmpty())
           pinned.insert(item.ref.releaseId);
+      }
+      const auto requestedVersion = selectedVersions.value(key);
+      if (!requestedVersion.isEmpty() && !pinned.isEmpty() &&
+          !pinned.contains(requestedVersion)) {
+        report(QCoreApplication::translate("ModSource", "所选版本与依赖指定的固定版本冲突。"));
+        continue;
+      }
       if (const auto prior = selected.constFind(key);
           prior != selected.cend()) {
         if (!pinned.isEmpty() &&
             (pinned.size() != 1 || !pinned.contains(prior->ref.releaseId))) {
-          report("固定版本与已选版本冲突，已选路径为 " +
+          report(QCoreApplication::translate("ModSource", "固定版本与已选版本冲突，已选路径为 ") +
                  prior->path.join(" → ") + " / " + prior->ref.releaseId);
+        } else if (!pinned.isEmpty()) {
+          // 更深一层的依赖也可能固定先前已解析的项目。
+          options.versions.clear();
         }
         continue;
       }
@@ -261,20 +275,21 @@ ModInstallPlan resolveMods(const ModRef &root, const ModFilter &filter,
         continue;
       attempted.insert(key);
       if (pinned.size() > 1) {
-        report("依赖要求不同的固定版本。");
+        report(QCoreApplication::translate("ModSource", "依赖要求不同的固定版本。"));
         continue;
       }
 
-      const bool isPinned = !pinned.isEmpty();
+      const bool isPinned = !pinned.isEmpty() || !requestedVersion.isEmpty();
       auto ref = requests.first().ref;
-      ref.releaseId = isPinned ? *pinned.cbegin() : QString{};
-      auto response = fetch(ref, isPinned ? ModFilter{} : filter);
+      ref.releaseId = pinned.isEmpty() ? QString{} : *pinned.cbegin();
+      auto response = fetch(ref, pinned.isEmpty() ? filter : ModFilter{});
       if (!response) {
         report(response.error().message);
         continue;
       }
 
       const ModRelease *best = nullptr;
+      options.project = response->project;
       int bestRank = -1;
       QList<const ModRelease *> compatibleReleases;
       for (const auto &candidate : response->releases) {
@@ -285,6 +300,11 @@ ModInstallPlan resolveMods(const ModRef &root, const ModFilter &filter,
             !compatible(candidate, filter))
           continue;
         compatibleReleases.append(&candidate);
+        if (pinned.isEmpty() && !candidate.releaseId.isEmpty())
+          options.versions.append({candidate.releaseId, candidate.version});
+        if (!requestedVersion.isEmpty() &&
+            candidate.releaseId != requestedVersion)
+          continue;
         const auto rank = localRank(*file, target, index);
         if (!best || rank > bestRank ||
             (rank == bestRank && candidate.publishedAt > best->publishedAt)) {
@@ -293,11 +313,16 @@ ModInstallPlan resolveMods(const ModRef &root, const ModFilter &filter,
         }
       }
       if (!best) {
-        report("找不到兼容且有下载地址和哈希的 JAR。");
+        report(QCoreApplication::translate("ModSource", "找不到兼容且有下载地址和哈希的 JAR。"));
         continue;
       }
 
       ref.releaseId = best->releaseId;
+      if (response->project.kind == ResourceKind::Mod &&
+          response->project.ref.sourceId == ref.sourceId &&
+          response->project.ref.projectId == ref.projectId &&
+          installedMods.isFor(QFileInfo(target.path()).dir()))
+        installedMods.rememberRelease(ref, *best);
       const auto title = response->project.name;
       const auto *bestFile = installFile(*best);
       selected.insert(key, {ref, title, *best, requests.first().path});
@@ -416,14 +441,14 @@ ModInstallPlan resolveMods(const ModRef &root, const ModFilter &filter,
           if (exactAlreadyInstalled) {
             plan.skipped.append({ref, title, bestFile->fileName,
                                  candidateModIds, existingVer, existingFile,
-                                 QStringLiteral("实例中已有相同版本")});
+                                 QCoreApplication::translate("ModSource", "实例中已有相同版本")});
           } else {
             planned.existingVersion = existingVer;
             planned.existingFileName = existingFile;
             plan.files.append(std::move(planned));
             for (const auto &rec : matchedExisting) {
               if (!sameAsTarget(rec)) {
-                addRemoval(rec, QStringLiteral("主模组升级替换（%1 → %2）")
+                addRemoval(rec, QCoreApplication::translate("ModSource", "主模组升级替换（%1 → %2）")
                                     .arg(displayVersion(rec), best->version));
               }
             }
@@ -470,14 +495,14 @@ ModInstallPlan resolveMods(const ModRef &root, const ModFilter &filter,
             plan.skipped.append(
                 {ref, title, bestFile->fileName, candidateModIds,
                  displayVersion(*usableRecord), usableRecord->fileName,
-                 QStringLiteral("前置依赖已有可用版本")});
+                 QCoreApplication::translate("ModSource", "前置依赖已有可用版本")});
           } else {
             planned.existingVersion = existingVer;
             planned.existingFileName = existingFile;
             plan.files.append(std::move(planned));
             for (const auto &rec : matchedExisting) {
               addRemoval(rec,
-                         QStringLiteral("前置依赖现有版本不兼容，升级替换（%1 → %2）")
+                         QCoreApplication::translate("ModSource", "前置依赖现有版本不兼容，升级替换（%1 → %2）")
                              .arg(displayVersion(rec), best->version));
             }
           }
@@ -485,7 +510,7 @@ ModInstallPlan resolveMods(const ModRef &root, const ModFilter &filter,
       }
 
       if (!best->dependencies) {
-        report("来源未提供依赖数据。");
+        report(QCoreApplication::translate("ModSource", "来源未提供依赖数据。"));
         continue;
       }
       for (const auto &dependency : *best->dependencies) {
@@ -493,7 +518,7 @@ ModInstallPlan resolveMods(const ModRef &root, const ModFilter &filter,
         if (!dependency.target) {
           if (dependency.kind == ModDependency::Kind::Required ||
               dependency.kind == ModDependency::Kind::Unknown)
-            plan.unresolved.append(path.join(" → ") + " · 无法识别依赖 " +
+            plan.unresolved.append(path.join(" → ") + QCoreApplication::translate("ModSource", " · 无法识别依赖 ") +
                                    dependency.fileName);
           continue;
         }
@@ -516,42 +541,49 @@ ModInstallPlan resolveMods(const ModRef &root, const ModFilter &filter,
           break;
         case ModDependency::Kind::Optional: {
           const auto id =
-              projectKey(dependencyRef) + ':' + dependencyRef.releaseId;
-          if (selectedOptional.contains(id))
+              modProjectKey(dependencyRef) + ':' + dependencyRef.releaseId;
+          if (selectedOptional.contains(id)) {
+            item.optionalKey = id;
             layer.append(std::move(item));
-          else
+          } else
             plan.optionalProjects.insert(id, label);
           break;
         }
         case ModDependency::Kind::Embedded:
           break;
         case ModDependency::Kind::Unknown:
-          plan.unresolved.append(path.join(" → ") + " · 未知依赖类型。");
+          plan.unresolved.append(path.join(" → ") + QCoreApplication::translate("ModSource", " · 未知依赖类型。"));
           break;
         }
       }
     }
   }
 
+  // 同一前置可能同时被不同项目声明为必需和可选。已满足的可选项不重复展示。
+  for (auto it = selected.cbegin(); it != selected.cend(); ++it) {
+    plan.optionalProjects.remove(it.key() + ':');
+    plan.optionalProjects.remove(it.key() + ':' + it->ref.releaseId);
+  }
+
   for (auto &item : excluded) {
     if (!canonicalize(item))
       continue;
-    const auto conflict = selected.constFind(projectKey(item.ref));
+    const auto conflict = selected.constFind(modProjectKey(item.ref));
     if (conflict != selected.cend() &&
         (item.ref.releaseId.isEmpty() ||
          item.ref.releaseId == conflict->ref.releaseId)) {
-      plan.unresolved.append(item.path.join(" → ") + " · 与已选模组不兼容。");
+      plan.unresolved.append(item.path.join(" → ") + QCoreApplication::translate("ModSource", " · 与已选模组不兼容。"));
       continue;
     }
     auto response = fetch(item.ref);
     if (!response)
-      plan.unresolved.append(item.path.join(" → ") + " · 无法验证不兼容项，" +
+      plan.unresolved.append(item.path.join(" → ") + QCoreApplication::translate("ModSource", " · 无法验证不兼容项，") +
                              response.error().message);
     else if (std::ranges::any_of(response->releases, [&](const auto &version) {
                return installed(version, target, index, removalFileNames);
              }))
       plan.unresolved.append(item.path.join(" → ") +
-                             " · 与实例中已有模组不兼容。");
+                             QCoreApplication::translate("ModSource", " · 与实例中已有模组不兼容。"));
   }
 
   QSet<QString> names;
@@ -576,7 +608,7 @@ ModInstallPlan resolveMods(const ModRef &root, const ModFilter &filter,
     const QFileInfo destination(target.filePath(nameOnDisk));
     if (file.enable && (destination.exists() || destination.isSymLink() ||
                         destination.isJunction())) {
-      plan.unresolved.append("无法启用，目标已存在 · " + nameOnDisk);
+      plan.unresolved.append(QCoreApplication::translate("ModSource", "无法启用，目标已存在 · ") + nameOnDisk);
       continue;
     }
     if ((destination.exists() || destination.isSymLink() ||
@@ -588,7 +620,7 @@ ModInstallPlan resolveMods(const ModRef &root, const ModFilter &filter,
            ++it)
         matches &= hashes.value(it.key()) == it.value();
       if (!matches)
-        plan.unresolved.append("目标文件已存在且内容不同 · " +
+        plan.unresolved.append(QCoreApplication::translate("ModSource", "目标文件已存在且内容不同 · ") +
                                file.file.fileName);
     }
     auto name = nameOnDisk;
@@ -596,7 +628,7 @@ ModInstallPlan resolveMods(const ModRef &root, const ModFilter &filter,
     name = name.toCaseFolded();
 #endif
     if (names.contains(name))
-      plan.unresolved.append("多个模组使用了同一个目标文件名 · " + nameOnDisk);
+      plan.unresolved.append(QCoreApplication::translate("ModSource", "多个模组使用了同一个目标文件名 · ") + nameOnDisk);
     names.insert(name);
   }
   std::ranges::reverse(plan.files);

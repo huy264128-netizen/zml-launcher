@@ -8,6 +8,7 @@
 struct ModFilter {
   QString minecraftVersion;
   QString loader;
+  ResourceKind kind = ResourceKind::Mod;
 };
 
 struct ModSearchQuery {

@@ -1,0 +1,636 @@
+#include "InstanceLifecycle_p.hpp"
+#include <QCoreApplication>
+#include <QCryptographicHash>
+#include <QFile>
+#include <QJsonArray>
+#include <QUuid>
+#include <algorithm>
+
+namespace zml::lifecycle {
+using namespace detail;
+
+namespace {
+enum class Origin { Copy, Prism, Archive, Snapshot, WorldDirectory, WorldArchive };
+
+QString snapshot(const Location &loc, Tree tree, const QString &label,
+                 SnapshotSource source = SnapshotSource::Manual) {
+  if (tree.world.isEmpty()) {
+    if (!tree.localSnapshot())
+      tree = capture(loc, {}, false, fullKind);
+    return saveSnapshot(loc, tree, label, source);
+  }
+  const auto history = loc.history();
+  require(history.mkpath("."), QCoreApplication::translate("GameInstance", "无法创建快照目录。"));
+  QTemporaryDir stage(history.filePath(".snapshot-XXXXXX"));
+  require(stage.isValid() && QDir(stage.path()).mkdir("game"), QCoreApplication::translate("GameInstance", "无法暂存快照。"));
+  tree.kind = "snapshot";
+  tree.label = label.trimmed().left(128);
+  tree.created = QDateTime::currentDateTimeUtc();
+  copyFiles(loc.root, tree, tree.files.keys(), QDir(stage.filePath("game")));
+  const auto metadata = QJsonDocument(manifest(tree)).toJson(QJsonDocument::Compact);
+  require(metadata.size() <= maxManifest, QCoreApplication::translate("GameInstance", "快照清单超过大小上限。"));
+  writeNew(stage.filePath(manifestName), metadata);
+  require(capture(locate(loc.game), tree.world).matches(tree),
+          QCoreApplication::translate("GameInstance", "生成快照时实例内容发生变化，请关闭游戏后重试。"));
+  const auto id = tree.created.toString("yyyyMMdd-HHmmss-zzz-") + QUuid::createUuid().toString(QUuid::Id128);
+  const auto destination = history.filePath(id);
+  moveDirectory(stage.path(), destination);
+  stage.setAutoRemove(false);
+  return destination;
+}
+
+void removeLocalMetadata(Tree &tree) {
+  tree.files.removeIf([&](auto item) {
+    if (!localMetadata(item.key()))
+      return false;
+    tree.bytes -= item->size;
+    return true;
+  });
+}
+
+QByteArray configBytes(const Tree &source, const Tree &before, const Location &loc) {
+  QJsonObject config;
+  const auto original = loc.version ? before.runtimeHash : before.configHash;
+  if (!original.isEmpty()) {
+    const auto bytes = readSmall(loc.game.filePath(configName));
+    require(QCryptographicHash::hash(bytes, QCryptographicHash::Sha256) == original,
+            QCoreApplication::translate("GameInstance", "实例配置已改变，请重新预览。"));
+    config = parseObject(bytes);
+  }
+  if (!loc.version) {
+    for (const auto &key : before.versions.keys())
+      config.remove(key);
+    config.remove("isolateGameDirectory");
+    config.remove("managed");
+    for (auto it = source.versions.begin(); it != source.versions.end(); ++it)
+      config.insert(it.key(), it.value());
+  }
+  if (source.localSnapshot())
+    for (const auto *key : {"selectedJvm", "useGraalVM"})
+      config.insert(key, source.runtime.value(key));
+  return QJsonDocument(config).toJson();
+}
+
+bool transferFile(const QDir &from, const QDir &to, const QString &name, QStringList *created = nullptr) {
+  // 发布和撤销都复核父目录。此处的任何失败必须回到统一的撤销流程。
+  if (!run([&] {
+        checkParents(from, name);
+        checkParents(to, name);
+      }))
+    return false;
+  const QFileInfo source(from.filePath(name)), dest(to.filePath(name));
+  if (created) {
+    auto path = name.indexOf('/');
+    while (path >= 0) {
+      const auto directory = name.first(path);
+      if (!occupied(QFileInfo(to.filePath(directory)))) {
+        if (!to.mkdir(directory))
+          return false;
+        created->append(directory);
+      }
+      path = name.indexOf('/', path + 1);
+    }
+  } else if (!QDir().mkpath(dest.absolutePath())) {
+    return false;
+  }
+  return moveFileNoReplace(source.filesystemFilePath(), dest.filesystemFilePath()).has_value();
+}
+
+// 仅移动预览列出的文件。未纳入恢复范围的目录及本地账号设置保持原位。
+// 失败先撤回新文件，再放回旧文件，回退受阻时保留整个暂存目录。
+void replaceFiles(QTemporaryDir &stage, const QDir &target, const QStringList &replaced,
+                  const QStringList &installed, const QString &backup, const Tree &before) {
+  const QDir previous(stage.filePath("previous"));
+  const QDir next(stage.filePath("next"));
+  require(previous.mkpath("."), QCoreApplication::translate("GameInstance", "无法准备恢复前文件的暂存目录。"));
+  qsizetype saved = 0, applied = 0;
+  QStringList created;
+  QString failure;
+  for (const auto &name : replaced) {
+    if (!transferFile(target, previous, name)) {
+      failure = name;
+      break;
+    }
+    ++saved;
+    // 整树复核可能耗时较长。移到私有暂存目录后再核对实际被替换的文件。
+    const auto file = before.files.constFind(name);
+    const auto expected =
+        file != before.files.cend() ? file->sha256
+        : name == jvmName ? before.jvmHash.toHex()
+                          : (before.runtimeHash.isEmpty() ? before.configHash : before.runtimeHash).toHex();
+    if (run([&] { return digest(previous.filePath(name)); }) != expected) {
+      failure = name + QCoreApplication::translate("GameInstance", "（内容已变化）");
+      break;
+    }
+  }
+  if (failure.isEmpty()) {
+    for (const auto &name : installed) {
+      if (!transferFile(next, target, name, &created)) {
+        failure = name;
+        break;
+      }
+      ++applied;
+    }
+  }
+  if (failure.isEmpty()) {
+    for (const auto &name : replaced) {
+      auto parent = QFileInfo(target.filePath(name)).dir();
+      while (parent.absolutePath() != target.absolutePath() && target.rmdir(parent.absolutePath()))
+        parent = QFileInfo(parent.absolutePath()).dir();
+    }
+    return;
+  }
+  bool ok = true;
+  while (applied)
+    ok &= transferFile(target, next, installed.at(--applied));
+  while (saved)
+    ok &= transferFile(previous, target, replaced.at(--saved));
+  for (auto it = created.crbegin(); it != created.crend(); ++it)
+    ok &= run([&] { checkParents(target, *it); }).has_value() && !link(QFileInfo(target.filePath(*it))) &&
+          target.rmdir(*it);
+  if (!ok) {
+    stage.setAutoRemove(false);
+    throw Failure{
+        QCoreApplication::translate("GameInstance", "发布失败且回退受阻。保留了暂存目录 %1 和恢复前快照 %2。").arg(stage.path(), backup)};
+  }
+  throw Failure{QCoreApplication::translate("GameInstance", "写入 %1 失败，已放回原文件。恢复前快照位于 %2。").arg(failure, backup)};
+}
+
+bool worldExists(const Location &target, const QString &name) {
+  require(safeName(name) && !name.startsWith('.'), QCoreApplication::translate("GameInstance", "存档名称无效。"));
+  checkDirectory(target.saves(), true);
+  const auto exists = occupied(QFileInfo(target.saves().filePath(name)));
+  verifyWorldName(target, name, exists);
+  return exists;
+}
+} // namespace
+
+struct PreparedChange {
+  Location target;
+  QString world;
+  QString description;
+  Origin origin;
+  QString path;
+  QByteArray archiveHash;
+  std::shared_ptr<QTemporaryDir> workspace;
+  Tree source, before;
+  QStringList added, changed, removed;
+  bool create = false;
+
+  QDir destination() const { return world.isEmpty() ? target.game : QDir(target.saves().filePath(world)); }
+
+  void unpack(bool isWorld) {
+    origin = isWorld ? Origin::WorldArchive : Origin::Archive;
+    archiveHash = digest(path);
+    workspace = std::make_shared<QTemporaryDir>(target.root.filePath(".zml-preview-XXXXXX"));
+    require(workspace->isValid(), QCoreApplication::translate("GameInstance", "无法创建预览暂存目录。"));
+    source = readZip(path, QDir(workspace->path()), isWorld);
+    excludePrivateText(source);
+    description = isWorld                   ? QCoreApplication::translate("GameInstance", "世界 ZIP")
+                  : source.kind == "prism"  ? QStringLiteral("Prism / MultiMC ZIP")
+                  : source.kind == "backup" ? QCoreApplication::translate("GameInstance", "ZML 备份")
+                                            : QCoreApplication::translate("GameInstance", "ZML 便携导出");
+  }
+
+  void verifySource() const {
+    if (workspace) {
+      require(digest(path) == archiveHash, QCoreApplication::translate("GameInstance", "ZIP 已更改，请重新预览。"));
+      return;
+    }
+    Tree current;
+    switch (origin) {
+    case Origin::Copy:
+      current = capture(locate(QDir(path)));
+      break;
+    case Origin::Prism:
+      current = readPrism(QDir(path));
+      break;
+    case Origin::WorldDirectory:
+      current = scanWorld(QDir(path));
+      break;
+    case Origin::Snapshot:
+      current = readSnapshot(target, path);
+      break;
+    default:
+      throw Failure{QCoreApplication::translate("GameInstance", "缺少预览来源。")};
+    }
+    require(current.matches(source), QCoreApplication::translate("GameInstance", "来源内容已变化，请重新预览。"));
+  }
+
+  void verifyTarget() const {
+    if (world.isEmpty() && create) {
+      (void)newLocation(target.root, target.name());
+      return;
+    }
+    const auto loc = locate(target.game);
+    if (!world.isEmpty())
+      require(worldExists(loc, world) != create, QCoreApplication::translate("GameInstance", "存档目录状态已变化，请重新预览。"));
+    if (!create) {
+      require(capture(loc, world, false, source.kind).matches(before),
+              QCoreApplication::translate("GameInstance", "目标已在预览后更改，请重新预览。"));
+      for (const auto &name : added) {
+        checkParents(destination(), name);
+        require(!occupied(QFileInfo(destination().filePath(name))), QCoreApplication::translate("GameInstance", "目标已存在：") + name);
+      }
+    }
+  }
+
+  RestorePreview prepare() && {
+    if (!create) {
+      before = capture(target, world, false, source.kind);
+      if (world.isEmpty() && target.version)
+        require(before.versions == source.versions,
+                QCoreApplication::translate("GameInstance", "版本实例不能变更版本或加载器，请改为导入新实例。"));
+    }
+    for (auto it = source.files.cbegin(); it != source.files.cend(); ++it) {
+      const auto old = before.files.constFind(it.key());
+      if (old == before.files.cend()) {
+        if (!create) {
+          require(!before.protectedPaths.contains(it.key()),
+                  QCoreApplication::translate("GameInstance", "目标配置可能含有凭据，为防止覆盖已停止恢复：") + it.key());
+          checkParents(destination(), it.key());
+          require(!occupied(QFileInfo(destination().filePath(it.key()))),
+                  QCoreApplication::translate("GameInstance", "文件与现有目录冲突：") + it.key());
+          auto prefix = it.key();
+          while (!prefix.isEmpty()) {
+            const auto alias =
+                before.spellings.value(prefix.normalized(QString::NormalizationForm_C).toCaseFolded());
+            require(alias.isEmpty() || alias == prefix, QCoreApplication::translate("GameInstance", "文件名大小写冲突：") + prefix);
+            if (!prefix.contains('/'))
+              break;
+            prefix = prefix.section('/', 0, -2);
+          }
+        }
+        added.append(it.key());
+      } else if (*old != *it) {
+        changed.append(it.key());
+      }
+    }
+    // 便携文件不接收本地来源索引，也不应因 ZIP 未携带这些文件就删掉现有索引。
+    for (const auto &name : before.files.keys())
+      if (!source.files.contains(name) && !source.protectedPaths.contains(name) &&
+          !(origin == Origin::Archive && localMetadata(name)))
+        removed.append(name);
+    if (world.isEmpty()) {
+      const bool javaChanged = source.localSnapshot() &&
+                               (source.runtime.value("selectedJvm") != before.runtime.value("selectedJvm") ||
+                                source.runtime.value("useGraalVM") != before.runtime.value("useGraalVM"));
+      if (source.versions != before.versions || javaChanged)
+        (create || (target.version && before.runtimeHash.isEmpty()) ? added : changed).append(configName);
+      if (source.localSnapshot() &&
+          source.runtime.value("jvmArguments") != before.runtime.value("jvmArguments")) {
+        if (!source.runtime.contains("jvmArguments"))
+          removed.append(jvmName);
+        else
+          (before.jvmHash.isEmpty() ? added : changed).append(jvmName);
+      }
+    }
+    return RestorePreview(std::make_shared<const PreparedChange>(std::move(*this)));
+  }
+};
+
+RestorePreview::RestorePreview(std::shared_ptr<const PreparedChange> data) : data(std::move(data)) {}
+QString RestorePreview::instance() const { return data->target.name(); }
+QString RestorePreview::world() const { return data->world; }
+QString RestorePreview::format() const { return data->description; }
+QJsonObject RestorePreview::versions() const { return data->source.versions; }
+QStringList RestorePreview::added() const { return data->added; }
+QStringList RestorePreview::changed() const { return data->changed; }
+QStringList RestorePreview::removed() const { return data->removed; }
+qint64 RestorePreview::bytes() const { return data->source.bytes; }
+bool RestorePreview::createsTarget() const { return data->create; }
+bool RestorePreview::configurationOnly() const { return data->source.kind == versionKind; }
+
+Result<QList<Snapshot>> snapshots(const QDir &game) {
+  return run([&] { return readHistory(locate(game)); });
+}
+
+Result<QString> createSnapshot(const QDir &game, const QString &label, Reservation reservation) {
+  return run([&] {
+    const auto lock = reserve(game, reservation);
+    const auto location = locate(game);
+    const auto publishing = publicationLock(location);
+    return snapshot(location, capture(location, {}, false, fullKind), label);
+  });
+}
+
+Result<QString> createWorldSnapshot(const QDir &game, const QString &world, const QString &label,
+                                    Reservation reservation) {
+  return run([&] {
+    const auto lock = reserve(game, reservation);
+    const auto location = locate(game);
+    const auto publishing = publicationLock(location);
+    verifyWorldName(location, world, true);
+    return snapshot(location, capture(location, world), label);
+  });
+}
+
+Result<void> writeArchive(const QDir &game, const QString &path, ArchiveKind kind, Reservation reservation) {
+  return run([&] {
+    const auto lock = reserve(game, reservation);
+    auto tree = capture(locate(game), {}, kind != ArchiveKind::Backup);
+    tree.kind = kind == ArchiveKind::Prism ? "prism" : kind == ArchiveKind::Export ? "export" : "backup";
+    removeLocalMetadata(tree);
+    writeZip(tree, path, game);
+  });
+}
+
+Result<void> exportWorld(const QDir &game, const QString &world, const QString &path,
+                         Reservation reservation) {
+  return run([&] {
+    const auto lock = reserve(game, reservation);
+    const auto loc = locate(game);
+    verifyWorldName(loc, world, true);
+    writeZip(capture(loc, world), path, game);
+  });
+}
+
+Result<RestorePreview> previewCopy(const QDir &game, const QString &newName, Reservation reservation) {
+  return run([&] {
+    const auto lock = reserve(game, reservation);
+    const auto source = locate(game);
+    PreparedChange plan;
+    plan.target = newLocation(source.root, newName);
+    plan.create = true;
+    plan.origin = Origin::Copy;
+    plan.path = game.absolutePath();
+    plan.description = source.version ? QCoreApplication::translate("GameInstance", "复制版本实例的游戏数据（不含自定义客户端）")
+                                      : QCoreApplication::translate("GameInstance", "复制独立实例");
+    plan.source = capture(source);
+    return std::move(plan).prepare();
+  });
+}
+
+Result<RestorePreview> previewImport(const QDir &root, const QString &path, const QString &newName) {
+  return run([&] {
+    PreparedChange plan;
+    plan.target = newLocation(root, newName);
+    plan.create = true;
+    plan.path = QFileInfo(path).absoluteFilePath();
+    if (QFileInfo(path).isDir()) {
+      plan.origin = Origin::Prism;
+      plan.description = QStringLiteral("Prism Launcher / MultiMC");
+      plan.source = readPrism(QDir(path));
+    } else {
+      plan.unpack(false);
+    }
+    return std::move(plan).prepare();
+  });
+}
+
+Result<RestorePreview> previewRestore(const QDir &game, const QString &path, Reservation reservation) {
+  return run([&] {
+    const auto lock = reserve(game, reservation);
+    PreparedChange plan;
+    plan.target = locate(game);
+    plan.path = QFileInfo(path).absoluteFilePath();
+    if (QFileInfo(path).isDir()) {
+      plan.origin = Origin::Snapshot;
+      plan.source = readSnapshot(plan.target, plan.path);
+      plan.description = plan.source.kind == versionKind ? QCoreApplication::translate("GameInstance", "配置版本 · ") + plan.source.label
+                                                         : QCoreApplication::translate("GameInstance", "实例全量快照");
+      require(plan.source.world.isEmpty(), QCoreApplication::translate("GameInstance", "请从单个存档入口恢复世界快照。"));
+    } else {
+      plan.unpack(false);
+      require(plan.source.kind == "backup" && plan.source.instance == plan.target.name(),
+              QCoreApplication::translate("GameInstance", "只能原位恢复同名实例的完整备份。请用“导入实例”创建独立副本。"));
+    }
+    return std::move(plan).prepare();
+  });
+}
+
+Result<RestorePreview> previewWorldRestore(const QDir &game, const QString &world, const QString &path,
+                                           Reservation reservation) {
+  return run([&] {
+    const auto lock = reserve(game, reservation);
+    PreparedChange plan;
+    plan.target = locate(game);
+    plan.world = world;
+    plan.create = !worldExists(plan.target, world);
+    const QFileInfo info(path);
+    plan.path = info.absoluteFilePath();
+    if (!info.isDir()) {
+      plan.unpack(true);
+    } else if (occupied(QFileInfo(QDir(path).filePath(manifestName)))) {
+      plan.origin = Origin::Snapshot;
+      plan.description = QCoreApplication::translate("GameInstance", "世界快照");
+      plan.source = readSnapshot(plan.target, plan.path);
+      require(!plan.source.world.isEmpty(), QCoreApplication::translate("GameInstance", "不能把实例快照作为世界恢复。"));
+    } else {
+      plan.origin = Origin::WorldDirectory;
+      plan.description = QCoreApplication::translate("GameInstance", "世界文件夹");
+      plan.source = scanWorld(QDir(path));
+    }
+    // 世界文件夹里即使有 mods/ 或 resourcepacks/ 也不参与共享库去重。
+    plan.source.world = world;
+    return std::move(plan).prepare();
+  });
+}
+
+Result<QString> restore(const RestorePreview &preview, Reservation reservation) {
+  return run([&] {
+    require(bool(preview.data), QCoreApplication::translate("GameInstance", "恢复预览已失效。"));
+    const auto &plan = *preview.data;
+    const auto &target = plan.target;
+    Reservation source;
+    if (plan.origin == Origin::Copy)
+      source = reserve(QDir(plan.path), std::exchange(reservation, {}));
+    const auto lock = reserve(target.game, reservation);
+    const auto publishing = publicationLock(target, plan.world.isEmpty() && plan.create);
+    plan.verifyTarget();
+    plan.verifySource();
+    const auto install = plan.added + plan.changed;
+    const auto replace = plan.removed + plan.changed;
+    if (!plan.create && install.isEmpty() && replace.isEmpty())
+      return QString{};
+    QTemporaryDir stage(target.root.filePath(".zml-restore-XXXXXX"));
+    const QDir next(stage.filePath("next"));
+    require(stage.isValid() && next.mkpath("."), QCoreApplication::translate("GameInstance", "无法创建恢复暂存目录。"));
+    auto payload = install;
+    if (plan.world.isEmpty() && payload.removeAll(configName))
+      writeNew(next.filePath(configName), configBytes(plan.source, plan.before, target));
+    if (plan.source.localSnapshot() && payload.removeAll(jvmName))
+      writeNew(next.filePath(jvmName), QJsonDocument(plan.source.runtime["jvmArguments"].toArray()).toJson());
+    copyFiles(target.root, plan.source, payload, next,
+              plan.workspace || plan.origin == Origin::Prism || plan.source.localSnapshot());
+    if (plan.create) {
+      plan.verifySource();
+      plan.verifyTarget();
+      const auto destination = plan.destination();
+      require(QDir().mkpath(QFileInfo(destination.absolutePath()).absolutePath()),
+              QCoreApplication::translate("GameInstance", "无法创建目标父目录。"));
+      moveDirectory(next.path(), destination.absolutePath());
+      return QString{};
+    }
+
+    // 快照在首次移动现有文件之前完成，若准备期间发生变化则停止。
+    const auto backup =
+        snapshot(target, plan.before, QCoreApplication::translate("GameInstance", "恢复前自动快照"), SnapshotSource::BeforeRestore);
+    const auto publish = [&] {
+      plan.verifyTarget();
+      replaceFiles(stage, plan.destination(), replace, install, backup, plan.before);
+    };
+    const auto touchesMods = [](const QString &path) {
+      return path == "zml/mods.json" || path.startsWith("mods/") || path.startsWith("zml/disabled-mods/");
+    };
+    if (plan.world.isEmpty() &&
+        (std::ranges::any_of(install, touchesMods) || std::ranges::any_of(replace, touchesMods))) {
+      const auto status = InstanceModIndex::publishRestore(target.game, lock, plan.origin == Origin::Snapshot,
+                                                           [&] { return run(publish); });
+      if (!status)
+        throw Failure{status.error()};
+    } else {
+      publish();
+    }
+    return backup;
+  });
+}
+
+Result<QList<World>> worlds(const QDir &game, Reservation reservation) {
+  return run([&] {
+    const auto lock = reserve(game, reservation);
+    const auto loc = locate(game);
+    const auto folder = loc.saves();
+    checkDirectory(folder, true);
+    QList<World> result;
+    for (const auto &entry : folder.entryInfoList(QDir::Dirs | QDir::NoDotAndDotDot | QDir::NoSymLinks)) {
+      if (link(entry) || !safeName(entry.fileName()))
+        continue;
+      const QDir dir(entry.absoluteFilePath());
+      const QFileInfo level(dir.filePath("level.dat"));
+      if (!level.isFile() || link(level))
+        continue;
+      const auto tree = run([&] { return scanWorld(dir, false); });
+      result.append(
+          {entry.fileName(), level.lastModified(), tree ? tree->bytes : 0, tree ? QString{} : tree.error()});
+    }
+    std::ranges::sort(result, [](const World &a, const World &b) { return a.modified > b.modified; });
+    return result;
+  });
+}
+
+Result<QString> backupDisabledWorld(const QDir &game, const QString &world, bool enabled,
+                                    const FileIdentity &levelId) {
+  return run([&] {
+    const auto lock = reserve(game, {});
+    const auto loc = locate(game);
+    const auto publishing = publicationLock(loc);
+    const QDir disabled(loc.game.filePath("zml/disabled-resources/saves"));
+    const QDir archives(loc.game.filePath("zml/map-archives"));
+    const auto source = QDir((enabled ? loc.saves() : disabled).filePath(world));
+    const auto scanSource = [&] {
+      require(safeName(world), QCoreApplication::translate("GameInstance", "存档文件夹名称无效。"));
+      checkParents(loc.game, "zml/disabled-resources/saves/" + world);
+      checkDirectory(loc.saves(), !enabled);
+      checkDirectory(source);
+      require(regularFileIdentity(QFileInfo(source, "level.dat").filesystemFilePath()) == levelId,
+              QCoreApplication::translate("GameInstance", "存档已变化，请刷新后重试。"));
+      auto tree = scanWorld(source);
+      require(!tree.excluded, QCoreApplication::translate("GameInstance", "存档含无法纳入备份的文件，未创建副本。"));
+      return tree;
+    };
+    const auto original = scanSource();
+    const auto stamp = QDateTime::currentDateTime().toString("_yyyy-MM-dd_HH-mm-ss");
+    // 暂存目录放在地图列表之外，所有文件校验成功后才发布。
+    QTemporaryDir stage(loc.game.filePath(".zml-world-XXXXXX"));
+    require(stage.isValid(), QCoreApplication::translate("GameInstance", "无法创建存档暂存目录。"));
+    copyFiles(loc.root, original, original.files.keys(), QDir(stage.path()));
+    require(scanSource().matches(original),
+            QCoreApplication::translate("GameInstance", "存档已变化，请刷新后重试。"));
+
+    checkDirectory(archives, true);
+    QSet<QString> taken;
+    for (const auto &folder : {loc.saves(), disabled, archives})
+      for (const auto &name : folder.entryList(QDir::AllEntries | QDir::Hidden | QDir::System | QDir::NoDotAndDotDot))
+        taken.insert(name.normalized(QString::NormalizationForm_C).toCaseFolded());
+    auto prefix = world.trimmed();
+    while (prefix.startsWith('.')) prefix.removeFirst();
+    QString name;
+    for (int i = 1;; ++i) {
+      const auto suffix = i == 1 ? stamp : stamp + "-" + QString::number(i);
+      while (prefix.toUtf8().size() + suffix.size() > 255)
+        prefix.chop(prefix.back().isLowSurrogate() ? 2 : 1);
+      name = prefix + suffix;
+      if (!taken.contains(name.normalized(QString::NormalizationForm_C).toCaseFolded())) break;
+    }
+    verifyWorldName(loc, name, false);
+    require(disabled.mkpath("."), QCoreApplication::translate("GameInstance", "无法创建禁用存档目录。"));
+    moveDirectory(stage.path(), disabled.filePath(name));
+    stage.setAutoRemove(false);
+    return name;
+  });
+}
+
+Result<void> renameWorld(const QDir &game, const QString &world, const QString &newName,
+                         Reservation reservation) {
+  return run([&] {
+    const auto lock = reserve(game, reservation);
+    const auto loc = locate(game);
+    const auto publishing = publicationLock(loc);
+    verifyWorldName(loc, world, true);
+    verifyWorldName(loc, newName, false);
+    checkParents(loc.game, "zml/map-archives/" + world);
+    const QDir archives(loc.game.filePath("zml/map-archives"));
+    const QDir cache(archives.filePath(world));
+    checkDirectory(cache, true);
+    require(!occupied(QFileInfo(archives.filePath(newName))), QCoreApplication::translate("GameInstance", "目标已有同名地图安装包缓存。"));
+    const bool moveCache = cache.exists();
+    if (moveCache)
+      moveDirectory(cache.absolutePath(), archives.filePath(newName));
+    try {
+      moveDirectory(loc.saves().filePath(world), loc.saves().filePath(newName));
+    } catch (const Failure &) {
+      if (moveCache)
+        moveDirectory(archives.filePath(newName), cache.absolutePath());
+      throw;
+    }
+  });
+}
+
+Result<QString> archiveWorld(const QDir &game, const QString &world, Reservation reservation) {
+  return run([&] {
+    const auto lock = reserve(game, reservation);
+    const auto loc = locate(game);
+    const auto publishing = publicationLock(loc);
+    verifyWorldName(loc, world, true);
+    const auto original = capture(loc, world);
+    require(!original.excluded, QCoreApplication::translate("GameInstance", "存档内存在未纳入备份的私密文件，已停止移出。"));
+    const auto cachePath = "zml/map-archives/" + world;
+    checkParents(loc.game, cachePath);
+    const QDir cache(loc.game.filePath(cachePath));
+    checkDirectory(cache, true);
+    if (cache.exists()) {
+      const auto entries =
+          cache.entryInfoList(QDir::AllEntries | QDir::NoDotAndDotDot | QDir::Hidden | QDir::System);
+      for (const auto &item : entries)
+        require(!link(item) && item.isFile() && item.fileName().endsWith(".zip", Qt::CaseInsensitive) &&
+                    regularFileIdentity(item.filesystemFilePath()).has_value(),
+                QCoreApplication::translate("GameInstance", "地图安装包缓存包含未知内容，已停止移出。"));
+    }
+    const auto backup = snapshot(loc, original, QCoreApplication::translate("GameInstance", "移出存档前自动快照"));
+    QTemporaryDir stage(loc.root.filePath(".zml-world-XXXXXX"));
+    require(stage.isValid(), QCoreApplication::translate("GameInstance", "无法创建存档暂存目录。"));
+    const auto from = loc.saves().filePath(world);
+    const auto to = stage.filePath("world");
+    moveDirectory(from, to);
+    stage.setAutoRemove(false);
+    try {
+      const auto current = scanWorld(QDir(to));
+      require(!current.excluded && original.matches(current), QCoreApplication::translate("GameInstance", "存档发生变化，已取消移出。"));
+      // 原始安装包与可变世界分开保管，防止下次新建同名地图时误用旧来源。
+      if (cache.exists())
+        moveDirectory(cache.absolutePath(), QDir(backup).filePath("map-archive"));
+    } catch (const Failure &) {
+      try {
+        moveDirectory(to, from);
+      } catch (const Failure &) {
+        throw Failure{QCoreApplication::translate("GameInstance", "移出时存档已变化，原始数据保留在 %1。").arg(to)};
+      }
+      stage.setAutoRemove(true);
+      throw;
+    }
+    stage.setAutoRemove(true);
+    return backup;
+  });
+}
+} // namespace zml::lifecycle

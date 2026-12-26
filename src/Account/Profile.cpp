@@ -1,6 +1,7 @@
 #include "Account/Profile.hpp"
 #include "AppContext/ConfigManager.hpp"
 #include "GameInstance/LaunchPlan.hpp"
+#include <QCoreApplication>
 #include <QCryptographicHash>
 #include <QRegularExpression>
 
@@ -90,18 +91,18 @@ QUuid OfflineProfile::uuidForName(const QString &name) {
 
 std::expected<LaunchAccount, QString> MicrosoftOnlineProfile::launchAccount() const {
   if (username.isEmpty() || uuid.isNull())
-    return std::unexpected(QStringLiteral("微软账号尚未完成登录，缺少玩家资料。"));
+    return std::unexpected(QCoreApplication::translate("Account", "微软账号尚未完成登录，缺少玩家资料。"));
   if (minecraftAccessToken.isExpired())
-    return std::unexpected(QStringLiteral("微软账号访问令牌已过期或未刷新，请先刷新或重新登录。"));
+    return std::unexpected(QCoreApplication::translate("Account", "微软账号访问令牌已过期或未刷新，请先刷新或重新登录。"));
   if (!verifiedAccount.isVerified() || verifiedAccount.uuid != uuid ||
       verifiedAccount.username != username || verifiedAccount.xuid != xuid ||
       verifiedAccount.accessToken != minecraftAccessToken.value)
-    return std::unexpected(QStringLiteral("请重新登录并验证 Java 版游戏所有权。"));
+    return std::unexpected(QCoreApplication::translate("Account", "请重新登录并验证 Java 版游戏所有权。"));
   return verifiedAccount;
 }
 
 std::expected<LaunchAccount, QString> OfflineProfile::launchAccount() const {
-  return std::unexpected(QStringLiteral("离线资料不能用于启动，请登录微软账号并验证游戏所有权。"));
+  return std::unexpected(QCoreApplication::translate("Account", "离线资料不能用于启动，请登录微软账号并验证游戏所有权。"));
 }
 
 void OfflineProfile::configureConfig(ArrayConfigManager<OfflineProfile> &manager) {

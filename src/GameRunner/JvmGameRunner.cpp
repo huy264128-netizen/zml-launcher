@@ -15,6 +15,7 @@ JvmGameRunner::JvmGameRunner(AppContext &context, DotMinecraft &directory,
     connect(&process, &QProcess::started, this, [this] {
         if (stopping)
             process.terminate();
+        emit processStarted(process.processId());
     });
     connect(&process, &QProcess::readyReadStandardOutput, this, [this] {
         const auto bytes = process.readAllStandardOutput();

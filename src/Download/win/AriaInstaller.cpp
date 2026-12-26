@@ -1,5 +1,6 @@
 #include "Download/AriaInstaller.hpp"
 
+#include <QCoreApplication>
 #include <QCryptographicHash>
 #include <QDir>
 #include <QFile>
@@ -75,7 +76,7 @@ void AriaInstaller::install(Completion done) {
   if (!done)
     done = [](bool, const QString &) {};
   if (pending_) {
-    done(false, QStringLiteral("aria2 安装正在进行"));
+    done(false, QCoreApplication::translate("Download", "aria2 安装正在进行"));
     return;
   }
   if (!executablePath().isEmpty()) {
@@ -84,12 +85,12 @@ void AriaInstaller::install(Completion done) {
   }
   const auto release = releaseForArchitecture();
   if (release.folder.isEmpty()) {
-    done(false, QStringLiteral("当前 Windows 架构没有配置 aria2 下载包"));
+    done(false, QCoreApplication::translate("Download", "当前 Windows 架构没有配置 aria2 下载包"));
     return;
   }
   const QString tools = toolsDirectory();
   if (tools.isEmpty() || !QDir().mkpath(tools)) {
-    done(false, QStringLiteral("无法创建启动器的 aria2 数据目录"));
+    done(false, QCoreApplication::translate("Download", "无法创建启动器的 aria2 数据目录"));
     return;
   }
   const QString systemRoot = qEnvironmentVariable("SystemRoot");
@@ -97,12 +98,12 @@ void AriaInstaller::install(Completion done) {
                                 .filePath(QStringLiteral("System32/WindowsPowerShell/v1.0/powershell.exe"));
   if (systemRoot.isEmpty() || !QFileInfo(systemRoot).isAbsolute() ||
       !QFileInfo(powershell).isFile()) {
-    done(false, QStringLiteral("未找到 Windows PowerShell，无法解压 aria2"));
+    done(false, QCoreApplication::translate("Download", "未找到 Windows PowerShell，无法解压 aria2"));
     return;
   }
   auto state = std::make_shared<DownloadState>(tools);
   if (!state->staging.isValid() || !state->archive.open(QIODevice::WriteOnly)) {
-    done(false, QStringLiteral("无法创建 aria2 下载临时文件"));
+    done(false, QCoreApplication::translate("Download", "无法创建 aria2 下载临时文件"));
     return;
   }
   pending_ = std::move(done);
@@ -116,7 +117,7 @@ void AriaInstaller::install(Completion done) {
     const QByteArray chunk = reply->readAll();
     state->received += chunk.size();
     if (state->received > 32 * 1024 * 1024) {
-      state->error = QStringLiteral("aria2 下载包超出大小限制");
+      state->error = QCoreApplication::translate("Download", "aria2 下载包超出大小限制");
       reply->abort();
     } else if (state->archive.write(chunk) != chunk.size()) {
       state->error = state->archive.errorString();
@@ -140,7 +141,7 @@ void AriaInstaller::install(Completion done) {
       return;
     }
     if (state->hash.result().toHex() != release.sha256) {
-      finish(false, QStringLiteral("aria2 下载包 SHA-256 校验失败"));
+      finish(false, QCoreApplication::translate("Download", "aria2 下载包 SHA-256 校验失败"));
       return;
     }
 
@@ -165,7 +166,7 @@ void AriaInstaller::install(Completion done) {
       const QString output = QString::fromLocal8Bit(extractor->readAll()).right(1000);
       extractor->deleteLater();
       if (status != QProcess::NormalExit || code != 0) {
-        finish(false, QStringLiteral("aria2 解压失败: %1").arg(output));
+        finish(false, QCoreApplication::translate("Download", "aria2 解压失败: %1").arg(output));
         return;
       }
       const QString unpacked = state->staging.filePath(
@@ -173,20 +174,20 @@ void AriaInstaller::install(Completion done) {
               ? QStringLiteral("unpacked")
               : QStringLiteral("unpacked/") + release.archiveRoot);
       if (!QFileInfo(QDir(unpacked).filePath(QStringLiteral("aria2c.exe"))).isFile()) {
-        finish(false, QStringLiteral("aria2 压缩包中未找到 aria2c.exe"));
+        finish(false, QCoreApplication::translate("Download", "aria2 压缩包中未找到 aria2c.exe"));
         return;
       }
       const QString target = QDir(tools).filePath(release.folder);
       const QString previous = state->staging.filePath(QStringLiteral("previous"));
       const bool hadPrevious = QFileInfo::exists(target);
       if (hadPrevious && !QDir().rename(target, previous)) {
-        finish(false, QStringLiteral("无法替换原有 aria2 安装目录"));
+        finish(false, QCoreApplication::translate("Download", "无法替换原有 aria2 安装目录"));
         return;
       }
       if (!QDir().rename(unpacked, target)) {
         if (hadPrevious)
           QDir().rename(previous, target);
-        finish(false, QStringLiteral("无法保存 aria2 到启动器数据目录"));
+        finish(false, QCoreApplication::translate("Download", "无法保存 aria2 到启动器数据目录"));
         return;
       }
       finish(true, {});

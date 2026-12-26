@@ -1,6 +1,6 @@
 #include "InstallVersion/ManagedInstall.hpp"
 #include "LegacyLoaders_p.hpp"
-#include <QFileInfo>
+#include <QSet>
 #include <QRegularExpression>
 
 namespace {
@@ -19,6 +19,27 @@ constexpr Choice choices[] = {
     {GameInstaller::Rift, "Rift", &VersionSpec::riftVersion},
     {GameInstaller::OptiFine, "OptiFine", &VersionSpec::optifineVersion},
 };
+
+QString availableName(const DotMinecraft &root, const QString &base, const QString &reservedName) {
+    const auto key = [](const QString &value) {
+        return value.normalized(QString::NormalizationForm_C).toCaseFolded();
+    };
+    QSet<QString> occupied{key(reservedName)};
+    for (const auto &node : root.instanceNodes) {
+        occupied.insert(key(node.parent));
+        occupied.insert(key(node.child));
+    }
+    for (const auto *folder : {"versions", "instances"}) {
+        const QDir dir(root.dotMinecraftDirectory.filePath(folder));
+        const auto entries = dir.entryList(QDir::AllEntries | QDir::Hidden | QDir::System | QDir::NoDotAndDotDot,
+                                           QDir::NoSort);
+        for (const auto &entry : entries) occupied.insert(key(entry));
+    }
+    auto name = base;
+    for (qsizetype suffix = 2; occupied.contains(key(name)); ++suffix)
+        name = base + '-' + QString::number(suffix);
+    return name;
+}
 }
 
 ManagedInstall::ManagedInstall(GameInstaller &installer, const DotMinecraft &root,
@@ -54,7 +75,7 @@ void ManagedInstall::fail(const QString &error, const QString &path) {
     if (done()) emit failed(error, path);
 }
 
-void ManagedInstall::start() {
+void ManagedInstall::start(const QString &instanceName) {
     if (!receiver) { done(); return; }
     const auto &mc = required.minecraftVersion;
     if (mc.trimmed().isEmpty() || mc == "." || mc == ".." || mc.contains('/') ||
@@ -67,7 +88,7 @@ void ManagedInstall::start() {
         const auto &version = required.*item.field;
         if (version.isEmpty()) continue;
         if (loader != GameInstaller::Vanilla) {
-            fail(tr("尚未实现多个加载器的组合安装，请只选择一种加载器。"));
+            fail(tr("每个实例只能安装一种加载器，请重新选择。"));
             return;
         }
         static const QRegularExpression safe(QStringLiteral("^[A-Za-z0-9_][A-Za-z0-9._+-]*$"));
@@ -81,7 +102,7 @@ void ManagedInstall::start() {
         name += '-' + loaderName + '-' + version;
     }
     if (loader == GameInstaller::OptiFine && installer.optifineInstaller.isEmpty()) {
-        fail(tr("安装 OptiFine 需要在实例管理中选择可信的本地安装包。"));
+        fail(tr("安装 OptiFine 需要在首页「基本设置」中选择可信的本地安装包。"));
         return;
     }
     if ((loader == GameInstaller::CleanroomLoader && mc != "1.12.2") ||
@@ -90,23 +111,7 @@ void ManagedInstall::start() {
         return;
     }
     if (installer.isInstalling()) { fail(tr("安装器正在执行其他任务，请稍后重试。")); return; }
-    target.directory = QDir(root.dotMinecraftDirectory.filePath("versions/" + name));
-    if (QFileInfo::exists(target.directory.filePath(name + ".json"))) {
-        VersionSpec vanilla;
-        vanilla.minecraftVersion = mc;
-        vanilla.managed = true;
-        if (!target.loadJson() || !target.canUseForIndependentInstance() ||
-            (target.spec != required && target.spec != vanilla)) {
-            fail(tr("目标托管版本已存在不兼容的数据，不能覆盖。"), target.directory.path());
-            return;
-        }
-        if (target.spec == required) {
-            if (done()) emit succeeded(target);
-        } else {
-            installLoader();
-        }
-        return;
-    }
+    reservedName = instanceName;
     if (installer.completedManifests.test(GameInstaller::Vanilla)) installVanilla();
     else installer.fetchVanillaManifest();
 }
@@ -121,6 +126,9 @@ void ManagedInstall::installVanilla() {
             stage = Stage::Vanilla;
             emit installing(tr("正在安装原版 %1…").arg(source.id));
             if (!receiver) { done(); return; }
+            // 调用方已查找匹配的托管版本。清单返回后再选名，避免改写任何已有目录。
+            name = availableName(root, name, reservedName);
+            target.directory = QDir(root.dotMinecraftDirectory.filePath("versions/" + name));
             installer.installVanilla(root, source, name, true);
             return;
         }

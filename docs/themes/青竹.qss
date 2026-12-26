@@ -1,0 +1,29 @@
+/* 保留系统明暗配色，只调整强调色。 */
+QWidget#launcherBar {
+    border-bottom: 2px solid #319680;
+}
+QListView#settingsNavigation::item:selected,
+QListView#settingsNavigation::item:selected:active {
+    background: #126957;
+    color: white;
+}
+QPushButton#launchGame:enabled,
+QPushButton#saveLauncherSettings:enabled,
+QPushButton#settingsApply:enabled {
+    background: #126957;
+    border-color: #126957;
+    color: white;
+}
+QPushButton#launchGame:enabled:hover,
+QPushButton#saveLauncherSettings:enabled:hover,
+QPushButton#settingsApply:enabled:hover {
+    background: #157d67;
+}
+QPushButton#launchGame:enabled:pressed,
+QPushButton#saveLauncherSettings:enabled:pressed,
+QPushButton#settingsApply:enabled:pressed {
+    background: #0d5042;
+}
+QProgressBar::chunk {
+    background: #319680;
+}

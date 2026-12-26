@@ -14,6 +14,7 @@ struct AssistantConfig {
   bool stream = true;
   int timeoutSeconds = 60;
 
+  [[nodiscard]] bool requiresKey() const;
   [[nodiscard]] RunOptions options() const;
   [[nodiscard]] std::expected<void, QString> validate() const;
 };
@@ -33,6 +34,7 @@ public:
   [[nodiscard]] const AssistantConfig &current() const { return active; }
   [[nodiscard]] bool temporary() const { return sessionOnly; }
   [[nodiscard]] bool hasSavedConfig() const;
+  [[nodiscard]] bool missingKey() const;
   [[nodiscard]] bool configured() const;
   [[nodiscard]] QString loadError() const { return error; }
   void ensureLoaded();
@@ -50,7 +52,6 @@ private:
   struct Record;
   void setState(State next);
   void activate(AssistantConfig config, bool temporary);
-  void read(bool afterWriteError);
   void commit(AssistantConfig next);
 
   State phase = State::Unloaded;

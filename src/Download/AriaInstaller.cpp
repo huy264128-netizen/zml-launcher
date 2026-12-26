@@ -1,5 +1,6 @@
 #include "Download/AriaInstaller.hpp"
 
+#include <QCoreApplication>
 #include <utility>
 
 AriaInstaller::AriaInstaller(QObject *parent) : QObject(parent), process_(this) {
@@ -21,9 +22,9 @@ AriaInstaller::AriaInstaller(QObject *parent) : QObject(parent), process_(this) 
             if (detail.size() > 1000)
               detail = detail.right(1000);
             if (exitCode == 126)
-              detail = QStringLiteral("用户取消了授权");
+              detail = QCoreApplication::translate("Download", "用户取消了授权");
             else if (detail.isEmpty())
-              detail = QStringLiteral("安装失败，退出码 %1").arg(exitCode);
+              detail = QCoreApplication::translate("Download", "安装失败，退出码 %1").arg(exitCode);
             finish(false, detail);
           });
 }
