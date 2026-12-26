@@ -66,7 +66,7 @@ QJsonObject breakdown(const Counts &groups) {
 
 QJsonObject versions(const QJsonObject &spec) {
   QJsonObject result;
-  for (auto it = spec.cbegin(); it != spec.cend(); ++it)
+  for (auto it = spec.constBegin(); it != spec.constEnd(); ++it)
     if (it.value().isString())
       result[publicLabel(it.key())] = publicLabel(it.value().toString());
   return result;
@@ -301,7 +301,7 @@ QString restoreDetails(const Restore &restore, const QString &ref) {
     const auto version = p.versions();
     if (!version.isEmpty()) {
       QStringList list;
-      for (auto it = version.cbegin(); it != version.cend(); ++it)
+      for (auto it = version.constBegin(); it != version.constEnd(); ++it)
         list << it.key() + " " + it.value().toString();
       text += QCoreApplication::translate("Agent", "\n目标版本　%1")
                   .arg(list.join(" · "));

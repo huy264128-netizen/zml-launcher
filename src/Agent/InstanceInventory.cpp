@@ -136,7 +136,7 @@ QJsonObject describe(const SnapshotChange &change, bool world) {
   }
   case ChangeArea::File:
     const auto file = maintenance::describeFile(change, world);
-    for (auto it = file.cbegin(); it != file.cend(); ++it)
+    for (auto it = file.constBegin(); it != file.constEnd(); ++it)
       value[it.key()] = it.value();
     break;
   }

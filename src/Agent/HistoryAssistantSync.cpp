@@ -244,7 +244,7 @@ QString planDetails(const Ticket &ticket) {
     if (item.group == "instance") {
       auto version = [](const QJsonObject &info) {
         QStringList parts;
-        for (auto it = info.cbegin(); it != info.cend(); ++it)
+        for (auto it = info.constBegin(); it != info.constEnd(); ++it)
           parts.append(it.key() + " " + plain(it.value().toString()));
         return parts.isEmpty() ? QStringLiteral("—") : parts.join(" · ");
       };
