@@ -167,7 +167,9 @@ ChatPage::ChatPage(AssistantSettings &settings, QWidget *parent)
   column = new QVBoxLayout(body);
   column->setSpacing(14);
   auto *toolbar = new QHBoxLayout;
+  toolbar->setSpacing(6);
   scope = new QLabel(body);
+  scope->setObjectName("assistantScope");
   scope->setWordWrap(true);
   scope->setTextFormat(Qt::PlainText);
   approvalPicker = new QComboBox(body);
@@ -352,6 +354,15 @@ ChatPage::~ChatPage() {
 void ChatPage::updateToolbar() {
   // 滚动区内的页面可能被完整文案撑宽。按宿主窗口决定短标题，保留完整的可访问名称。
   const bool compact = window()->width() < 880;
+  // 窄窗收紧横向外边距，给长翻译和平台字体留出空间。
+  // 保持工具栏单行，避免挤占下方审批卡片和输入区的高度。
+  auto margins = LauncherSpacing::page;
+  if (compact) {
+    margins.setLeft(10);
+    margins.setRight(10);
+  }
+  if (layout()->contentsMargins() != margins)
+    layout()->setContentsMargins(margins);
   const auto caption =
       compact ? tr("审批") : AssistantApprovalMenu::tr("自动批准的操作");
   if (approvalMenu->text() != caption)

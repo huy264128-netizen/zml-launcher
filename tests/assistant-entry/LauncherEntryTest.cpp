@@ -202,10 +202,13 @@ private slots:
       window->resize(720, 480);
       auto *outer = qobject_cast<QScrollArea *>(window->layout()->itemAt(1)->widget());
       auto *categories = page->findChild<QToolButton *>("approvalCategories");
-      QVERIFY(outer && categories);
+      auto *scope = page->findChild<QLabel *>("assistantScope");
+      auto *mode = page->findChild<QComboBox *>("approvalMode");
+      QVERIFY(outer && categories && scope && mode);
       QTRY_COMPARE(categories->text(), english ? "Approvals" : "审批");
       QTRY_COMPARE(outer->horizontalScrollBar()->maximum(), 0);
-      for (auto *control : QList<QWidget *>{categories, ui.fresh, ui.sessions,
+      QCOMPARE(window->size(), QSize(720, 480));
+      for (auto *control : QList<QWidget *>{scope, categories, mode, ui.fresh, ui.sessions,
                                             ui.picker, ui.choose, ui.send})
         QTRY_VERIFY2(inWindow(window, control), qPrintable(control->objectName()));
       capture("light");
