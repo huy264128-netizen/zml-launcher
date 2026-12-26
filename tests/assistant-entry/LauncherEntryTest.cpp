@@ -78,18 +78,26 @@ private slots:
       dialog->reject();
       QTRY_VERIFY(!dialog);
       ui.ask("first launch");
+      QTRY_VERIFY(ui.view->toPlainText().endsWith("first answer"));
+      QTRY_VERIFY(ui.sessions->isEnabled());
+      ui.ask("inspect failure");
       QTRY_VERIFY(ui.card());
       QCOMPARE(ui.badge("read"), english ? "Awaiting approval" : "等待批准");
       QVERIFY(ui.respond(true));
       QTRY_VERIFY(ui.sessions->isEnabled());
       QCOMPARE(ui.badge("read"), english ? "Succeeded" : "成功");
-      QVERIFY(ui.view->toPlainText().endsWith("first answer"));
+      QVERIFY(ui.view->toPlainText().endsWith("private reply"));
       ui.input->setPlainText("saved draft");
     } else {
       QCOMPARE(ui.choose->text(), "test-model  ▾");
       QCOMPARE(ui.input->toPlainText(), "saved draft");
       QVERIFY(ui.view->toPlainText().contains("first launch"));
       QVERIFY(ui.view->toPlainText().contains("first answer"));
+      QVERIFY(ui.view->toPlainText().contains("inspect failure"));
+      QVERIFY(ui.view->toPlainText().contains(
+          english ? "[Omitted for privacy or length]"
+                  : "〔因隐私或长度限制已省略〕"));
+      QVERIFY(!ui.view->toPlainText().contains("private reply"));
       QVERIFY(!ui.card() && !ui.row("read"));
       ui.send->click();
       QTRY_VERIFY(ui.view->toPlainText().endsWith("second answer"));

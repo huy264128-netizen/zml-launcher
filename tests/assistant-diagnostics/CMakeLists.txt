@@ -9,7 +9,7 @@ enable_testing()
 find_package(Qt6 6.9 REQUIRED COMPONENTS Core Concurrent Network Widgets Test)
 
 # 不使用用户的设置、密钥服务或启动会话。接线测试另用现有的模拟设置服务。
-option(ZML_DIAGNOSTICS_INTEGRATED "Test ChatPage after applying the shared wiring patch" OFF)
+option(ZML_DIAGNOSTICS_INTEGRATED "Test the integrated ChatPage using the in-memory keychain" OFF)
 if(ZML_DIAGNOSTICS_INTEGRATED)
   add_subdirectory(../settings-assistant assistant EXCLUDE_FROM_ALL)
   set(support assistant_fixture)

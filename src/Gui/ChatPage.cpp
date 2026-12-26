@@ -59,7 +59,7 @@ QList<ApprovalOption> approvalOptions(const InstanceTarget &target) {
 }
 
 QString queryParameters(const QJsonObject &args) {
-  static const QMap<QString, QString> labels{
+  const QMap<QString, QString> labels{
       {"path", QObject::tr("相对路径")},
       {"query", QObject::tr("关键词")},
       {"projectId", QObject::tr("项目 ID")},

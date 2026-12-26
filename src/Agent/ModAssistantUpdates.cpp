@@ -323,7 +323,7 @@ QString undoRef(const Target &target) {
   if (!receipt || receipt->id.isEmpty())
     return {};
   // 同一历史槽也会保存整合包、配置和脚本。整批拒绝，不能只恢复其中一部分。
-  for (auto it = receipt->files.cbegin(); it != receipt->files.cend(); ++it)
+  for (auto it = receipt->files.constBegin(); it != receipt->files.constEnd(); ++it)
     if (!ModUpdate::modJar(it.key()) || !ModUpdate::safeRelative(it.key()))
       return {};
   const QJsonArray value{target.instance.absolutePath(), receipt->id,

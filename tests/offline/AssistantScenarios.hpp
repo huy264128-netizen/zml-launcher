@@ -285,6 +285,9 @@ inline void runtime(AppContext &context, LaunchDownloads &downloads, const QDir 
     }
 
     // 再发起一条真实工具续轮，检查模拟模型实际接收到的字段和调用顺序。
+    QVERIFY(write(game.filePath("logs/latest.log"),
+        "[main/ERROR] java.lang.OutOfMemoryError: Java heap space\n"
+        "ERROR --accessToken FIXTURE_LOG_SECRET\n"));
     Server model;
     QVERIFY(model.listen(QHostAddress::LocalHost));
     model.replies = {
@@ -292,6 +295,7 @@ inline void runtime(AppContext &context, LaunchDownloads &downloads, const QDir 
           {"type":"function_call","call_id":"1","name":"jni_metrics","arguments":"{}"},
           {"type":"function_call","call_id":"2","name":"jni_threads","arguments":"{\"query\":\"OfflineFixture\"}"},
           {"type":"function_call","call_id":"3","name":"run_status","arguments":"{}"}]})",
+        R"({"status":"completed","output":[{"type":"function_call","call_id":"4","name":"diagnose_crash","arguments":"{}"}]})",
         R"({"status":"completed","output":[{"type":"message","content":[{"type":"output_text","text":"OK"}]}]})"};
     Agent agent(model.model());
     const auto serviceTools = tools(context, services);
@@ -304,14 +308,16 @@ inline void runtime(AppContext &context, LaunchDownloads &downloads, const QDir 
     QVERIFY(agent.start(history, {.context = {.window = 65536},
         .authorize = [&](const QString &name, const QJsonObject &args, ApprovalReply reply) {
             approvals.append(name);
-            reply(queryApproval(name, args) == InstanceApproval::Runtime);
+            const auto approval = queryApproval(name, args);
+            reply(approval == InstanceApproval::Runtime ||
+                  (name == "diagnose_crash" && approval == InstanceApproval::Logs));
         }}));
     QTRY_VERIFY_WITH_TIMEOUT(!finished.isEmpty() || !failed.isEmpty(), 6000);
     QVERIFY(failed.isEmpty());
-    QCOMPARE(model.requests.size(), 2);
-    QCOMPARE(approvals, QStringList({"jni_metrics", "jni_threads"}));
+    QCOMPARE(model.requests.size(), 3);
+    QCOMPARE(approvals, QStringList({"jni_metrics", "jni_threads", "diagnose_crash"}));
     QCOMPARE(snapshots.size(), 2);
-    const auto input = model.requests.last()["input"].toArray();
+    const auto input = model.requests.at(1)["input"].toArray();
     QCOMPARE(input.size(), 7);
     for (int i = 1; i <= 3; ++i)
         QCOMPARE(input.at(i + 3).toObject()["call_id"].toString(), QString::number(i));
@@ -320,6 +326,23 @@ inline void runtime(AppContext &context, LaunchDownloads &downloads, const QDir 
     QVERIFY(wire.contains("heapUsed") && wire.contains("jniMonitorActive") && wire.contains("[已隐藏]"));
     QVERIFY(!wire.contains("fixture-private-name") && !wire.contains("mc-jwt-token"));
     QVERIFY(!wire.contains("Notch") && !wire.contains(account.toUtf8()) && !wire.contains(game.path().toUtf8()));
+
+    // 同一轮中，批准读取的诊断可以复用刚才的采样，且只关联本次 JNI 运行。
+    const auto report = model.requests.last()["input"].toArray().last().toObject();
+    QCOMPARE(report["call_id"].toString(), "4");
+    const auto payload = report["output"].toString().toUtf8();
+    const auto diagnosis = QJsonDocument::fromJson(payload).object();
+    QCOMPARE(diagnosis["sources"].toObject()["correlation"].toString(), "processWindow");
+    QCOMPARE(diagnosis["run_status"].toObject()["mode"].toString(), "jni");
+    QVERIFY(!diagnosis["run_status"].toObject()["nativeImageExecuted"].toBool(true));
+    QVERIFY(diagnosis["findings"].toObject().contains("outOfMemory"));
+    const auto sample = QJsonDocument::fromJson(input.at(4).toObject()["output"].toString().toUtf8()).object();
+    const auto reused = diagnosis["jni_metrics"].toObject();
+    QVERIFY(reused["samples"].toInt() > 0);
+    QCOMPARE(reused["latest"].toObject()["uptimeMs"], sample["latest"].toObject()["uptimeMs"]);
+    QVERIFY(!payload.contains("FIXTURE_LOG_SECRET") && !payload.contains(game.path().toUtf8()));
+    QVERIFY(!payload.contains(firstId.toString(QUuid::WithoutBraces).toUtf8()) && !payload.contains(account.toUtf8()));
+    QVERIFY(!query(serviceTools.value("diagnose_crash")).contains("jni_metrics"));
 
     const auto active = serviceTools.value("control_run");
     QVERIFY(!active.preview(start));
@@ -340,6 +363,9 @@ inline void runtime(AppContext &context, LaunchDownloads &downloads, const QDir 
     QTRY_COMPARE_WITH_TIMEOUT(query(status)["phase"].toString(), "Running", 5000);
     QCOMPARE(query(status)["mode"].toString(), "process");
     QVERIFY(runs.find(game)->id() != firstId);
+    const auto newReport = query(available.value("diagnose_crash"));
+    QCOMPARE(newReport["run_status"].toObject()["mode"].toString(), "process");
+    QVERIFY(!newReport.contains("jni_metrics"));
     QVERIFY(query(threads).contains("error"));
     QVERIFY(query(metrics).contains("error"));
     QCOMPARE(applyPlan(*stopJni)["status"].toString(), "failed");

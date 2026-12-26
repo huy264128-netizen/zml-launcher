@@ -227,8 +227,7 @@ static void assistantWorkflow(Scenario &app, bool english) {
                    {answer}};
   reopened.ask("offline sample");
   QTRY_VERIFY(reopened.card());
-  auto *details =
-      reopened.card()->findChild<QPlainTextEdit *>("changePreview");
+  auto *details = reopened.card()->findChild<QPlainTextEdit *>("changePreview");
   QVERIFY(details && details->isReadOnly());
   QCOMPARE(details->toPlainText().section('\n', 0, 0),
            english ? "Sample Duration in Seconds　1" : "采样秒数　1");

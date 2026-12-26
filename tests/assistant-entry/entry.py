@@ -26,11 +26,11 @@ class Model(BaseHTTPRequestHandler):
         raw = self.rfile.read(int(self.headers["Content-Length"]))
         self.server.calls.append((self.path, json.loads(raw)))
         turn = len(self.server.calls)
-        if turn == 1:
+        if turn == 2:
             item = {"type": "function_call", "name": "diagnose_crash",
                     "call_id": "read", "arguments": "{}"}
         else:
-            text = "first answer" if turn == 2 else "second answer"
+            text = {1: "first answer", 3: "private reply"}.get(turn, "second answer")
             item = {"type": "message", "content": [{"type": "output_text", "text": text}]}
         self.respond({"status": "completed", "output": [item]})
 
@@ -65,24 +65,25 @@ def run(binary, language, home, server):
         "ZML_TEST_LANG": language, "ZML_TEST_HOME": str(home),
         "ZML_TEST_PORT": str(server.server_port),
     }
-    for phase, expected in (("create", 2), ("reopen", 3)):
+    for phase, expected in (("create", 3), ("reopen", 4)):
         subprocess.run([binary], cwd=home, env={**env, "ZML_TEST_PHASE": phase},
                        check=True, timeout=35)
         if len(server.calls) != expected:
             raise AssertionError(f"Unexpected number of model calls after {phase}")
         history = (config / "assistant-sessions.json").read_text()
-        if any(word in history for word in ("FIXTURE_SECRET", "outOfMemory", "diagnose_crash")):
+        if any(word in history for word in ("FIXTURE_SECRET", "outOfMemory", "diagnose_crash", "private reply")):
             raise AssertionError("Private tool data persisted in a conversation")
     if not server.paths or set(server.paths) != {"/v1/models"}:
         raise AssertionError("Unexpected model discovery path")
     for path, request in server.calls:
         if path != "/v1/responses" or request["model"] != "test-model":
             raise AssertionError("Wrong model or chat endpoint")
-    diagnosis = json.dumps(server.calls[1][1]["input"])
+    diagnosis = json.dumps(server.calls[2][1]["input"])
     if "outOfMemory" not in diagnosis or "FIXTURE_SECRET" in diagnosis or str(home) in diagnosis:
         raise AssertionError("Diagnostic output missing or unfiltered")
-    resumed = json.dumps(server.calls[2][1]["input"])
-    if "saved draft" not in resumed or "first launch" in resumed or "first answer" in resumed:
+    resumed = json.dumps(server.calls[3][1]["input"])
+    old = ("first launch", "first answer", "inspect failure", "private reply", "outOfMemory")
+    if "saved draft" not in resumed or any(text in resumed for text in old):
         raise AssertionError("Previous conversation leaked into a new context")
 
 
