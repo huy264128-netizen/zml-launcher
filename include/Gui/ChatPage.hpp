@@ -1,15 +1,18 @@
 #pragma once
 #include "Agent/AssistantSettings.hpp"
+#include "Agent/ChatSessions.hpp"
 #include "Agent/InstanceTools.hpp"
 #include "Gui/AssistantCard.hpp"
 #include <QSet>
+#include <QTimer>
 #include <QWidget>
 
 class QComboBox;
 class QLabel;
 class QPlainTextEdit;
 class QPushButton;
-class QTextEdit;
+class AssistantTranscript;
+class AssistantApprovalMenu;
 class QVBoxLayout;
 
 class ChatPage final : public QWidget {
@@ -25,6 +28,7 @@ public:
     settingsHandler = std::move(handler);
   }
   void reloadInstances();
+  void setSessionDirectory(const QDir &profile);
 
 signals:
   void instanceModsChanged(const QString &gameDirectory);
@@ -57,7 +61,19 @@ private:
   void showResult(const QJsonObject &outcome);
   void undoLastEdit();
   void discardReply();
-  void newConversation();
+  void newConversation(bool keepOnFailure = false);
+  void resetConversation();
+  void restoreSession();
+  void showSessions();
+  bool saveDraft();
+  bool checkSession(const zml::agent::ChatSessions::Result &result);
+  const zml::agent::InstanceTarget *sessionTarget() const;
+  zml::agent::ChatSessions sessions;
+  QPushButton *sessionButton;
+  QTimer draftSaver;
+  std::optional<QDir> sessionDirectory;
+  bool savedView = false, readOnlySession = false;
+  bool portableDraft = false;
   bool selectionValid() const;
   ApprovalMode approvalMode = ApprovalMode::AskEachTime;
   QSet<Approval> automatic;
@@ -68,6 +84,7 @@ private:
   QList<zml::agent::InstanceTarget> targets;
   QList<zml::agent::ToolSpec> tools;
   QComboBox *picker, *approvalPicker;
+  AssistantApprovalMenu *approvalMenu;
   QPushButton *undoEdit;
   QLabel *scope, *receipt;
   QPointer<AssistantCard> card;
@@ -81,8 +98,7 @@ private:
   void send();
   void reset();
   void updateControls();
-  void append(const QString &text, bool heading = false);
-  void endReply(const QString &error);
+  void endReply(const QString &error, bool canceled = false);
 
   zml::agent::AssistantSettings &settings;
   std::function<bool()> settingsHandler;
@@ -90,10 +106,9 @@ private:
   zml::agent::Agent *active = nullptr;
   QVBoxLayout *column;
   QLabel *welcome, *notice;
-  QTextEdit *messages;
+  AssistantTranscript *messages;
   QPlainTextEdit *input;
   QPushButton *choose, *submit, *clear;
-  QString question, partial;
-  int replyStart = 0;
+  QString question;
   bool composing = false;
 };

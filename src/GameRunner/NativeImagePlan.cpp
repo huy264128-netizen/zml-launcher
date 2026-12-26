@@ -1,10 +1,12 @@
 #include "NativeImagePlan_p.hpp"
 #include "AppContext/JvmScanner.hpp"
+#include "File/ResourceZip.hpp"
 #include "JvmArgManager/JvmArgParser.hpp"
 #include <QCoreApplication>
 #include <QCryptographicHash>
 #include <QFile>
 #include <QJsonDocument>
+#include <QMap>
 #include <QRegularExpression>
 #include <QSaveFile>
 #include <algorithm>
@@ -27,6 +29,11 @@ QByteArray digest(const QString &path) {
     return hash.result().toHex();
 }
 
+bool usesNeoForge13(const NativeImagePlan &image) {
+    static const QRegularExpression loader(R"(.*/loader-13\.[^/]+\.jar)");
+    return image.mainClass == "net.neoforged.fml.startup.Client" && image.classPath.indexOf(loader) >= 0;
+}
+
 QByteArray inputs(const NativeImagePlan &image) {
     QCryptographicHash hash(QCryptographicHash::Sha256);
     const auto add = [&](const QString &text) {
@@ -34,6 +41,10 @@ QByteArray inputs(const NativeImagePlan &image) {
         hash.addData(QByteArrayView("\0", 1));
     };
     add(QStringLiteral("zml-native-1"));
+    if (usesNeoForge13(image)) {
+        add(QStringLiteral("neoforge-client-1"));
+        for (const auto &option : image.moduleOptions) add(option);
+    }
     add(QSysInfo::kernelType());
     add(QSysInfo::currentCpuArchitecture());
     add(image.embedded ? "shared" : "executable");
@@ -77,6 +88,116 @@ bool validProgram(const NativeImagePlan &image) {
 std::unexpected<VersionError> error(const QString &message, const QString &path = {}) {
     return std::unexpected(VersionError{VersionErrorCode::InvalidContext, path, message});
 }
+
+// 不得已的临时兼容措施：HotSpot 按 class 46 的规则拒绝 JOML 1.10.9 的 package-info 类名。
+// 已核对原版这三个包描述均无字段和方法，仅修改编译副本的版本号，禁止推广到普通类。
+// 受影响的游戏版本能直接用原 JAR 构建后，移除此处理。详见 docs/NativeImage.md。
+std::expected<bool, VersionError> prepareJoml(const QString &jar, const QDir &overlay) {
+    QMap<QString, QByteArray> entries{{"org/joml/package-info.class", {}},
+                                      {"org/joml/experimental/package-info.class", {}},
+                                      {"org/joml/sampling/package-info.class", {}}};
+    const auto result = ResourceZip::visit(QFileInfo(jar).canonicalFilePath(), [&](const QString &name) {
+        auto it = entries.find(name);
+        if (it == entries.end()) return ResourceZip::Output{};
+        return ResourceZip::Output{.bytes = &it.value(), .byteLimit = 4096};
+    });
+    if (!result) return error(result.error(), jar);
+
+    bool copied = false;
+    for (auto [name, bytes] : entries.asKeyValueRange()) {
+        if (!bytes.startsWith(QByteArray::fromHex("cafebabe0000002e"))) continue;
+        bytes[7] = 49;
+        QSaveFile file(overlay.filePath(name));
+        if (!overlay.mkpath(QFileInfo(name).path()) || !file.open(QIODevice::WriteOnly) ||
+            file.write(bytes) != bytes.size() || !file.commit())
+            return error(QCoreApplication::translate("GameRunner", "无法为 Native Image 准备 JOML 包信息。"), file.fileName());
+        copied = true;
+    }
+    return copied;
+}
+
+// LWJGL 3.4.3 的多版本 JAR 在 JDK 25 上通过 FFM 动态定义绑定类。
+// 仅在编译时优先读取同一 JAR 自带的传统 JNI 实现，不修改采集或运行时的依赖。
+std::expected<void, VersionError> prepareLwjgl(const QString &jar, const QDir &overlay) {
+    QMap<QString, QByteArray> classes{{"org/lwjgl/system/JNI.class", {}},
+                                      {"org/lwjgl/system/Upcalls.class", {}}};
+    const auto result = ResourceZip::visit(QFileInfo(jar).canonicalFilePath(), [&](const QString &name) {
+        auto it = classes.find(name);
+        if (it == classes.end()) return ResourceZip::Output{};
+        return ResourceZip::Output{.bytes = &it.value(), .byteLimit = 512 * 1024};
+    });
+    if (!result) return error(result.error(), jar);
+    for (const auto &[name, bytes] : classes.asKeyValueRange()) {
+        QSaveFile file(overlay.filePath(name));
+        if (!bytes.startsWith(QByteArray::fromHex("cafebabe")) ||
+            !overlay.mkpath(QFileInfo(name).path()) || !file.open(QIODevice::WriteOnly) ||
+            file.write(bytes) != bytes.size() || !file.commit())
+            return error(QCoreApplication::translate("GameRunner", "无法准备 LWJGL 的 JNI 绑定。"), jar);
+    }
+    return {};
+}
+
+std::expected<void, VersionError> prepareCompilerInputs(NativeImagePlan &image) {
+    // 在准备线程处理依赖。采集、输入指纹和发布前校验始终使用原始 classpath。
+    auto paths = image.classPath;
+    if (usesNeoForge13(image)) {
+        const auto lwjgl = paths.indexOf(QRegularExpression(R"(.*/lwjgl-3\.4\.3-mojang\.jar)"));
+        if (lwjgl >= 0) {
+            const auto result = prepareLwjgl(paths[lwjgl], QDir(image.staging->filePath("lwjgl-jni")));
+            if (!result) return std::unexpected(result.error());
+            paths.insert(lwjgl, "lwjgl-jni");
+        }
+        // FML 的 GameLocator 用这四个标记判断开发环境。镜像内的 resource:
+        // URL 无法像原版 JAR 一样被认领，保留它们会阻止查找磁盘上的补丁 JAR。
+        image.compilerOptions << "-Ob" << "-H:+UnlockExperimentalVMOptions"
+                              << R"(-H:ExcludeResources=^(net/minecraft/(DetectedVersion|client/Minecraft)\.class|(assets|data)/\.mcassetsroot)$)"
+                              // 成功采集通常不会覆盖命令行解析失败时的提示资源。
+                              << "-H:IncludeResourceBundles=joptsimple.ExceptionMessages,joptsimple.HelpFormatterMessages"
+                              << "-H:+RuntimeClassLoading" << "-H:+JNIRegistrationFallback";
+        // CoreMod、Mixin 和变换后的客户端在运行时才加载，静态分析看不到它们
+        // 调用的重载和读取的字段（如 Map.of、StandardCharsets.UTF_8、Netty Level）。
+        const QStringList packages{
+            "java.util", "java.util.concurrent", "java.util.concurrent.atomic", "java.util.function",
+            "java.util.regex", "java.util.stream", "java.lang", "java.lang.annotation", "java.lang.invoke",
+            "java.lang.reflect", "java.lang.runtime", "java.io", "java.math", "java.net", "java.nio",
+            "java.nio.charset", "java.nio.file", "java.nio.file.spi", "java.security", "java.text",
+            "java.time", "java.time.format", "java.time.temporal",
+            "net.neoforged.*", "org.objectweb.asm.*", "org.spongepowered.asm.*", "joptsimple.*",
+            "com.google.common.base", "com.google.common.collect", "com.google.common.escape",
+            "com.google.common.io", "com.google.common.util.concurrent", "com.google.gson.*",
+            "com.mojang.authlib.*", "com.mojang.brigadier.*", "com.mojang.datafixers.*",
+            "com.mojang.jtracy", "com.mojang.logging", "com.mojang.serialization.*",
+            "io.netty.buffer", "io.netty.util", "org.apache.commons.io", "org.apache.commons.lang3",
+            "org.apache.commons.lang3.math", "org.apache.logging.log4j", "org.slf4j.*",
+            "org.joml", "org.lwjgl.openal", "org.lwjgl.sdl", "org.lwjgl.stb", "org.lwjgl.system"
+        };
+        image.compilerOptions << "-H:Preserve=package=" + packages.join(",package=")
+                              << image.moduleOptions
+                              << "-H:-UnlockExperimentalVMOptions";
+    }
+    const auto joml = paths.indexOf(QRegularExpression(R"(.*/joml-1\.10\.9\.jar)"));
+    if (joml >= 0) {
+        const auto overlay = prepareJoml(paths[joml], QDir(image.staging->filePath("joml-packages")));
+        if (!overlay) return std::unexpected(overlay.error());
+        if (*overlay) paths.insert(joml, "joml-packages");
+    }
+    // 这些 netty-codec-http 版本要求整个 io.netty 在构建期初始化，会把运行期
+    // Log4jLogger 放进镜像堆。仅排除该属性文件，其余模块和反射配置照常参与构建。
+    const QString netty = QStringLiteral(R"(netty-codec-http-4\.(1\.118|2\.(7|15|16|19))\.Final\.jar)");
+    if (paths.indexOf(QRegularExpression(".*/" + netty)) >= 0 &&
+        paths.indexOf(QRegularExpression(R"(.*/log4j-slf4j2-impl-[^/]+\.jar)")) >= 0) {
+        image.compilerOptions << "--exclude-config" << ".*" + netty
+                              << R"(META-INF/native-image/io\.netty/netty-codec-http/native-image\.properties)";
+    }
+    // Minecraft 的 classpath 可能超过系统命令行长度限制。
+    auto value = paths.join(QDir::listSeparator());
+    value.replace("\\", "\\\\").replace("\"", "\\\"");
+    const auto bytes = ("-cp\n\"" + value + "\"\n").toUtf8();
+    QSaveFile file(image.staging->filePath("classpath.args"));
+    if (!file.open(QIODevice::WriteOnly) || file.write(bytes) != bytes.size() || !file.commit())
+        return error(QCoreApplication::translate("GameRunner", "无法写入 Native Image 的 classpath 参数文件。"));
+    return {};
+}
 }
 
 std::expected<std::shared_ptr<NativeImagePlan>, VersionError>
@@ -102,6 +223,14 @@ NativeImagePlan::prepare(LaunchPlan &launch, LaunchModes::Backend mode, const QD
                         return error(QCoreApplication::translate("GameRunner", "Native Image 的 classpath 仅支持明确的 JAR 文件。"));
                     image->classPath.append(file.absoluteFilePath());
                 }
+            } else if (token.startsWith("--add-opens") || token.startsWith("--add-exports")) {
+                // Native Image 在构建时固化模块关系。只转交启动参数中已声明的已知选项，
+                // 不能把任意 JVM 参数或运行时系统属性送入构建器。
+                const auto option = arg.argContent.join('=');
+                if (option == "--add-opens=java.base/java.lang.invoke=ALL-UNNAMED" ||
+                    option == "--add-exports=java.base/jdk.internal.misc=ALL-UNNAMED" ||
+                    option == "--add-exports=jdk.naming.dns/com.sun.jndi.dns=java.naming")
+                    image->moduleOptions.append(option);
             } else if (token.startsWith("-agentlib:native-image-agent") ||
                        (token.startsWith("-agentpath:") && token.contains("native-image-agent"))) {
                 return error(QCoreApplication::translate("GameRunner", "ZML 会自动添加采集 Agent，请移除重复的 native-image-agent 参数。"));
@@ -140,6 +269,9 @@ NativeImagePlan::prepare(LaunchPlan &launch, LaunchModes::Backend mode, const QD
         const auto hash = current["sha256"].toString();
         if (hash.size() == 64 && validProgram(*image) && QString::fromLatin1(digest(image->program)) == hash) {
             image->mode = Mode::RunImage;
+            // FML 直接读取 java.class.path 枚举磁盘上的服务 JAR。编译用的
+            // @classpath.args 不会设置这个运行时属性，也可能含有仅供编译的覆盖目录。
+            runtimeOptions.append("-Djava.class.path=" + image->classPath.join(QDir::listSeparator()));
             launch.jvmArguments = std::move(runtimeOptions);
             return image;
         }
@@ -159,6 +291,10 @@ NativeImagePlan::prepare(LaunchPlan &launch, LaunchModes::Backend mode, const QD
     if (metadata.contains(',') || metadata.contains("{pid}") || metadata.contains("{datetime}"))
         return error(QCoreApplication::translate("GameRunner", "采集目录含有 Native Image Agent 的保留字符。"), metadata);
     image->program = image->staging->filePath(imageName(image->embedded));
+    if (JvmScanner::parseMajorVersion(runtime->version) < 25)
+        image->compilerOptions.append("--no-fallback");
+    if (auto result = prepareCompilerInputs(*image); !result)
+        return std::unexpected(result.error());
     launch.jvmArguments.prepend("-agentlib:native-image-agent=config-output-dir=" + metadata);
     return image;
 }
@@ -167,14 +303,8 @@ std::expected<QStringList, QString> NativeImagePlan::compilerArguments() const {
     const QDir metadata(staging->filePath("metadata"));
     if (metadata.entryList({"reachability-metadata.json", "*-config.json"}, QDir::Files | QDir::NoSymLinks).isEmpty())
         return std::unexpected(QCoreApplication::translate("GameRunner", "没有采集到 Native Image 元数据，已取消构建。"));
-    // Minecraft 的 classpath 可能超过系统命令行长度限制。参数文件只写入编译所需的路径。
-    auto paths = classPath.join(QDir::listSeparator());
-    paths.replace("\\", "\\\\").replace("\"", "\\\"");
-    const auto bytes = ("-cp\n\"" + paths + "\"\n").toUtf8();
-    QSaveFile file(staging->filePath("classpath.args"));
-    if (!file.open(QIODevice::WriteOnly) || file.write(bytes) != bytes.size() || !file.commit())
-        return std::unexpected(QCoreApplication::translate("GameRunner", "无法写入 Native Image 的 classpath 参数文件。"));
-    QStringList args{"--no-fallback", "-H:ConfigurationFileDirectories=metadata", "@classpath.args", "-o", "game"};
+    auto args = compilerOptions;
+    args << "-H:ConfigurationFileDirectories=metadata" << "@classpath.args" << "-o" << "game";
     if (embedded) args.append("--shared");
     args.append(mainClass);
     return args;

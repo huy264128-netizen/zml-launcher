@@ -164,7 +164,7 @@ void previewRemotePack(DownloadManager &downloads, Target target,
   if (!file || originalSha512.isEmpty()) {
     auto failed = std::make_shared<Details>();
     failed->target = target;
-    failed->errors << QCoreApplication::translate("ModUpdate", "整合包发布信息或原始摘要无效。");
+    failed->errors << QCoreApplication::translate("ModUpdate", "整合包版本信息或原文件校验值无效。");
     finished(failed);
     return;
   }

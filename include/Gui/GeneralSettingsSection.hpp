@@ -51,6 +51,7 @@ private:
   Services services;
   QComboBox *directory;
   QComboBox *launchMode;
+  QLabel *launchModeHint;
   QComboBox *language;
   QComboBox *theme;
   QPushButton *importTheme;

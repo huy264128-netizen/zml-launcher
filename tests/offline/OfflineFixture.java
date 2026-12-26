@@ -48,7 +48,12 @@ public final class OfflineFixture {
         System.out.println("probe=" + System.getProperty("zml.probe", ""));
         System.out.println("natives=" + System.getProperty("java.library.path"));
         String feature = System.getProperty("zml.reflect");
-        if (feature != null) System.out.println(Class.forName(feature).getConstructor().newInstance());
+        if (feature != null) {
+            String cp = System.getProperty("java.class.path");
+            if (cp == null || !Files.isRegularFile(Paths.get(cp)))
+                throw new AssertionError("Missing fixture JAR on the runtime classpath");
+            System.out.println(Class.forName(feature).getConstructor().newInstance());
+        }
         System.err.println("stderr-marker");
         boolean assistant = "assistant".equals(options.get("--test-mode"));
         if (assistant) new Probe().start();

@@ -17,8 +17,8 @@ struct Choice {
 
 // 配置用固定键，界面顺序不参与持久化。
 inline constexpr Choice choices[] = {
-    {Backend::Process, "process", QT_TRANSLATE_NOOP("LaunchModes", "独立 JVM")},
-    {Backend::Jni, "jni", QT_TRANSLATE_NOOP("LaunchModes", "JNI 独立宿主")},
+    {Backend::Process, "process", QT_TRANSLATE_NOOP("LaunchModes", "标准启动")},
+    {Backend::Jni, "jni", QT_TRANSLATE_NOOP("LaunchModes", "ZML Host")},
 };
 
 inline std::optional<Backend> parse(const QString &key) {

@@ -141,8 +141,8 @@ QString grants(const StorageAccount &account) {
     if (scopes.contains("account_info.read"))
       result << CloudSettingsSection::tr("读取账号信息");
   }
-  return result.isEmpty() ? CloudSettingsSection::tr("未记录可识别的授权范围。")
-                          : CloudSettingsSection::tr("已记录的授权范围：%1")
+  return result.isEmpty() ? CloudSettingsSection::tr("未找到可显示的授权范围。")
+                          : CloudSettingsSection::tr("记录的授权范围包括 %1")
                                 .arg(result.join(", "));
 }
 } // namespace
@@ -226,8 +226,7 @@ CloudSettingsSection::Private::Private(CloudSettingsSection &page,
   auto *layout = new QVBoxLayout(&page);
   layout->setContentsMargins(0, 0, 0, 0);
   layout->setSpacing(12);
-  layout->addWidget(label(&page, tr("存储账号与游戏账号分开保存。需要同步时，请"
-                                    "在实例设置中绑定账号并预览差异。")));
+  layout->addWidget(label(&page, tr("在这里添加存储账号。要同步实例，请到「首页 → 基本设置 → 云同步」选择账号和同步内容。")));
   columns = new QBoxLayout(QBoxLayout::LeftToRight);
   columns->setSpacing(18);
   layout->addLayout(columns, 1);
@@ -256,7 +255,7 @@ CloudSettingsSection::Private::Private(CloudSettingsSection &page,
   status = label(&page);
   status->setObjectName("storageStatus");
   feedback->addWidget(status, 1);
-  retry = button(&page, tr("重新加载"), "reloadStorage");
+  retry = button(&page, tr("重新加载账号"), "reloadStorage");
   cancel = button(&page, tr("取消检测"), "cancelStorage");
   feedback->addWidget(retry);
   feedback->addWidget(cancel);
@@ -271,9 +270,9 @@ CloudSettingsSection::Private::Private(CloudSettingsSection &page,
   summary->setObjectName("storageSummary");
   info->addWidget(summary);
   auto *actions = new QHBoxLayout;
-  edit = button(details, tr("编辑"), "editStorage");
-  remove = button(details, tr("断开"), "removeStorage");
-  check = button(details, tr("检测服务能力"), "checkStorage");
+  edit = button(details, tr("编辑账号"), "editStorage");
+  remove = button(details, tr("断开账号…"), "removeStorage");
+  check = button(details, tr("检测支持的功能"), "checkStorage");
   actions->addWidget(edit);
   actions->addWidget(remove);
   actions->addStretch();
@@ -284,15 +283,14 @@ CloudSettingsSection::Private::Private(CloudSettingsSection &page,
   info->addWidget(report);
   features = new QTreeWidget(details);
   features->setObjectName("storageFeatures");
-  features->setAccessibleName(tr("服务能力检测结果"));
+  features->setAccessibleName(tr("存储服务功能检测结果"));
   features->setRootIsDecorated(false);
-  features->setHeaderLabels({tr("能力"), tr("检测结果")});
+  features->setHeaderLabels({tr("功能"), tr("检测结果")});
   features->header()->setSectionResizeMode(QHeaderView::Stretch);
   features->setSelectionMode(QAbstractItemView::NoSelection);
   features->setUniformRowHeights(true);
   info->addWidget(features, 1);
-  note = label(details, tr("“服务声明”表示接口或权限允许尝试。检测不会上传、删"
-                           "除或同步游戏文件。"));
+  note = label(details, tr("「服务声明」表示服务商称支持该功能，启动器尚未验证。检测不会更改游戏文件。"));
   info->addWidget(note);
   info->addStretch();
   buildEditor();
@@ -396,7 +394,7 @@ void CloudSettingsSection::Private::buildEditor() {
     return line;
   };
   name = field(tr("名称"), "storageName");
-  name->setPlaceholderText(tr("便于识别的账号名称"));
+  name->setPlaceholderText(tr("给账号取个容易识别的名称"));
   folder = new QWidget(inputs);
   auto *local = new QHBoxLayout(folder);
   local->setContentsMargins(0, 0, 0, 0);
@@ -424,10 +422,10 @@ void CloudSettingsSection::Private::buildEditor() {
   username = field(tr("用户名"), "storageUsername");
   password = field(tr("密码"), "storagePassword", true);
   region = field(tr("区域"), "storageRegion");
-  keyId = field("Access Key ID", "storageAccessKeyId", true);
-  secretKey = field("Secret Access Key", "storageSecretKey", true);
-  client = field("Client ID", "storageClientId");
-  clientSecret = field("Client Secret", "storageClientSecret", true);
+  keyId = field(tr("访问密钥 ID（Access Key ID）"), "storageAccessKeyId", true);
+  secretKey = field(tr("访问密钥（Secret Access Key）"), "storageSecretKey", true);
+  client = field(tr("应用 ID（Client ID）"), "storageClientId");
+  clientSecret = field(tr("应用密钥（Client Secret）"), "storageClientSecret", true);
   preferred = new QCheckBox(tr("设为默认存储账号"), inputs);
   preferred->setObjectName("storagePreferred");
   form->addRow(QString{}, preferred);
@@ -542,8 +540,7 @@ void CloudSettingsSection::Private::showDetails() {
   if (account.uuid.isNull()) {
     title->setText(tr("尚未添加存储账号"));
     summary->present({},
-                     tr("可连接 WebDAV、S3、Google Drive、OneDrive、Dropbox "
-                        "或本地文件夹。远程凭据由系统钥匙串保管。"));
+                     tr("点击「添加账号」连接网盘或选择本地文件夹。登录凭据会存入系统钥匙串。"));
     return;
   }
   const auto type = provider->itemText(provider->findData(account.provider));
@@ -568,7 +565,7 @@ void CloudSettingsSection::Private::showDetails() {
   const auto result = manager.capabilities(account.uuid);
   report->show();
   if (!result) {
-    report->setText(tr("暂无有效检测结果。保存账号不会自动检测或同步。"));
+    report->setText(tr("尚未检测支持的功能。保存账号不会自动同步游戏文件。"));
     return;
   }
   if (!result->expiry.isForever())
@@ -577,37 +574,37 @@ void CloudSettingsSection::Private::showDetails() {
       tr("检测于 %1").arg(result->checkedAt.toLocalTime().toString("HH:mm:ss"));
   if (result->availableBytes)
     description +=
-        tr(" · 可用 %1")
+        tr(" · 剩余空间 %1")
             .arg(QLocale().formattedDataSize(qMin<quint64>(
                 *result->availableBytes, std::numeric_limits<qint64>::max())));
   using enum Capability;
   const auto plan = result->negotiate(
       {{List, Download, Upload, Remove, MakeDirectory}, {ConditionalWrite}});
   if (!plan.ready())
-    description += tr("\n尚未确认完整的逐文件读写能力。");
+    description += tr("\n尚未确认此服务能否读取和写入单个文件。");
   if (!plan.allows(ConditionalWrite))
-    description += tr("\n未验证条件写入，请避免多设备同时提交。");
+    description += tr("\n尚未确认能否防止文件被覆盖，请避免多台设备同时上传。");
   report->setText(description);
   const QList<QPair<Capability, QString>> names{
-      {List, tr("列目录")},
+      {List, tr("列出文件和文件夹")},
       {Download, tr("下载")},
       {Upload, tr("上传")},
       {Remove, tr("删除")},
-      {MakeDirectory, tr("创建目录")},
+      {MakeDirectory, tr("创建文件夹")},
       {RangeDownload, tr("分段下载")},
-      {ResumableUpload, tr("断点上传")},
-      {ServerSideCopy, tr("服务端复制")},
-      {AtomicRename, tr("原子重命名")},
-      {ConditionalWrite, tr("条件写入")},
-      {RemoteChecksum, tr("远程校验和")},
-      {QuotaQuery, tr("空间查询")},
-      {CaseSensitive, tr("区分大小写")}};
+      {ResumableUpload, tr("断点续传（上传）")},
+      {ServerSideCopy, tr("在云端复制文件")},
+      {AtomicRename, tr("重命名时只显示旧名称或新名称")},
+      {ConditionalWrite, tr("写入前检查文件状态")},
+      {RemoteChecksum, tr("获取云端文件校验值")},
+      {QuotaQuery, tr("查询剩余空间")},
+      {CaseSensitive, tr("文件名区分大小写")}};
   for (const auto &[key, text] : names) {
     const auto support = result->support(key);
-    const auto value = support == Support::Verified      ? tr("已确认")
-                       : support == Support::Advertised  ? tr("服务声明")
+    const auto value = support == Support::Verified      ? tr("已验证支持")
+                       : support == Support::Advertised  ? tr("服务商声明支持，尚未验证")
                        : support == Support::Unsupported ? tr("不支持")
-                                                         : tr("未知");
+                                                         : tr("尚未确认");
     new QTreeWidgetItem(features, {text, value});
   }
   features->show();
@@ -640,22 +637,23 @@ void CloudSettingsSection::Private::clearFields() {
                                   : "https://example.org/dav/");
   if (local)
     hint->setText(
-        tr("请选择已有的本地或挂载目录。检测只检查目录属性和可用空间。"));
+        tr("请选择已有的本地文件夹或挂载目录。"));
   else if (dav)
     hint->setText(
-        tr("填写最终的 HTTPS 目录地址。更改地址或用户名时需要重新输入密码。"));
+        tr("请输入 WebDAV 文件夹的 HTTPS 地址，不能使用跳转链接。更改地址或用户名后请重新输入密码。"));
   else if (s3)
     hint->setText(
-        tr("HTTPS 地址需包含桶名。更改地址或区域时需要重新填写两个密钥字段。"));
+        tr("HTTPS 地址需包含存储桶名称。更改地址或区域后，请重新填写 Access Key ID 和 Secret Access Key。"));
   else if (google)
-    hint->setText(tr("请使用启用 Drive API "
-                     "的桌面应用。仅请求访问本应用创建或用户选定的文件。"));
+    hint->setText(tr("请填写已启用 Drive API 的桌面应用凭据。"
+                     "仅请求访问本应用创建或你选定的文件。"));
   else if (service == Provider::Dropbox)
-    hint->setText(tr("请填写 App Folder 应用的 App key，并登记回调地址 "
+    hint->setText(tr("请在 Client ID 栏填写 Dropbox 的 App key。应用需使用 "
+                     "App Folder 权限，回调地址设为 "
                      "http://localhost:53683/。"));
   else
     hint->setText(tr(
-        "请使用登记了 http://localhost/ 的桌面应用。存储授权与游戏登录分开。"));
+        "请填写桌面应用的 Client ID，回调地址设为 http://localhost/。OneDrive 需单独授权，登录游戏账号不会自动授权。"));
   if (!local)
     hint->setText(hint->text() + tr("\n凭据仅保存在系统钥匙串中。"));
 }
@@ -845,7 +843,7 @@ void CloudSettingsSection::Private::update() {
     line->setPlaceholderText(reuse ? tr("留空沿用原凭据") : QString{});
   const bool checkAccess = (!allowed && access.canManage) ||
                            (allowed && oauth && !login && access.canAuthorize);
-  retry->setText(loaded ? tr("重新检查权限") : tr("重新加载"));
+  retry->setText(loaded ? tr("重新检查权限") : tr("重新加载账号"));
   retry->setVisible(!loaded || checkAccess);
   retry->setEnabled(!busy && !manager.busy());
   cancel->setVisible(canCancel());
@@ -857,22 +855,22 @@ void CloudSettingsSection::Private::update() {
   if (reloadRequired && phase == Phase::Ready) {
     stateError = Error::Load;
     messages << tr(
-        "账号文件已在外部更改或无法读取。请重新加载后核对，当前编辑会保留。");
+        "账号配置文件已更改或无法读取。请点击「重新加载账号」后核对，当前编辑内容会保留。");
   } else if (phase == Phase::LoadError) {
     stateError = Error::Load;
     messages << tr(
-        "无法读取账号。请检查 storageAccounts.json 和系统钥匙串，再重新加载。");
+        "无法读取账号。请检查 storageAccounts.json 和系统钥匙串，再点击「重新加载账号」。");
   } else if (phase == Phase::Loading) {
     messages << tr("正在读取存储账号…");
   } else if (phase == Phase::Saving) {
-    messages << tr("正在提交账号和凭据，请等待完成。");
+    messages << tr("正在保存账号和登录信息…");
   } else if (manager.busy() && !submitted) {
-    messages << tr("其他入口正在使用存储服务，请稍候。");
+    messages << tr("云存储正忙，请稍候。");
   } else if (phase == Phase::Authorizing) {
     messages << (action == Action::Authorize ? tr("请在浏览器中完成授权。")
                                              : tr("正在刷新账号授权…"));
   } else if (phase == Phase::Checking) {
-    messages << tr("正在检测服务能力…");
+    messages << tr("正在检测存储服务支持的功能…");
   } else if (conflict) {
     stateError = Error::Save;
     if (error == Error::Save && !notice.isEmpty())
@@ -886,7 +884,7 @@ void CloudSettingsSection::Private::update() {
     messages << (access.canManage ? tr("当前没有管理存储账号的权限。")
                                   : tr("无法确认管理权限，存储账号暂时只读。"));
   else if (oauth && !login)
-    messages << tr("当前无法使用 OAuth 授权或刷新，已停用相关操作。");
+    messages << tr("暂时无法通过浏览器授权或刷新登录（OAuth）。请稍后重试。");
   status->setText(messages.join('\n'));
   status->setVisible(!messages.isEmpty());
   page.setState({.writable = writable,
@@ -939,12 +937,13 @@ void CloudSettingsSection::Private::confirm(Action request) {
                       QMessageBox::Yes | QMessageBox::No, &page);
   dialog->setAttribute(Qt::WA_DeleteOnClose);
   dialog->setDefaultButton(QMessageBox::No);
+  dialog->button(QMessageBox::Yes)->setText(disconnect ? tr("断开账号") : tr("继续检测"));
+  dialog->button(QMessageBox::No)->setText(tr("取消"));
   dialog->setTextFormat(Qt::PlainText);
   dialog->setText(
       disconnect
-          ? tr("断开“%"
-               "1”并移除本机保存的凭据？远程文件和服务端授权会保留，已绑定的实"
-               "例需要重新选择账号。")
+          ? tr("确定从本机移除存储账号「%1」及其登录凭据吗？云端文件和服务商处的授权都会保留。"
+               "关联的实例需重新选择存储账号。")
                 .arg(account.name)
           : tr("首次检测时 OneDrive 可能在云端创建应用文件夹。继续检测“%1”吗？")
                 .arg(account.name));
@@ -1015,7 +1014,7 @@ void CloudSettingsSection::Private::start(Action request,
   submitted = false;
   action = Action::None;
   error = editing ? Error::Save : Error::Operation;
-  notice = tr("请求未提交。请核对账号与权限后重试。");
+  notice = tr("无法开始操作。请核对存储账号及其访问权限后重试。");
   update();
 }
 
@@ -1066,8 +1065,7 @@ void CloudSettingsSection::Private::finished(const QUuid &id,
       notice = tr("授权未完成，请检查桌面应用注册、回调端口和浏览器后重试。");
     } else {
       error = Error::Save;
-      notice = tr("提交未完全成功。请检查配置目录和系统钥匙串，核对当前账号记录"
-                  "后重试。");
+      notice = tr("部分更改未保存。请检查配置目录和系统钥匙串，核对账号信息后重试。");
       // JSON 已提交但旧凭据清理失败时，重新读取的结果优先。避免重复添加。
       if (editing && baseline.uuid.isNull() && !lookup(id).uuid.isNull()) {
         conflict = true;
@@ -1080,7 +1078,7 @@ void CloudSettingsSection::Private::finished(const QUuid &id,
     notice = tr("账号已保存。");
   } else if (completed == Action::Remove) {
     selected = manager.defaultAccountId();
-    notice = tr("已断开本机账号，远程文件未更改。");
+    notice = tr("已从本机移除存储账号。存储位置的文件已保留。");
   } else if (completed == Action::Reload) {
     notice = tr("已重新加载账号。");
   }

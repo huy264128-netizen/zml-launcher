@@ -114,7 +114,7 @@ void LauncherUpdater::download() {
     if (!current) {
         if (!guard || staging != lease) return;
         staging.reset();
-        return setState(State::Error, tr("下载管理器未能创建更新任务。"));
+        return setState(State::Error, tr("无法开始下载启动器更新。请在「下载中心」检查下载服务后重试。"));
     }
     // 取消只是请求。目录租约保留到任务终态，不影响共享后端的其他任务。
     auto *poll = new QTimer(service);

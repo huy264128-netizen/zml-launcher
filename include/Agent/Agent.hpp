@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Agent/Model.hpp"
+#include "Agent/TaskResultStore.hpp"
 #include <QNetworkAccessManager>
 #include <QPointer>
 #include <QTimer>
@@ -41,11 +42,26 @@ struct RunOptions {
   // 需要审批的工具没有此回调时不执行。答复可同步或异步，仅第一次有效。
   std::function<void(const QString &, const QJsonObject &, ApprovalReply)>
       authorize;
+  // 本地会话标识。缺省使用历史中第一条用户消息的 UUID。
+  QUuid sessionId;
 };
 
 class Agent final : public QObject {
   Q_OBJECT
 public:
+  enum class State {
+    Idle,
+    Generating,
+    Authorizing,
+    Dispatching,
+    WaitingTools,
+    WaitingReview,
+    Applying,
+    Yielding,
+    Stopping
+  };
+  Q_ENUM(State)
+
   explicit Agent(Model model, QObject *parent = nullptr);
   ~Agent() override;
   [[nodiscard]] bool addTool(ToolDefinition definition, Tool handler,
@@ -54,6 +70,14 @@ public:
                                   bool asksUser = false, ToolGate gate = {});
   [[nodiscard]] bool addReviewedTool(ToolDefinition definition,
                                      ReviewTool handler, ToolGate gate = {});
+  // 为已安装的非交互异步查询增加 <name>_async。参数与审批沿用原工具。
+  [[nodiscard]] bool addTaskAlias(const QString &name);
+  [[nodiscard]] State state() const { return phase; }
+  [[nodiscard]] QByteArray taskSnapshot() const { return tasks.snapshot(); }
+  // 只能取消本轮仍在执行的后台查询，不能撤销已提交的变更。
+  [[nodiscard]] bool cancelTask(const QString &taskId);
+  // 异步审批卡保存这个绑定当前预览的答复，旧卡片不能批准另一项变更。
+  [[nodiscard]] ApprovalReply reviewReply();
   void decideReview(bool approved);
   // 同一时间只接受一次运行，返回 false 时不会发出完成信号。
   [[nodiscard]] bool start(History input, RunOptions options = {});
@@ -61,6 +85,10 @@ public:
   void cancel();
 
 signals:
+  // 本地展示事件，按助手消息与调用 ID 配对，不包含参数、结果或授权信息。
+  void toolCallChanged(const QUuid &messageId, const QString &callId,
+                       const QString &tool, const QString &status,
+                       const QString &taskId);
   void toolsStarted(const QStringList &names);
   void reviewRequested(const QString &title, const QString &details,
                        const QString &confirm, const QString &tool,
@@ -78,7 +106,17 @@ private:
     AsyncTool query;
     bool asksUser = false;
     ToolGate gate;
+    QString original;
   };
+  struct Background {
+    TaskIdentity key;
+    QPointer<QTimer> owner;
+    std::stop_source stop;
+  };
+  bool report(qsizetype index, const QString &status, QString taskId = {});
+  void startTask(qsizetype index, const AsyncTool &query);
+  void endTask(const TaskIdentity &key, QJsonObject result);
+  void advanceBatch();
   void authorizeNext(qsizetype index);
   void runBatch();
   void startQuery(qsizetype index, const QJsonObject &args);
@@ -89,7 +127,7 @@ private:
   void generate();
   void sendGenerateRequest();
   void accept(Message message);
-  void stop();
+  void stop(bool canceled = false);
   void finishBatch();
   void fail(const QString &reason);
 
@@ -100,6 +138,12 @@ private:
   QTimer timer;
   QList<ToolDefinition> definitions;
   QHash<QString, Handler> handlers;
+  bool taskControls = false;
+  TaskResultStore tasks;
+  QHash<QString, Background> background;
+  std::optional<TaskIdentity> reviewTask;
+  QUuid batchId, inputId, lastApprovedInput;
+  QList<qsizetype> submittedChanges;
   std::optional<ToolReview> review;
   bool changesStopped = false;
   bool asked = false;
@@ -109,7 +153,6 @@ private:
   QList<ToolCall> calls;
   QList<QJsonObject> arguments;
   QList<QString> outputs;
-  int remaining = 0;
-  bool running = false;
+  State phase = State::Idle;
 };
 } // namespace zml::agent

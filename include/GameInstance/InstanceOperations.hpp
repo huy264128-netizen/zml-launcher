@@ -44,7 +44,7 @@ struct Change {
     bool purging = false;
     QString parent;            // 恢复时原集合已不存在则为空，放回根目录。
     QString selectedInstance;  // 操作成功后的选择。
-    QStringList references;    // 一并更新的普通版本。
+    QStringList references;    // 一并更新的版本绑定实例。
     QString warning;           // 数据提交成功，但暂存清理需要检查。
     qint64 files = 0;          // 永久删除预览，包括该实例的快照清单，不含共享对象。
     qint64 bytes = 0;

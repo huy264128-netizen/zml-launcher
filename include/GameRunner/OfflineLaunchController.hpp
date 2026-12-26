@@ -33,6 +33,9 @@ public:
     void resumeAfterJava(const QString &error = {});
     bool requestThreadSnapshot();
     [[nodiscard]] bool runtimeMonitorActive() const;
+    // 仅在进程启动时更新，区分直接运行镜像与使用 GraalVM Java 采集。
+    [[nodiscard]] qint64 lastProcessStartedMs() const { return processStartMs; }
+    [[nodiscard]] bool lastProcessWasNativeImage() const { return nativeStarted; }
     void startInstance(const DotMinecraft &minecraft, const Instance &instance,
                        const Profile &profile, GameInstaller &installer);
     [[nodiscard]] bool isBusy() const { return currentPhase != Phase::Idle; }
@@ -65,6 +68,8 @@ private:
     void completePreparation(const std::shared_ptr<OfflinePreparation> &job);
     AppContext &context;
     Phase currentPhase = Phase::Idle;
+    qint64 processStartMs = 0;
+    bool nativeStarted = false;
     InstanceModLock::Ptr modLock;
     std::shared_ptr<QLockFile> sharedFiles;
     std::function<bool()> verifyDirectories;

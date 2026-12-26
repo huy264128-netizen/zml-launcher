@@ -154,12 +154,12 @@ private:
       return true;
     if (keychainService.isEmpty() || keychainPrefix.isEmpty() ||
         identityKey.isEmpty() || !identityValue) {
-      error = QStringLiteral("Keychain service, prefix or identity is missing");
+      error = QCoreApplication::translate("AppContext", "系统钥匙串配置不完整，无法读写登录凭据。");
       return false;
     }
     if (!stringConfigs.contains(identityKey) &&
         !uuidConfigs.contains(identityKey)) {
-      error = QStringLiteral("Keychain identity is not stored in JSON");
+      error = QCoreApplication::translate("AppContext", "配置文件缺少与钥匙串匹配的记录编号。");
       return false;
     }
     QSet<QString> fields;
@@ -170,13 +170,13 @@ private:
           stringConfigs.contains(secret.field) ||
           uuidConfigs.contains(secret.field) || dirConfigs.contains(secret.field) ||
           stringListConfigs.contains(secret.field)) {
-        error = QStringLiteral("Duplicate or invalid Keychain field");
+        error = QCoreApplication::translate("AppContext", "钥匙串配置中有重复或无效的字段。");
         return false;
       }
       fields.insert(secret.field);
       for (const auto &[key, member] : stringConfigs) {
         if (member == secret.member) {
-          error = QStringLiteral("Sensitive member is also bound to JSON: ") + key;
+          error = QCoreApplication::translate("AppContext", "为避免明文保存，已阻止将敏感字段写入配置文件：%1").arg(key);
           return false;
         }
       }
@@ -189,7 +189,7 @@ private:
     for (const T &item : items) {
       const QString id = identityValue(item);
       if (id.isEmpty() || ids.contains(id)) {
-        error = QStringLiteral("Keychain identity must be nonempty and unique");
+        error = QCoreApplication::translate("AppContext", "记录编号缺失或重复，无法匹配钥匙串中的凭据。");
         return false;
       }
       ids.insert(id);
@@ -208,13 +208,13 @@ private:
     if (parseError.error != QJsonParseError::NoError || !doc.isArray()) {
       error = parseError.error != QJsonParseError::NoError
                   ? parseError.errorString()
-                  : QStringLiteral("Expected a JSON array");
+                  : QCoreApplication::translate("AppContext", "配置文件格式无效，应为 JSON 数组。");
       return false;
     }
     for (const QJsonValue &value : doc.array()) {
       if (!value.isObject()) {
         if (rejectNonObjects || !secretConfigs.empty()) {
-          error = QStringLiteral("Expected a JSON object for each array entry");
+          error = QCoreApplication::translate("AppContext", "配置列表中的每一项都应为 JSON 对象。");
           return false;
         }
         qWarning() << "Skipping non-object entry in config file" << File;
@@ -243,13 +243,13 @@ private:
         } else if (const auto binding = stringListConfigs.find(key);
                    binding != stringListConfigs.end()) {
           if (!jsonValue.isArray()) {
-            error = QStringLiteral("Expected a string array: ") + key;
+            error = QCoreApplication::translate("AppContext", "此配置项应为文本列表：%1").arg(key);
             return false;
           }
           QStringList strings;
           for (const auto &entry : jsonValue.toArray()) {
             if (!entry.isString()) {
-              error = QStringLiteral("Expected a string array: ") + key;
+              error = QCoreApplication::translate("AppContext", "此配置项应为文本列表：%1").arg(key);
               return false;
             }
             strings.append(entry.toString());
@@ -383,7 +383,7 @@ private:
     if (!rollbackNewSecrets)
       return finishWrite(state, false, error);
     // 未发布 JSON 时保留旧凭据，只清理本次已经成功写入的新条目。
-    state->failure = error.isEmpty() ? QStringLiteral("Config write failed") : error;
+    state->failure = error.isEmpty() ? QCoreApplication::translate("AppContext", "无法保存配置，请检查目录写入权限和可用空间。") : error;
     state->deletions.clear();
     for (size_t i = 0; i < written; ++i)
       if (state->writes[i].removeOnFailure)
@@ -496,7 +496,7 @@ public:
   // 操作进行期间管理器和列表需保持有效。
   void readAsync(Completion done) {
     if (operationPending) {
-      if (done) done(false, QStringLiteral("Config operation already pending"));
+      if (done) done(false, QCoreApplication::translate("AppContext", "正在读写配置，请稍后重试。"));
       return;
     }
     QString error;
@@ -537,7 +537,7 @@ public:
   // 可选参数为上次成功读写的快照，避免编辑一个账号时重写其他账号的凭据。
   void writeAsync(Completion done, const QList<T> &persisted = {}) {
     if (operationPending) {
-      if (done) done(false, QStringLiteral("Config operation already pending"));
+      if (done) done(false, QCoreApplication::translate("AppContext", "正在读写配置，请稍后重试。"));
       return;
     }
     committed = false;

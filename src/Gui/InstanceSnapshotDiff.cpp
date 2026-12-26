@@ -1,4 +1,5 @@
 #include "Gui/InstanceLifecycleDialog.hpp"
+#include "GameInstance/LoaderDisplayName.hpp"
 #include <QCoreApplication>
 #include <QAbstractTableModel>
 #include <QDialogButtonBox>
@@ -35,13 +36,21 @@ QString describe(const QJsonValue &value, bool detail = false) {
   QStringList parts;
   if (!mod.isEmpty()) {
     parts << (mod["enabled"].toBool() ? QObject::tr("启用") : QObject::tr("禁用"));
-    for (const auto key : {"displayName", "version", "loader", "sourceId", "projectId", "releaseId"}) {
-      const auto text = mod[key].toString();
-      if (!text.isEmpty())
-        parts << text;
-    }
+    if (const auto name = mod["displayName"].toString(); !name.isEmpty())
+      parts << name;
+    if (const auto version = mod["version"].toString(); !version.isEmpty())
+      parts << version;
+    if (const auto loader = mod["loader"].toString(); !loader.isEmpty())
+      parts << zml::loaderDisplayName(loader);
+    if (const auto source = mod["sourceId"].toString(); !source.isEmpty())
+      parts << QObject::tr("来源：%1").arg(source);
+    if (const auto project = mod["projectId"].toString(); !project.isEmpty())
+      parts << QObject::tr("项目编号：%1").arg(project);
+    if (const auto release = mod["releaseId"].toString(); !release.isEmpty())
+      parts << QObject::tr("版本编号：%1").arg(release);
     if (detail && ref.contains("modified"))
-      parts << QDateTime::fromMSecsSinceEpoch(ref["modified"].toInteger()).toString(Qt::ISODateWithMs);
+      parts << QObject::tr("修改时间：%1").arg(
+                   QDateTime::fromMSecsSinceEpoch(ref["modified"].toInteger()).toString(Qt::ISODateWithMs));
   }
   const auto sha = ref["sha256"].toString();
   parts << QLocale().formattedDataSize(ref["bytes"].toInteger());
@@ -49,9 +58,16 @@ QString describe(const QJsonValue &value, bool detail = false) {
   return parts.join(" · ");
 }
 
-QString fieldName(const QString &name) {
+QString fieldName(const lc::SnapshotChange &change) {
+  const auto &name = change.key;
+  if (change.area == lc::ChangeArea::File || change.area == lc::ChangeArea::Mod)
+    return name;
   if (name == "minecraftVersion")
     return QObject::tr("Minecraft 版本");
+  if (change.area == lc::ChangeArea::Version && name.endsWith("Version")) {
+    const auto loader = name.chopped(7);
+    return QObject::tr("%1 版本").arg(zml::loaderDisplayName(loader));
+  }
   if (name == "selectedJvm")
     return QObject::tr("Java 路径");
   if (name == "useGraalVM")
@@ -83,7 +99,7 @@ public:
     if (role == Qt::UserRole) {
       auto description =
           tr("%1\n原内容    %2\n新内容    %3")
-              .arg(fieldName(change.key), describe(change.before, true), describe(change.after, true));
+              .arg(fieldName(change), describe(change.before, true), describe(change.after, true));
       if (!change.lines.isEmpty()) {
         description += tr("\n\n配置行变化（− 原行号，+ 新行号）");
         for (const auto &line : change.lines)
@@ -99,7 +115,7 @@ public:
     case 1:
       return QStringList{tr("版本"), tr("运行"), tr("模组"), tr("文件")}.value(int(change.area));
     case 2:
-      return fieldName(change.key);
+      return fieldName(change);
     case 3:
       return describe(change.before);
     case 4:
@@ -118,10 +134,10 @@ void InstanceLifecycleDialog::showDifference(const lc::SnapshotDiff &diff, bool 
   auto *dialog = new QDialog(this);
   dialog->setAttribute(Qt::WA_DeleteOnClose);
   dialog->setObjectName("lifecycleDifference");
-  dialog->setWindowTitle(configuration ? tr("配置版本差异") : tr("快照与磁盘差异"));
+  dialog->setWindowTitle(configuration ? tr("配置修订版差异") : tr("快照与当前文件的差异"));
   dialog->resize(810, 515);
   auto *layout = new QVBoxLayout(dialog);
-  auto *title = new QLabel(tr("%1 → %2").arg(diff.from, diff.to));
+  auto *title = new QLabel(tr("从「%1」到「%2」的变化").arg(diff.from, diff.to));
   title->setTextFormat(Qt::PlainText);
   title->setWordWrap(true);
   auto font = title->font();
@@ -173,7 +189,7 @@ void InstanceLifecycleDialog::showDifference(const lc::SnapshotDiff &diff, bool 
   buttons->button(QDialogButtonBox::Close)->setText(tr("关闭"));
   buttons->button(QDialogButtonBox::Close)->setDefault(true);
   connect(buttons, &QDialogButtonBox::rejected, dialog, &QDialog::reject);
-  auto *preview = buttons->addButton(configuration ? tr("预览回滚所选版本…") : tr("预览恢复快照…"),
+  auto *preview = buttons->addButton(configuration ? tr("预览回滚到所选修订版…") : tr("预览恢复快照…"),
                                      QDialogButtonBox::ActionRole);
   preview->setObjectName("lifecycleDifferencePreview");
   preview->setAutoDefault(false);

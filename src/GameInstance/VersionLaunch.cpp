@@ -1,4 +1,5 @@
 #include "VersionData_p.hpp"
+#include <QCoreApplication>
 #include "JvmArgManager/JvmArgParser.hpp"
 
 #include <QCryptographicHash>
@@ -59,25 +60,25 @@ QStringList selectArguments(const QJsonArray &array, const LaunchPlatform &platf
 std::expected<void, VersionError> verifyFile(const QString &path, const QJsonObject &metadata, bool hashes) {
     const QFileInfo info(path);
     if (!info.isFile())
-        return fail(VersionErrorCode::MissingFile, path, QStringLiteral("Required file is missing."));
+        return fail(VersionErrorCode::MissingFile, path, QCoreApplication::translate("GameInstance", "缺少启动所需的文件。"));
     if (metadata.contains("size") && info.size() != metadata["size"].toInteger(-1))
-        return fail(VersionErrorCode::ChecksumMismatch, path, QStringLiteral("File size does not match metadata."));
+        return fail(VersionErrorCode::ChecksumMismatch, path, QCoreApplication::translate("GameInstance", "文件大小与版本记录不符。"));
     QFile file(path);
     if (!file.open(QIODevice::ReadOnly))
         return fail(VersionErrorCode::Io, path, file.errorString());
     if (hashes && metadata.contains("sha1")) {
         QCryptographicHash hash(QCryptographicHash::Sha1);
         if (!hash.addData(&file))
-            return fail(VersionErrorCode::Io, path, QStringLiteral("Cannot read file for SHA-1 verification."));
+            return fail(VersionErrorCode::Io, path, QCoreApplication::translate("GameInstance", "无法读取文件，未能完成 SHA-1 校验。"));
         if (hash.result().toHex() != metadata["sha1"].toString().toLatin1().toLower())
-            return fail(VersionErrorCode::ChecksumMismatch, path, QStringLiteral("File SHA-1 does not match metadata."));
+            return fail(VersionErrorCode::ChecksumMismatch, path, QCoreApplication::translate("GameInstance", "文件的 SHA-1 校验值与版本记录不符。"));
     }
     return {};
 }
 
 std::expected<QString, VersionError> relativeFile(const QDir &root, const QString &path) {
     if (!VersionDetail::safeRelativePath(path))
-        return fail(VersionErrorCode::InvalidMetadata, path, QStringLiteral("Expected a safe relative path."));
+        return fail(VersionErrorCode::InvalidMetadata, path, QCoreApplication::translate("GameInstance", "版本信息中的文件路径无效，应为目录内的相对路径。"));
     return root.absoluteFilePath(path);
 }
 
@@ -85,17 +86,17 @@ std::expected<QString, VersionError> mavenPath(const QString &coordinate, const 
     const auto parts = coordinate.section('@', 0, 0).split(':');
     const auto extension = coordinate.contains('@') ? coordinate.section('@', 1) : QStringLiteral("jar");
     if (parts.size() < 3 || parts.size() > 4 || extension.isEmpty())
-        return fail(VersionErrorCode::InvalidMetadata, {}, QStringLiteral("Invalid Maven library coordinate."));
+        return fail(VersionErrorCode::InvalidMetadata, {}, QCoreApplication::translate("GameInstance", "版本信息中的 Maven 依赖名称或版本无效。"));
     for (const auto &part : parts)
         if (part.isEmpty() || part.contains('/') || part.contains('\\') || part.contains(QChar::Null))
-            return fail(VersionErrorCode::InvalidMetadata, {}, QStringLiteral("Invalid Maven library coordinate."));
+            return fail(VersionErrorCode::InvalidMetadata, {}, QCoreApplication::translate("GameInstance", "版本信息中的 Maven 依赖名称或版本无效。"));
     auto group = parts[0];
     group.replace('.', '/');
     const auto selected = classifier.isEmpty() ? parts.value(3) : classifier;
     const auto path = group + '/' + parts[1] + '/' + parts[2] + '/' + parts[1] + '-' + parts[2] +
                       (selected.isEmpty() ? QString{} : '-' + selected) + '.' + extension;
     if (!VersionDetail::safeRelativePath(path))
-        return fail(VersionErrorCode::InvalidMetadata, {}, QStringLiteral("Invalid Maven library path."));
+        return fail(VersionErrorCode::InvalidMetadata, {}, QCoreApplication::translate("GameInstance", "版本信息中的 Maven 依赖路径无效。"));
     return path;
 }
 
@@ -135,7 +136,7 @@ bool modernNative(const QString &coordinate, const LaunchPlatform &platform) {
 
 std::expected<QString, VersionError> resolveJava(const LaunchContext &context, int required) {
     if (context.javaHome.isEmpty())
-        return fail(VersionErrorCode::InvalidContext, {}, QStringLiteral("A Java installation must be selected."));
+        return fail(VersionErrorCode::InvalidContext, {}, QCoreApplication::translate("GameInstance", "未找到可用的 Java。请在「设置 → Java 运行时」中添加或安装 Java。"));
     QFileInfo selected(context.javaHome);
     QString home;
     if (selected.isDir()) {
@@ -154,35 +155,35 @@ std::expected<QString, VersionError> resolveJava(const LaunchContext &context, i
 #endif
     const QFileInfo java(QDir(home).filePath(executable));
     if (home.isEmpty() || !java.isFile() || !java.isExecutable())
-        return fail(VersionErrorCode::InvalidContext, context.javaHome, QStringLiteral("Java executable is missing or not executable."));
+        return fail(VersionErrorCode::InvalidContext, context.javaHome, QCoreApplication::translate("GameInstance", "找不到 Java 可执行文件，或没有执行权限。"));
     QFile release(QDir(home).filePath("release"));
     if (!release.open(QIODevice::ReadOnly))
-        return fail(VersionErrorCode::InvalidContext, release.fileName(), QStringLiteral("Cannot read Java release metadata."));
+        return fail(VersionErrorCode::InvalidContext, release.fileName(), QCoreApplication::translate("GameInstance", "无法读取 Java 安装目录中的 release 文件。"));
     const auto contents = QString::fromUtf8(release.read(64 * 1024));
     const auto version = QRegularExpression(QStringLiteral("(?:^|\\n)JAVA_VERSION=\"([^\"]+)\"")).match(contents);
     const auto major = QRegularExpression(QStringLiteral("^(?:1\\.)?(\\d+)")).match(version.captured(1)).captured(1).toInt();
     if (major == 0 || major < required)
-        return fail(VersionErrorCode::IncompatibleJava, home, QStringLiteral("Selected Java does not satisfy the version requirement."));
+        return fail(VersionErrorCode::IncompatibleJava, home, QCoreApplication::translate("GameInstance", "选用的 Java 不满足此游戏版本的要求。请在「启动设置」中更换 Java。"));
     const auto arch = QRegularExpression(QStringLiteral("(?:^|\\n)OS_ARCH=\"([^\"]+)\"")).match(contents);
     if (arch.hasMatch() && canonicalArch(arch.captured(1)) != canonicalArch(context.platform.arch))
-        return fail(VersionErrorCode::IncompatibleJava, home, QStringLiteral("Selected Java architecture does not match the launch platform."));
+        return fail(VersionErrorCode::IncompatibleJava, home, QCoreApplication::translate("GameInstance", "所选 Java 的处理器架构与当前运行平台不匹配。"));
     return home;
 }
 
 // 创建目标目录时逐级拒绝链接，不允许元数据指定的写路径经过符号链接。
 std::expected<QDir, VersionError> makeDirectory(const QDir &root, const QString &relative) {
     if (!VersionDetail::safeRelativePath(relative))
-        return fail(VersionErrorCode::InvalidMetadata, relative, QStringLiteral("Invalid output directory."));
+        return fail(VersionErrorCode::InvalidMetadata, relative, QCoreApplication::translate("GameInstance", "输出目录路径无效。"));
     QDir current(root.absolutePath());
     if (!current.exists())
-        return fail(VersionErrorCode::Io, current.path(), QStringLiteral("Output root directory does not exist."));
+        return fail(VersionErrorCode::Io, current.path(), QCoreApplication::translate("GameInstance", "写入文件所需的上级目录不存在。"));
     for (const auto &part : relative.split('/', Qt::SkipEmptyParts)) {
         const auto path = current.absoluteFilePath(part);
         const QFileInfo info(path);
         if (info.isSymLink() || (info.exists() && !info.isDir()))
-            return fail(VersionErrorCode::Io, path, QStringLiteral("Output directory contains a link or non-directory entry."));
+            return fail(VersionErrorCode::Io, path, QCoreApplication::translate("GameInstance", "输出路径中有链接或同名文件，无法创建目录。"));
         if (!current.mkpath(part))
-            return fail(VersionErrorCode::Io, path, QStringLiteral("Cannot create output directory."));
+            return fail(VersionErrorCode::Io, path, QCoreApplication::translate("GameInstance", "无法创建输出目录，请检查写入权限。"));
         current = QDir(path);
     }
     return current;
@@ -196,12 +197,12 @@ std::expected<void, VersionError> extractNatives(const QList<NativeArchive> &arc
     for (const auto &source : archives) {
         QFile file(source.path);
         if (!file.open(QIODevice::ReadOnly) || file.size() > 256 * 1024 * 1024)
-            return fail(VersionErrorCode::NativeExtraction, source.path, QStringLiteral("Cannot read native archive or archive exceeds 256 MiB."));
+            return fail(VersionErrorCode::NativeExtraction, source.path, QCoreApplication::translate("GameInstance", "无法读取本机依赖库压缩包，或文件超过 256 MiB。"));
         const auto bytes = file.readAll();
         if (file.error() != QFileDevice::NoError)
             return fail(VersionErrorCode::Io, source.path, file.errorString());
         const auto archiveError = [&] {
-            return fail(VersionErrorCode::NativeExtraction, source.path, QStringLiteral("Invalid or unreadable native ZIP archive."));
+            return fail(VersionErrorCode::NativeExtraction, source.path, QCoreApplication::translate("GameInstance", "本机依赖库压缩包无效或无法读取。"));
         };
         std::unique_ptr<archive, decltype(&archive_read_free)> reader(archive_read_new(), &archive_read_free);
         archive_read_support_format_zip(reader.get());
@@ -215,10 +216,10 @@ std::expected<void, VersionError> extractNatives(const QList<NativeArchive> &arc
             const auto path = QString::fromUtf8(name ? name : "");
             if (++entries > 100000 || !VersionDetail::safeRelativePath(path) ||
                 archive_entry_symlink(entry) || archive_entry_hardlink(entry))
-                return fail(VersionErrorCode::NativeExtraction, source.path, QStringLiteral("Unsafe path or link in native archive."));
+                return fail(VersionErrorCode::NativeExtraction, source.path, QCoreApplication::translate("GameInstance", "本机依赖库压缩包中有不安全的路径或链接，已停止解压。"));
             const auto type = archive_entry_filetype(entry);
             if (type != AE_IFREG && type != AE_IFDIR)
-                return fail(VersionErrorCode::NativeExtraction, source.path, QStringLiteral("Unsupported entry in native archive."));
+                return fail(VersionErrorCode::NativeExtraction, source.path, QCoreApplication::translate("GameInstance", "本机依赖库压缩包中有不支持的文件类型。"));
             bool excluded = path.startsWith("META-INF/");
             for (const auto &prefix : source.exclude)
                 excluded |= path.startsWith(prefix);
@@ -229,12 +230,12 @@ std::expected<void, VersionError> extractNatives(const QList<NativeArchive> &arc
             }
             if (type == AE_IFDIR) {
                 if (!target.mkpath(path))
-                    return fail(VersionErrorCode::NativeExtraction, source.path, QStringLiteral("Cannot create native directory."));
+                    return fail(VersionErrorCode::NativeExtraction, source.path, QCoreApplication::translate("GameInstance", "无法创建本机依赖库目录。"));
                 continue;
             }
             const auto output = target.absoluteFilePath(path);
             if (!QDir().mkpath(QFileInfo(output).absolutePath()))
-                return fail(VersionErrorCode::NativeExtraction, output, QStringLiteral("Cannot create native output directory."));
+                return fail(VersionErrorCode::NativeExtraction, output, QCoreApplication::translate("GameInstance", "无法创建解压本机依赖库所需的目录。"));
             QSaveFile destination(output);
             if (!destination.open(QIODevice::WriteOnly))
                 return fail(VersionErrorCode::NativeExtraction, output, destination.errorString());
@@ -243,7 +244,7 @@ std::expected<void, VersionError> extractNatives(const QList<NativeArchive> &arc
             while ((count = archive_read_data(reader.get(), buffer.data(), buffer.size())) > 0) {
                 total += count;
                 if (total > 512LL * 1024 * 1024 || destination.write(buffer.data(), count) != count)
-                    return fail(VersionErrorCode::NativeExtraction, output, QStringLiteral("Cannot write natives or extraction exceeds 512 MiB."));
+                    return fail(VersionErrorCode::NativeExtraction, output, QCoreApplication::translate("GameInstance", "无法写入本机依赖库，或解压后文件总大小超过 512 MiB。"));
             }
             if (count < 0)
                 return archiveError();
@@ -264,15 +265,15 @@ std::expected<void, VersionError> copyAsset(const QString &source, const QDir &r
         return std::unexpected(directory.error());
     const auto output = directory->absoluteFilePath(name.mid(slash + 1));
     if (QFileInfo(output).isSymLink())
-        return fail(VersionErrorCode::Io, output, QStringLiteral("Asset output is a symbolic link."));
+        return fail(VersionErrorCode::Io, output, QCoreApplication::translate("GameInstance", "游戏资源的目标文件是符号链接，无法写入。"));
     QFile input(source);
     QSaveFile destination(output);
     if (!input.open(QIODevice::ReadOnly) || !destination.open(QIODevice::WriteOnly))
-        return fail(VersionErrorCode::Io, output, QStringLiteral("Cannot copy legacy asset."));
+        return fail(VersionErrorCode::Io, output, QCoreApplication::translate("GameInstance", "无法复制旧版游戏需要的资源文件。"));
     while (!input.atEnd()) {
         const auto bytes = input.read(1024 * 1024);
         if (input.error() != QFileDevice::NoError || destination.write(bytes) != bytes.size())
-            return fail(VersionErrorCode::Io, output, QStringLiteral("Cannot copy legacy asset."));
+            return fail(VersionErrorCode::Io, output, QCoreApplication::translate("GameInstance", "无法复制旧版游戏需要的资源文件。"));
     }
     if (!destination.commit())
         return fail(VersionErrorCode::Io, output, destination.errorString());
@@ -291,15 +292,15 @@ std::expected<QString, VersionError> prepareAssets(const VersionData &data, cons
         return std::unexpected(check.error());
     QFile file(*path);
     if (!file.open(QIODevice::ReadOnly) || file.size() > 64 * 1024 * 1024)
-        return fail(VersionErrorCode::Io, *path, QStringLiteral("Cannot read asset index or index exceeds 64 MiB."));
+        return fail(VersionErrorCode::Io, *path, QCoreApplication::translate("GameInstance", "无法读取资源索引，或索引文件超过 64 MiB。"));
     QJsonParseError error;
     const auto document = QJsonDocument::fromJson(file.readAll(), &error);
     if (error.error != QJsonParseError::NoError || !document.isObject() || !document.object()["objects"].isObject())
-        return fail(VersionErrorCode::InvalidJson, *path, QStringLiteral("Invalid asset index objects."));
+        return fail(VersionErrorCode::InvalidJson, *path, QCoreApplication::translate("GameInstance", "资源索引中的文件列表无效。"));
     const auto index = document.object();
     for (const auto &key : {"virtual", "map_to_resources"})
         if (index.contains(key) && !index[key].isBool())
-            return fail(VersionErrorCode::InvalidMetadata, *path, QStringLiteral("Invalid legacy asset mapping flag."));
+            return fail(VersionErrorCode::InvalidMetadata, *path, QCoreApplication::translate("GameInstance", "资源索引中的旧版游戏路径设置无效。"));
     QList<QDir> destinations;
     QString gameAssets = assets.absolutePath();
     if (index["virtual"].toBool()) {
@@ -323,7 +324,7 @@ std::expected<QString, VersionError> prepareAssets(const VersionData &data, cons
             !QRegularExpression(QStringLiteral("^[a-fA-F0-9]{40}$")).match(hash).hasMatch() ||
             !object["size"].isDouble() || object["size"].toInteger(-1) < 0 ||
             object["size"].toDouble() != double(object["size"].toInteger(-1)))
-            return fail(VersionErrorCode::InvalidMetadata, *path, QStringLiteral("Invalid asset object."));
+            return fail(VersionErrorCode::InvalidMetadata, *path, QCoreApplication::translate("GameInstance", "资源索引中的文件记录无效。"));
         const auto source = assets.absoluteFilePath("objects/" + hash.left(2).toLower() + '/' + hash.toLower());
         QJsonObject metadata{{"sha1", hash}, {"size", object["size"]}};
         if (const auto check = verifyFile(source, metadata, context.verifyHashes); !check)
@@ -346,7 +347,7 @@ std::expected<QString, VersionError> replacePlaceholders(const QString &input,
         result += input.mid(position, match.capturedStart() - position);
         const auto key = match.captured(1);
         if (!values.contains(key))
-            return fail(VersionErrorCode::UnknownPlaceholder, {}, QStringLiteral("Unknown launch placeholder: %1").arg(key));
+            return fail(VersionErrorCode::UnknownPlaceholder, {}, QCoreApplication::translate("GameInstance", "无法识别启动参数中的占位符 %1。").arg(key));
         result += values.value(key);
         position = match.capturedEnd();
     }
@@ -369,9 +370,9 @@ bool Version::supportsQuickPlayMultiplayer() const {
 std::expected<VersionInstallPlan, VersionError> Version::installationPlan(
         const QDir &minecraftDirectory, const LaunchPlatform &platform) const {
     if (!data)
-        return fail(VersionErrorCode::NotLoaded, directory.path(), QStringLiteral("Load version JSON before planning installation."));
+        return fail(VersionErrorCode::NotLoaded, directory.path(), QCoreApplication::translate("GameInstance", "尚未读取游戏版本文件，无法确定需要安装的文件。"));
     if (platform.osName != "linux" && platform.osName != "windows")
-        return fail(VersionErrorCode::InvalidContext, {}, QStringLiteral("Unsupported launch platform."));
+        return fail(VersionErrorCode::InvalidContext, {}, QCoreApplication::translate("GameInstance", "此版本不支持当前操作系统或处理器架构。"));
     VersionInstallPlan result;
     const auto file = [](VersionInstallFile::Kind kind, const QString &path, const QJsonObject &descriptor) {
         VersionInstallFile output;
@@ -429,7 +430,7 @@ std::expected<VersionInstallPlan, VersionError> Version::installationPlan(
             classifier.replace("${arch}", arch == "x86" || arch == "arm" ? "32" : "64");
             const auto classifiers = downloads["classifiers"].toObject();
             if (downloads.contains("classifiers") && !classifiers.contains(classifier))
-                return fail(VersionErrorCode::InvalidMetadata, {}, QStringLiteral("Native classifier is missing from library downloads."));
+                return fail(VersionErrorCode::InvalidMetadata, {}, QCoreApplication::translate("GameInstance", "游戏依赖的下载列表中缺少适用于当前平台的本机库。"));
             const auto added = appendLibrary(classifiers[classifier].toObject(), classifier, false, true);
             if (!added) return std::unexpected(added.error());
         }
@@ -453,12 +454,12 @@ std::expected<VersionInstallPlan, VersionError> Version::installationPlan(
 
 std::expected<LaunchPlan, VersionError> Version::prepareLaunch(const LaunchContext &context) const {
     if (!data)
-        return fail(VersionErrorCode::NotLoaded, directory.path(), QStringLiteral("Load version JSON before preparing a launch."));
+        return fail(VersionErrorCode::NotLoaded, directory.path(), QCoreApplication::translate("GameInstance", "未能加载游戏版本文件，无法准备启动。"));
     if (!context.minecraftDirectory.exists() || !context.gameDirectory.exists() ||
         !context.account.isVerified() ||
         !context.resolution.isValid() || context.resolution.isEmpty() ||
         (context.platform.osName != "windows" && context.platform.osName != "linux"))
-        return fail(VersionErrorCode::InvalidContext, {}, QStringLiteral("Invalid game directories, account, resolution or platform."));
+        return fail(VersionErrorCode::InvalidContext, {}, QCoreApplication::translate("GameInstance", "游戏目录、账号、分辨率或运行平台设置无效。"));
     QString javaHome;
     if (context.target == LaunchTarget::Jvm) {
         const auto java = resolveJava(context, data->javaMajorVersion);
@@ -496,7 +497,7 @@ std::expected<LaunchPlan, VersionError> Version::prepareLaunch(const LaunchConte
         return std::unexpected(base.error());
     auto workspace = std::make_shared<QTemporaryDir>(base->absoluteFilePath("launch-XXXXXX"));
     if (!workspace->isValid())
-        return fail(VersionErrorCode::Io, base->path(), QStringLiteral("Cannot create native workspace."));
+        return fail(VersionErrorCode::Io, base->path(), QCoreApplication::translate("GameInstance", "无法为本次启动创建解压依赖库的临时目录。"));
     const QDir natives(workspace->path());
     if (const auto extracted = extractNatives(archives, natives); !extracted)
         return std::unexpected(extracted.error());
@@ -541,7 +542,7 @@ std::expected<LaunchPlan, VersionError> Version::prepareLaunch(const LaunchConte
         auto merged = context.instanceJvmArguments.mergedOver(versionArgs);
         preparedJvm = merged.toArgs();
     } catch (const std::invalid_argument &) {
-        return fail(VersionErrorCode::InvalidMetadata, {}, QStringLiteral("A JVM option is missing its value."));
+        return fail(VersionErrorCode::InvalidMetadata, {}, QCoreApplication::translate("GameInstance", "有 JVM 参数缺少对应的值，请检查启动设置。"));
     }
     QStringList game;
     if (data->hasGameArguments) {

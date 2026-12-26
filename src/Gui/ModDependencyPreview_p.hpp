@@ -39,13 +39,13 @@ inline QString describe(const Finding &entry, const QString &displayName,
   QString kind;
   switch (entry.kind) {
   case Kind::Required:
-    kind = QObject::tr("硬依赖");
+    kind = QObject::tr("必需前置");
     break;
   case Kind::Optional:
-    kind = QObject::tr("可选");
+    kind = QObject::tr("可选依赖");
     break;
   case Kind::Incompatible:
-    kind = QObject::tr("不兼容声明");
+    kind = QObject::tr("声明冲突");
     break;
   default:
     kind = QObject::tr("未知");
@@ -56,7 +56,7 @@ inline QString describe(const Finding &entry, const QString &displayName,
     reason = QObject::tr("前置缺失");
     break;
   case Issue::Disabled:
-    reason = QObject::tr("仅找到已禁用项");
+    reason = QObject::tr("前置已安装但未启用");
     break;
   case Issue::VersionMismatch:
     reason = QObject::tr("版本不兼容");
@@ -82,7 +82,7 @@ inline QString describe(const Finding &entry, const QString &displayName,
   if (!entry.constraint.isEmpty() && entry.constraint != "*")
     line += " " + entry.constraint;
   if (!entry.alternatives.isEmpty())
-    line += QObject::tr("   当前候选   ") + entry.alternatives.join(", ");
+    line += QObject::tr("   操作后仍启用的文件：%1").arg(entry.alternatives.join(", "));
   return oneLine(line);
 }
 
@@ -95,8 +95,8 @@ inline QDialog *create(QWidget *parent, const Report &report, Action action,
   const auto verb = action == Action::Disable     ? QObject::tr("禁用")
                     : action == Action::Enable    ? QObject::tr("启用")
                     : action == Action::Uninstall ? QObject::tr("卸载")
-                                                  : QObject::tr("切换");
-  dialog->setWindowTitle(previewOnly ? QObject::tr("预览%1影响").arg(verb)
+                                                  : QObject::tr("切换启用状态");
+  dialog->setWindowTitle(previewOnly ? QObject::tr("预览「%1」对模组的影响").arg(verb)
                                      : QObject::tr("检查模组依赖"));
   dialog->resize(760, 510);
   auto *layout = new QVBoxLayout(dialog);
@@ -127,26 +127,24 @@ inline QDialog *create(QWidget *parent, const Report &report, Action action,
     if (entry.issue != Issue::Unknown)
       affected.insert(entry.fileName);
   }
-  label(QObject::tr("已识别影响 %1 个模组文件 · 硬依赖 %2 条 · 可选 %3 条 · "
-                    "不兼容 %4 条 · 待核实 %5 条")
+  label(QObject::tr("预计影响 %1 个模组文件 · 必需前置 %2 条 · 可选依赖 %3 条 · "
+                    "冲突 %4 条 · 待核实 %5 条")
             .arg(affected.size())
             .arg(required.size())
             .arg(optional.size())
             .arg(conflicts.size())
             .arg(unknown.size()));
   if (previewOnly)
-    label(QObject::tr("预计%1 %2 个文件。此次预览不会修改文件。")
+    label(QObject::tr("所选文件共 %2 个，计划操作为「%1」。本次只预览，不修改文件。")
               .arg(verb)
               .arg(selection.size()));
   else if (action == Action::Uninstall)
-    label(QObject::tr("继续将卸载所选的 %1 "
-                      "个文件。本地文件会被删除，共享文件只移除本实例链接。不会"
-                      "自动卸载依赖方。")
+    label(QObject::tr("将卸载所选的 %1 个文件。本地文件会被删除，共享文件只会移除本实例的链接。"
+                      "依赖这些文件的其他模组会保留。")
               .arg(selection.size()));
   else
     label(
-        QObject::tr("只切换所选的 %1 "
-                    "个文件。硬依赖缺失可能导致启动失败，其他模组会保持原状。")
+        QObject::tr("只更改所选 %1 个文件的启用状态。缺少必需前置可能导致游戏无法启动。")
             .arg(selection.size()));
 
   auto *search = new FindField(dialog);
@@ -159,12 +157,12 @@ inline QDialog *create(QWidget *parent, const Report &report, Action action,
   text->setAccessibleName(QObject::tr("依赖变化、所选文件和已有问题"));
   text->setReadOnly(true);
   layout->addWidget(text, 1);
-  QStringList lines{QObject::tr("依赖方 → 前置   ·   方括号内为依赖 ID")};
+  QStringList lines{QObject::tr("箭头从模组指向它依赖或冲突的模组。方括号内是模组 ID。")};
   if (report.changes.isEmpty())
-    lines << QObject::tr("在可识别的关系中，没有发现新增影响。");
+    lines << QObject::tr("在可以核实的依赖关系中，未发现本次操作会引入新问题。");
   lines << required << optional << conflicts;
   if (!unknown.isEmpty())
-    lines << "" << QObject::tr("待核实（不能排除其他影响）") << unknown;
+    lines << "" << QObject::tr("无法核实的依赖关系，仍可能影响游戏") << unknown;
   if (!report.resolved.isEmpty()) {
     lines << "" << QObject::tr("预计解除的冲突");
     for (const auto &entry : report.resolved)
@@ -179,7 +177,7 @@ inline QDialog *create(QWidget *parent, const Report &report, Action action,
                  oneLine(QDir::toNativeSeparators(item.absolutePath));
   }
   if (!report.existing.isEmpty()) {
-    lines << "" << QObject::tr("已有问题或未核实的关系（本次未新增）");
+    lines << "" << QObject::tr("操作前已存在的问题或无法核实的依赖关系");
     for (const auto &entry : report.existing)
       lines << describe(entry, names.value(entry.fileName));
   }
@@ -196,8 +194,8 @@ inline QDialog *create(QWidget *parent, const Report &report, Action action,
     }
   });
   label(QObject::tr(
-            "检查本地顶层清单和 %1 "
-            "条已核验的平台发布记录。内嵌模组和复杂版本条件可能无法识别。")
+            "已检查本地模组声明和 %1 条已核实的平台版本记录。"
+            "模组内附带的其他模组和复杂版本要求可能无法识别。")
             .arg(report.verifiedReleases));
   auto *buttons = new QDialogButtonBox(dialog);
   auto *cancel = buttons->addButton(previewOnly ? QDialogButtonBox::Close

@@ -161,7 +161,7 @@ Result<Approval> describe(const QDir &game, SyncMode mode, const StorageManager 
   const auto description = QCoreApplication::translate("Automation", "%1 · %2\n%3\n同步编号 %4\n%5 · %6")
       .arg(game.dirName(), directions.at(int(mode)), account->name, binding.channel.toString(QUuid::WithoutBraces),
            location, scope.join(", ")) +
-      (local ? QString{} : QCoreApplication::translate("Automation", "\n远程授权仅限本次启动器会话，保存或重载账号后须重新确认。"));
+      (local ? QString{} : QCoreApplication::translate("Automation", "\n仅在本次打开启动器期间允许自动访问云端。保存或重新加载账号后也需再次确认。"));
   return Approval{description, digest(QJsonDocument(fields).toJson(QJsonDocument::Compact)), binding};
 }
 } // namespace zml::automation::detail

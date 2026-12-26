@@ -442,7 +442,7 @@ private slots:
     QCOMPARE(f.index.records().size(), 3);
     for (const auto &name : {"child", "middle", "extra"})
       QVERIFY(QFileInfo::exists(f.path(name)));
-    QVERIFY(status(w).contains("已更新 2"));
+    QCOMPARE(status(w), QStringLiteral("已禁用 2 个模组。"));
   }
 
   void widgetUninstall() {
@@ -745,7 +745,7 @@ private slots:
     table(w)->selectAll();
     button(w, "previewModDependencies")->click();
     QTRY_VERIFY(preview(w));
-    QVERIFY(details(w).contains("没有发现新增影响"));
+    QVERIFY(details(w).contains("未发现本次操作会引入新问题"));
     w.refreshIfCurrent(other.game.absolutePath());
     QTRY_VERIFY(table(w)->isEnabled() && !preview(w));
   }
@@ -971,7 +971,7 @@ private slots:
     QTRY_VERIFY(preview(w));
     QVERIFY(
         !preview(w)->findChild<QPushButton *>("confirmModDependencyPreview"));
-    QVERIFY(details(w).contains("没有发现新增影响"));
+    QVERIFY(details(w).contains("未发现本次操作会引入新问题"));
     preview(w)->accept();
     QTRY_VERIFY(view->isEnabled());
     QVERIFY(QFileInfo::exists(f.path("asleep", false)));

@@ -323,7 +323,7 @@ inspect(InstanceModManager manager, Action action,
     file.provides = rec.modIds;
     if (rec.enabled || after) {
       if (item.storage == ModStorage::Unknown) {
-        file.unknown << QCoreApplication::translate("ModLibrary", "无法核对文件身份");
+        file.unknown << QCoreApplication::translate("ModLibrary", "无法确认文件是否已更改");
         file.provides.clear();
         file.record.sourceId.clear();
       } else {

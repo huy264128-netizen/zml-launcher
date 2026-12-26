@@ -136,7 +136,7 @@ Plan planUndo(const Target &target) {
   plan->undoId = history->id;
   const auto &game = target.instance;
   const QDir old(game.filePath("zml/" + history->id + "/old"));
-  plan->notes << QCoreApplication::translate("ModUpdate", "撤销上一次更新 · 仅恢复以下文件，完成后不保留重做记录。");
+  plan->notes << QCoreApplication::translate("ModUpdate", "只还原以下文件。撤销上一次更新后无法重做。");
   for (auto it = history->files.constBegin(); it != history->files.constEnd();
        ++it) {
     const auto path = it.key();

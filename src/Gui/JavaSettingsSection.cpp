@@ -67,8 +67,7 @@ bool sameHome(const jvmInfo &entry, const QString &path) {
 
 QString conflictMessage() {
   return JavaSettingsSection::tr(
-      "Java "
-      "偏好或候选列表已在其他位置更改。已保留草稿，请取消更改后核对最新设置。");
+      "Java 设置或列表已在其他位置更改。已保留本页更改，点击「取消更改」可查看最新设置。");
 }
 } // namespace
 
@@ -138,15 +137,13 @@ JavaSettingsSection::JavaSettingsSection(AppContext &context,
   preferred = combo("defaultJavaSelector", tr("首选 Java"));
   title->setBuddy(preferred);
   column->addWidget(preferred);
-  column->addWidget(
-      label(this, tr("自动匹配时先尝试兼容的首选 Java。实例指定的 Java 和 JVM "
-                     "参数保持不变。")));
+  preferred->setToolTip(tr("实例选择「自动按版本匹配」时，会优先使用兼容的首选 Java。手动为实例指定的 Java 优先级更高。"));
 
   auto *actions = new QHBoxLayout;
-  scanButton = button("rescanRuntimes", tr("扫描"));
-  addButton = button("addRuntime", tr("添加…"));
+  scanButton = button("rescanRuntimes", tr("扫描本机"));
+  addButton = button("addRuntime", tr("添加 Java…"));
   removeButton = button("removeRuntime", tr("移出列表"));
-  removeButton->setToolTip(tr("仅移出候选记录，保留磁盘文件。"));
+  removeButton->setToolTip(tr("从列表移除，不会卸载 Java。再次扫描可能会重新找到它。"));
   for (auto *action : {scanButton, addButton, removeButton})
     actions->addWidget(action);
   actions->addStretch();
@@ -154,8 +151,8 @@ JavaSettingsSection::JavaSettingsSection(AppContext &context,
 
   runtimes = new QListWidget(this);
   runtimes->setObjectName("javaCandidates");
-  runtimes->setAccessibleName(tr("Java 候选列表"));
-  runtimes->setAccessibleDescription(tr("选择条目查看详情，双击设为首选。"));
+  runtimes->setAccessibleName(tr("可用的 Java 版本"));
+  runtimes->setAccessibleDescription(tr("单击查看安装路径和架构，双击设为首选 Java。"));
   runtimes->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
   runtimes->setTextElideMode(Qt::ElideMiddle);
   runtimes->setVerticalScrollMode(QAbstractItemView::ScrollPerPixel);
@@ -168,22 +165,16 @@ JavaSettingsSection::JavaSettingsSection(AppContext &context,
   column->addWidget(path);
 
   column->addSpacing(6);
-  heading(tr("自动管理"));
+  heading(tr("自动查找与安装"));
   scanOnStartup =
-      check("scanJavaOnStartup", tr("启动时扫描常用 Java 安装目录"));
+      check("scanJavaOnStartup", tr("打开启动器时扫描常用 Java 安装目录"));
   autoInstall = check("autoInstallJava", tr("缺少兼容的 Java 时自动安装"));
-  autoUpdate = check("autoUpdateJava", tr("自动更新托管 Java"));
-  column->addWidget(
-      label(this, tr("关闭自动安装时，下载前会询问。仅自动匹配到的托管 Java "
-                     "检查同一主版本的更新，成功后 24 小时内不再检查。")));
+  autoUpdate = check("autoUpdateJava", tr("自动更新由 ZML 安装的 Java"));
+  autoUpdate->setToolTip(tr("只更新同一主版本的补丁，例如将 Java 21 更新到最新的 Java 21 补丁版。"));
 
   column->addSpacing(6);
   heading(tr("安装或更新 Eclipse Temurin JRE"));
-  column->addWidget(label(
-      this,
-      tr("从 Adoptium 获取清单，经 GitHub "
-         "下载并校验。安装后立即登记，不改变首选项，取消更改不会撤销安装。")));
-  auto *location = pathField(this, tr("托管 Java 安装位置"));
+  auto *location = pathField(this, tr("ZML 安装的 Java 所在目录"));
   location->setObjectName("runtimeLocation");
   location->setText(
       QDir::toNativeSeparators(zml::java::runtimeRoot(context).absolutePath()));
@@ -388,7 +379,7 @@ void JavaSettingsSection::render(const QString &selected) {
   // 独立保存过的首选路径可以不在候选列表里，展示它但不隐式登记。
   if (!draft.preferred.isEmpty() && preferred->findData(draft.preferred) < 0)
     preferred->addItem(
-        tr("未登记 · %1").arg(QDir::toNativeSeparators(draft.preferred)),
+        tr("不在列表中 · %1").arg(QDir::toNativeSeparators(draft.preferred)),
         draft.preferred);
   preferred->setCurrentIndex(preferred->findData(draft.preferred));
   if (runtimes->count() > 0) {
@@ -412,8 +403,8 @@ void JavaSettingsSection::showDetails() {
   if (!selected) {
     details->setText(
         runtimes->count()
-            ? tr("选择候选项查看目录和架构。")
-            : tr("暂无候选。可扫描常用目录、添加本地 Java 或安装托管运行时。"));
+            ? tr("选择 Java 版本查看安装目录和架构。")
+            : tr("未找到已添加的 Java。可扫描本机、手动添加或在下方安装。"));
     return;
   }
   const auto &item = draft.candidates.at(row);
@@ -421,12 +412,12 @@ void JavaSettingsSection::showDetails() {
   path->setCursorPosition(0);
   const auto runtime = JvmScanner::inspect(item.path);
   if (!runtime) {
-    details->setText(tr("此候选已不可用。移出列表会保留磁盘文件。"));
+    details->setText(tr("此版本已不可用。移出列表不会删除文件。"));
     return;
   }
   const auto arch = JvmScanner::readOsArch(runtime->path);
   details->setText(
-      tr("共 %1 个候选 · Java %2 · %3")
+      tr("共 %1 项 · Java %2 · %3")
           .arg(runtimes->count())
           .arg(runtime->version, arch.isEmpty() ? tr("未知架构") : arch));
 }
@@ -454,13 +445,13 @@ void JavaSettingsSection::updateControls() {
   const auto target = zml::java::targetFor(context, 21);
   const bool canDownload = downloads && target && versions->currentIndex() >= 0;
   showText(downloadHint, !downloads
-                             ? tr("下载管理器不可用，无法安装或更新 Java。")
+                             ? tr("下载服务不可用，暂时无法安装或更新 Java。")
                          : !target ? target.error()
                                    : QString{});
   preferred->setEnabled(edit);
   const bool scanning = activity == Activity::Scanning;
   scanButton->setEnabled(edit || scanning);
-  scanButton->setText(scanning ? tr("取消扫描") : tr("扫描"));
+  scanButton->setText(scanning ? tr("取消扫描") : tr("扫描本机"));
   addButton->setEnabled(edit);
   removeButton->setEnabled(edit && runtimes->currentRow() >= 0);
   scanOnStartup->setEnabled(edit);
@@ -519,7 +510,7 @@ void JavaSettingsSection::apply() {
       !JvmScanner::inspect(QDir(draft.preferred))) {
     activity = Activity::Idle;
     report(Error::Validation,
-           tr("所选 Java 已不可用。请重新扫描或选择自动匹配。"));
+           tr("所选 Java 已不可用。请重新扫描或选择「自动按版本匹配」。"));
     return;
   }
   auto latest = context.settings;
@@ -556,7 +547,7 @@ void JavaSettingsSection::scan() {
     watcher->deleteLater();
     activity = Activity::Idle;
     if (!authorized()) {
-      report(Error::None, tr("写入权限已变化，未合并扫描结果。"));
+      report(Error::None, tr("当前无法修改 Java 设置，扫描结果未加入列表。"));
       return;
     }
     // 扫描期间若有外部保存，仅在没有草稿时合并到最新候选。
@@ -573,7 +564,7 @@ void JavaSettingsSection::scan() {
     render();
     report(
         Error::None,
-        tr("扫描发现 %1 个运行时。未找到的旧候选仍会保留。").arg(found.size()));
+        tr("找到 %1 个 Java 安装目录。原有列表项会保留。").arg(found.size()));
   });
   auto paths = bindings.searchPaths.value_or(JvmScanner::defaultSearchPaths());
   watcher->setFuture(QtConcurrent::run(
@@ -587,15 +578,15 @@ void JavaSettingsSection::add() {
   const auto home = bindings.chooseHome
                         ? bindings.chooseHome(this)
                         : QFileDialog::getExistingDirectory(
-                              this, tr("选择含 bin 和 release 的 Java 目录"));
+                              this, tr("选择 Java 安装目录（含 bin 文件夹和 release 文件）"));
   if (!guard || home.isEmpty() || !allowEdit())
     return;
   const auto runtime = QDir::isAbsolutePath(home)
                            ? JvmScanner::inspect(QDir(home))
                            : std::nullopt;
   if (!runtime) {
-    report(Error::Operation, tr("此目录没有 Java 可执行文件或有效的 release "
-                                "版本信息。请重新选择。"));
+    report(Error::Operation, tr("找不到 Java 程序或无法读取版本信息。请选择包含 bin 文件夹和 "
+                                "release 文件的安装目录。"));
     return;
   }
   JvmScanner::merge(draft.candidates, {*runtime});
@@ -613,7 +604,7 @@ void JavaSettingsSection::remove() {
     draft.preferred.clear();
   draft.candidates.removeAt(row);
   render();
-  report(Error::None, tr("应用后将移出候选记录，磁盘文件保持不变。"));
+  report(Error::None, tr("应用更改后将从列表移除，不会卸载 Java。"));
 }
 
 void JavaSettingsSection::install() {
@@ -649,14 +640,14 @@ void JavaSettingsSection::install() {
               activity = Activity::Idle;
               retryInstall = true;
               showText(installStatus, reason);
-              report(Error::Operation, tr("Java 安装失败，可在安装区重试。"));
+              report(Error::Operation, tr("Java 安装失败。请检查下方提示，再点击「重试安装」。"));
             });
     connect(installer, &JavaRuntimeInstaller::installed, this,
             [this](const QString &home, bool reused) {
               activity = Activity::Idle;
               showText(installStatus, reused
-                                          ? tr("已校验并复用现有 Java。")
-                                          : tr("安装成功，已登记到候选列表。"));
+                                          ? tr("已安装此版本，检查通过。")
+                                          : tr("安装成功，已添加到 Java 列表。"));
               runtimeAdded(home);
               emit javaChanged();
             });
@@ -704,8 +695,8 @@ void JavaSettingsSection::runtimeAdded(const QString &home) {
     load();
   else
     report(Error::None,
-           removed ? tr("安装已登记，保留了将此运行时移出候选列表的草稿。")
-                   : tr("已登记 Java，首选项保持不变。"));
+           removed ? tr("Java 已安装。你之前选择了移出列表，点击「应用」仍会移除此项，已安装的文件会保留。")
+                   : tr("已添加 Java。"));
 }
 
 void JavaSettingsSection::cancel() {
@@ -723,7 +714,7 @@ void JavaSettingsSection::cancel() {
     installer->cancel();
     activity = Activity::Idle;
     showText(installStatus,
-             tr("已取消安装，已提交的下载可能继续写入临时目录。"));
+             tr("安装已取消，正在下载的文件可能仍会下载完毕。"));
     report(Error::None, {});
   }
 }

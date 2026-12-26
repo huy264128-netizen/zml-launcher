@@ -16,8 +16,8 @@ QString label(Trigger trigger) {
   case Trigger::BeforeInstall: return QCoreApplication::translate("Automation", "安装模组前自动快照");
   case Trigger::BeforeUpdate: return QCoreApplication::translate("Automation", "更新前自动快照");
   case Trigger::BeforeDisable: return QCoreApplication::translate("Automation", "禁用模组前自动快照");
-  case Trigger::Scheduled: return QCoreApplication::translate("Automation", "定时全量快照");
-  case Trigger::GameExit: return QCoreApplication::translate("Automation", "游戏退出后全量快照");
+  case Trigger::Scheduled: return QCoreApplication::translate("Automation", "定时实例快照");
+  case Trigger::GameExit: return QCoreApplication::translate("Automation", "游戏退出后创建的实例快照");
   }
   return {};
 }
@@ -61,7 +61,7 @@ Result<Checkpoint> detail::capture(const QDir &game, const Settings &settings, T
                                    InstanceModLock::Ptr lock, const std::shared_ptr<std::atomic_bool> &stop) {
   const bool full = trigger == Trigger::Scheduled || trigger == Trigger::GameExit;
   if ((!full && !lock) || (lock && !lock->covers(game)))
-    return std::unexpected(QCoreApplication::translate("Automation", "变更前必须持有目标实例的修改锁。"));
+    return std::unexpected(QCoreApplication::translate("Automation", "无法独占修改此实例，请等其他任务结束后重试。"));
   const auto stopped = QCoreApplication::translate("Automation", "已取消自动快照。");
   if (cancelled(stop)) return std::unexpected(stopped);
   if (!enabled(settings.policy, trigger)) return Checkpoint{};
@@ -82,7 +82,7 @@ Result<Checkpoint> detail::capture(const QDir &game, const Settings &settings, T
   for (const auto &last : *history) {
     if (!last.world.isEmpty()) continue;
     if (!last.error.isEmpty()) break;
-    // 旧版 game/ 快照的捕获范围较窄，不可作为当前全量快照复用。
+    // 旧版 game/ 快照的捕获范围较窄，不可作为当前实例快照复用。
     if (full && QDir(last.path).exists("game")) break;
     if (cancelled(stop)) return std::unexpected(stopped);
     // 即使没有修改，也不能在另一进程正在恢复、运行或回收时放行后续操作。

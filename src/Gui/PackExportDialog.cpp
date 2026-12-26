@@ -98,15 +98,15 @@ PackExportDialog::PackExportDialog(QDir directory, QWidget *parent)
   versionId->setObjectName("packExportVersion");
   versionId->setPlaceholderText(tr("如 1.0.0"));
   versionId->setMaxLength(128);
-  fields->addWidget(label(tr("包名称")), 0, 0);
+  fields->addWidget(label(tr("整合包名称")), 0, 0);
   fields->addWidget(name, 0, 1);
-  fields->addWidget(label(tr("包版本号")), 0, 2);
+  fields->addWidget(label(tr("整合包版本")), 0, 2);
   fields->addWidget(versionId, 0, 3);
   lookup = new QComboBox;
   lookup->setObjectName("packExportLookup");
-  lookup->addItem(tr("仅离线预览"), int(PackExport::Lookup::Offline));
-  lookup->addItem(tr("联网核对已记录的 Modrinth 文件"), int(PackExport::Lookup::Modrinth));
-  lookup->addItem(tr("联网核对 Modrinth 文件及来源未知的本地 JAR / ZIP"),
+  lookup->addItem(tr("离线预览（不核对下载链接）"), int(PackExport::Lookup::Offline));
+  lookup->addItem(tr("联网核对有 Modrinth 来源记录的文件"), int(PackExport::Lookup::Modrinth));
+  lookup->addItem(tr("联网核对 Modrinth 文件，并查找本地 JAR 和 ZIP 的来源"),
                   int(PackExport::Lookup::IncludeUnknown));
   fields->addWidget(label(tr("核对范围")), 1, 0);
   fields->addWidget(lookup, 1, 1, 1, 3);
@@ -115,8 +115,7 @@ PackExportDialog::PackExportDialog(QDir directory, QWidget *parent)
   fields->setColumnStretch(1, 2);
   fields->setColumnStretch(3, 1);
   body->addLayout(fields);
-  body->addWidget(label(tr("联网预览向已启用的 Modrinth 源发送所选范围的 SHA-512 摘要和项目 ID。"
-                           "归档只引用核实过的下载地址，不附带 JAR、资源包或光影包原件。")));
+  body->addWidget(label(tr("联网预览会发送文件校验值和项目 ID 来查询 Modrinth。模组、资源包和光影包只写入下载链接，安装时再下载。")));
   summary = label();
   summary->setObjectName("packExportSummary");
   body->addWidget(summary);
@@ -135,12 +134,9 @@ PackExportDialog::PackExportDialog(QDir directory, QWidget *parent)
     steps->addSpacing(12);
   };
   steps->addStretch();
-  step(tr("1   核对下载来源"), tr("离线预览会把下载项列入待处理清单。联网预览可核对项目、版本和文件摘要。"
-                                  "已知的 CurseForge 文件需从原项目单独安装。"));
-  step(tr("2   选择要分享的配置"), tr("默认不附带配置。预览后，在“覆盖文件”中查看原文并逐项勾选。"
-                                      "存档、账号、日志、截图和启动器设置始终排除。"));
-  step(tr("3   检查清单并导出"), tr("填写包版本号，选择游戏目录以外的新文件。存在未核实的项目时，"
-                                    "请先解决问题，或保留手动处理清单并确认导出不完整包。"));
+  step(tr("1   核对下载来源"), tr("离线预览不会核对下载链接。CurseForge 文件需单独安装。"));
+  step(tr("2   选择要分享的配置"), tr("默认不导出配置。请在「配置文件」中勾选要分享的文件。"));
+  step(tr("3   检查清单并导出"), tr("请检查「待处理」列表，并选择游戏目录以外的保存位置。"));
   steps->addStretch();
   pages->addWidget(guide);
   tabs = new QTabWidget;
@@ -148,17 +144,17 @@ PackExportDialog::PackExportDialog(QDir directory, QWidget *parent)
   pages->addWidget(tabs);
   downloads = table(
       "packExportDownloads",
-      {tr("下载路径"), tr("项目"), tr("版本"), tr("发布 ID"), tr("大小"), tr("客户端"), tr("服务端")}, 0);
-  tabs->addTab(downloads, tr("下载引用"));
+      {tr("安装路径"), tr("项目 ID"), tr("版本"), tr("版本 ID"), tr("大小"), tr("客户端"), tr("服务端")}, 0);
+  tabs->addTab(downloads, tr("安装时下载"));
 
   auto *manual = new QWidget;
   auto *row = new QVBoxLayout(manual);
-  row->addWidget(label(tr("这些文件或前置未随包提供。请取得原项目许可后单独安装，或处理原因后重新预览。")));
+  row->addWidget(label(tr("以下项目未打包。请按说明核对文件，需要时遵照原项目许可手动安装。")));
   issues = table("packExportIssues", {tr("相关路径"), tr("原因与处理办法")}, 1);
   issues->setUniformRowHeights(false);
   issues->setWordWrap(true);
   row->addWidget(issues, 1);
-  row->addWidget(button(tr("复制手动处理清单"), "packExportCopy",
+  row->addWidget(button(tr("复制待处理清单"), "packExportCopy",
                         [this] {
                           if (plan && !plan->unresolved().isEmpty()) {
                             QApplication::clipboard()->setText(plan->manualChecklist());
@@ -170,38 +166,37 @@ PackExportDialog::PackExportDialog(QDir directory, QWidget *parent)
 
   auto *overrides = new QWidget;
   auto *review = new QVBoxLayout(overrides);
-  review->addWidget(label(tr("点击文件查看原文。仅勾选已确认可分发、无隐私信息的配置。"
-                             "自动筛选可能遗漏第三方模组的私人数据。")));
+  review->addWidget(label(tr("选择文件查看内容。请只勾选有权分享且不含隐私信息的配置。"
+                             "自动检查可能漏掉第三方模组中的私人数据。")));
   auto *split = new QSplitter(Qt::Horizontal);
-  configs = table("packExportOverrides", {tr("写入路径"), tr("大小")}, 0);
+  configs = table("packExportOverrides", {tr("包内路径"), tr("大小")}, 0);
   contents = viewer("packExportContents");
-  contents->setPlaceholderText(tr("选择配置以检查内容"));
+  contents->setPlaceholderText(tr("选择配置文件查看内容"));
   split->addWidget(configs);
   split->addWidget(contents);
   split->setStretchFactor(0, 1);
   split->setStretchFactor(1, 1);
   review->addWidget(split, 1);
-  tabs->addTab(overrides, tr("覆盖文件"));
+  tabs->addTab(overrides, tr("配置文件"));
   index = viewer("packExportIndex");
   tabs->addTab(index, "modrinth.index.json");
 
   auto *dropped = new QWidget;
   auto *excludedLayout = new QVBoxLayout(dropped);
   excludedLayout->addWidget(
-      label(tr("仅扫描已启用的 mods、resourcepacks、shaderpacks 及 config、defaultconfigs。"
-               "存档、日志、截图、账号、本机游戏选项和启动器配置不写入归档。")));
+      label(tr("不导出存档、日志、截图、账号、本机游戏选项和启动器设置。")));
   excluded = table("packExportExcluded", {tr("已略过的路径"), tr("原因")}, 1);
   excludedLayout->addWidget(excluded, 1);
-  tabs->addTab(dropped, tr("排除项"));
+  tabs->addTab(dropped, tr("已排除"));
 
-  allowPartial = new QCheckBox(tr("我会手动处理待办项，允许导出标为“不完整”的包"));
+  allowPartial = new QCheckBox(tr("我会手动核对或补装待处理项，仍要导出标为「不完整」的整合包"));
   allowPartial->setObjectName("packExportAllowIncomplete");
   body->addWidget(allowPartial);
   auto *output = new QHBoxLayout;
-  output->addWidget(label(tr("输出文件")));
+  output->addWidget(label(tr("保存到")));
   destination = new QLineEdit;
   destination->setObjectName("packExportDestination");
-  destination->setPlaceholderText(tr("请选择游戏根目录以外的 .mrpack 新文件"));
+  destination->setPlaceholderText(tr("在游戏目录外选择新的 .mrpack 文件"));
   output->addWidget(destination, 1);
   output->addWidget(button(tr("选择位置…"), "packExportBrowse", [this] {
     auto path = QFileDialog::getSaveFileName(this, tr("保存为新的 .mrpack"), destination->text(),
@@ -286,14 +281,14 @@ void PackExportDialog::clearPreview() {
   allowPartial->setChecked(false);
   allowPartial->hide();
   saveButton->setEnabled(false);
-  status->setText(tr("请先关闭游戏，选择核对范围后点击“预览内容”。"));
+  status->setText(tr("导出前请退出游戏。"));
 }
 
 void PackExportDialog::scan() {
   if (busy)
     return;
   clearPreview();
-  setBusy(true, tr("正在检查实例、文件摘要和来源…"));
+  setBusy(true, tr("正在核对实例、文件校验值和下载来源…"));
   using Result = std::expected<PackExport, QString>;
   auto *watcher = new QFutureWatcher<Result>(this);
   connect(watcher, &QFutureWatcher<Result>::finished, this, [this, watcher] {
@@ -376,7 +371,7 @@ void PackExportDialog::updateSelection() {
   for (auto it = loaders.cbegin(); it != loaders.cend(); ++it)
     if (deps.contains(it.key()))
       versions << it.value() + ' ' + deps.value(it.key()).toString();
-  summary->setText(tr("%1   ·   %2 个下载引用   ·   %3 个覆盖文件   ·   %4 项待处理")
+  summary->setText(tr("%1   ·   安装时下载 %2 个文件   ·   已选 %3 个配置文件   ·   %4 项待处理")
                        .arg(versions.join(" / "))
                        .arg(plan->files().size())
                        .arg(selected.overrides.size())
@@ -385,7 +380,7 @@ void PackExportDialog::updateSelection() {
   if (!indexError.isEmpty())
     status->setText(indexError);
   else if (!plan->unresolved().isEmpty() && !selected.allowIncomplete)
-    status->setText(tr("存在未解析项目。请检查“待处理”列表，处理后重新预览或确认手动补装。"));
+    status->setText(tr("部分文件无法自动打包。请查看「待处理」，解决问题后重新预览，或勾选手动处理并导出不完整的整合包。"));
   else if (destination->text().trimmed().isEmpty())
     status->setText(tr("请选择输出位置。已存在的文件不会被覆盖。"));
   else {
@@ -400,7 +395,7 @@ void PackExportDialog::save() {
   const auto selected = selection();
   const auto path = QDir::fromNativeSeparators(destination->text());
   const bool incomplete = !plan->unresolved().isEmpty();
-  auto text = tr("将 %1 个下载引用和 %2 个配置文件写入新文件：\n%3")
+  auto text = tr("将写入 %1 个文件的下载链接和 %2 个配置文件。保存位置：\n%3")
                   .arg(plan->files().size())
                   .arg(selected.overrides.size())
                   .arg(path);
@@ -413,7 +408,7 @@ void PackExportDialog::save() {
   confirm.setObjectName("packExportConfirm");
   confirm.setTextFormat(Qt::PlainText);
   confirm.setDefaultButton(QMessageBox::Cancel);
-  confirm.button(QMessageBox::Yes)->setText(incomplete ? tr("导出不完整包") : tr("导出"));
+  confirm.button(QMessageBox::Yes)->setText(incomplete ? tr("导出不完整的整合包") : tr("导出"));
   confirm.button(QMessageBox::Cancel)->setText(tr("返回检查"));
   if (confirm.exec() != QMessageBox::Yes)
     return;
@@ -429,7 +424,7 @@ void PackExportDialog::save() {
       status->setText(result.error());
     else {
       saveButton->setEnabled(false);
-      status->setText(incomplete ? tr("已导出不完整包，请保留手动处理清单：%1").arg(path)
+      status->setText(incomplete ? tr("已导出不完整的整合包，保存位置为 %1。请复制并保留「待处理」清单。").arg(path)
                                  : tr("已按预览导出：%1").arg(path));
     }
   });

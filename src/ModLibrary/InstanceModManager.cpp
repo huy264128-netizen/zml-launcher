@@ -123,7 +123,7 @@ InstanceModManager::apply(Action action, const QList<InstalledModInfo> &rows,
       }
     });
     if (!saved)
-      result.errors.append(QCoreApplication::translate("ModLibrary", "文件已更新，%1").arg(saved.error()));
+      result.errors.append(QCoreApplication::translate("ModLibrary", "文件已更改，但未能保存模组列表。%1").arg(saved.error()));
   }
   result.items = list();
   return result;
@@ -164,7 +164,7 @@ QList<InstalledModInfo> InstanceModManager::list(ModScope scope) const {
     if ((rec.enabled ? disabledNames : enabledNames).contains(rec.fileName))
       item.warnings.append(QCoreApplication::translate("ModLibrary", "启用和禁用目录中存在同名文件。"));
     if (rec.modIds.isEmpty())
-      item.warnings.append(QCoreApplication::translate("ModLibrary", "未识别到模组清单。"));
+      item.warnings.append(QCoreApplication::translate("ModLibrary", "未找到可识别的模组说明文件，无法确认兼容性。"));
     if (loaderMismatch(rec.loader, loader))
       item.warnings.append(
           QCoreApplication::translate("ModLibrary", "模组声明的加载器 %1 与实例的 %2 不同。")
@@ -174,7 +174,7 @@ QList<InstalledModInfo> InstanceModManager::list(ModScope scope) const {
       if (rec.enabled)
         conflicts.removeAll(rec.fileName);
       if (!conflicts.isEmpty())
-        item.warnings.append(QCoreApplication::translate("ModLibrary", "重复 Mod ID %1（%2）")
+        item.warnings.append(QCoreApplication::translate("ModLibrary", "模组 ID 重复：%1（%2）")
                                  .arg(id, conflicts.join(", ")));
     }
     result.append(std::move(item));
@@ -264,7 +264,7 @@ QStringList InstanceModManager::importWarnings(const QStringList &paths) const {
     const auto meta = readModMetadata(path);
     if (!meta) {
       warnings.append(
-          QCoreApplication::translate("ModLibrary", "%1 · 未识别到模组清单。").arg(file.fileName()));
+          QCoreApplication::translate("ModLibrary", "%1 · 未找到可识别的模组说明文件，无法确认兼容性。").arg(file.fileName()));
       continue;
     }
     if (loaderMismatch(meta->loader, loader))
@@ -272,7 +272,7 @@ QStringList InstanceModManager::importWarnings(const QStringList &paths) const {
                           .arg(file.fileName(), meta->loader, loader));
     for (const auto &id : meta->modIds) {
       if (active.contains(id))
-        warnings.append(QCoreApplication::translate("ModLibrary", "%1 · 与 %2 的 Mod ID %3 重复。")
+        warnings.append(QCoreApplication::translate("ModLibrary", "%1 与 %2 的模组 ID 相同（%3）。")
                             .arg(file.fileName(), active.value(id), id));
       active.insert(id, file.fileName());
     }

@@ -29,14 +29,14 @@ public:
     checkDirectory(path);
 #ifdef Q_OS_WIN
     require(directoryIdentity(QFileInfo(path).filesystemFilePath()) == expected,
-            QCoreApplication::translate("Storage", "目录已改变：") + path);
+            QCoreApplication::translate("Storage", "目录已改变：%1").arg(path));
 #else
     handle = ::open(QFile::encodeName(path).constData(), O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC | O_RDONLY);
     struct stat info{};
     if (handle < 0 || ::fstat(handle, &info) != 0 || FileIdentity{info.st_dev, info.st_ino, 0} != expected) {
       if (handle >= 0)
         ::close(handle);
-      throw Failure{QCoreApplication::translate("Storage", "无法安全打开目录：") + path};
+      throw Failure{QCoreApplication::translate("Storage", "无法安全打开目录：%1").arg(path)};
     }
 #endif
   }
@@ -123,7 +123,7 @@ public:
       : parent(target.absolutePath(), parentId), name(target.fileName()), lock(parent.child(name)) {}
 
   FileIdentity acquire(const QString &path) {
-    const auto failed = QCoreApplication::translate("Storage", "无法取得独占锁：") + path;
+    const auto failed = QCoreApplication::translate("Storage", "无法锁定目录，请先关闭正在使用该目录的程序：%1").arg(path);
 #ifdef Q_OS_WIN
     lock.setStaleLockTime(0);
     require(lock.tryLock(0), failed);
@@ -177,7 +177,7 @@ struct Reservations {
     if (plan.request.reserve) {
       auto token = plan.request.reserve(plan.request.roots);
       if (!token)
-        throw Failure{QCoreApplication::translate("Storage", "任务占用存储：") + token.error()};
+        throw Failure{QCoreApplication::translate("Storage", "其他任务正在使用此位置：%1").arg(token.error())};
       external = std::move(*token);
       require(bool(external), QCoreApplication::translate("Storage", "无法阻止其他任务写入，请稍后重试。"));
     }
@@ -198,7 +198,7 @@ struct Reservations {
       const QFileInfo file(path);
       const auto parent = file.absolutePath();
       require(!file.exists() && !file.isSymLink() && !file.isJunction() && plan.entries.contains(parent),
-              QCoreApplication::translate("Storage", "有其他任务正在运行，或锁路径已变化：") + path);
+              QCoreApplication::translate("Storage", "有其他任务正在运行，或锁路径已变化：%1").arg(path));
       auto lock = std::make_unique<ReservationFile>(file, plan.entries.value(parent).id);
       ours.insert(path, lock->acquire(path));
       files.emplace_back(std::move(lock));
@@ -236,7 +236,7 @@ public:
         const auto &stamp = *plan.entries.constFind(move.original);
         Directory dir(target.absolutePath(), ignored.value(target.absolutePath()));
         require(inspect(move.isolated) == stamp && dir.remove(target.fileName(), stamp.id, false),
-                QCoreApplication::translate("Storage", "清除隔离文件失败：") + move.isolated);
+                QCoreApplication::translate("Storage", "无法删除已移到清理临时目录的文件：%1").arg(move.isolated));
         move.moved = false;
         ++removed;
       }
@@ -245,10 +245,10 @@ public:
     if (!result) {
       auto message = result.error();
       if (removed)
-        message += QCoreApplication::translate("Storage", " 已永久回收 %1 个文件，无法恢复这些文件。").arg(removed);
+        message += QCoreApplication::translate("Storage", " 已永久删除 %1 个文件，无法恢复。").arg(removed);
       const auto errors = restore();
       if (!errors.isEmpty())
-        message += QCoreApplication::translate("Storage", " 未能回退，请保留并检查：") + errors.join(", ");
+        message += QCoreApplication::translate("Storage", " 无法将以下文件放回原处，请保留并检查：%1").arg(errors.join(", "));
       else if (removed < moves.size())
         message += QCoreApplication::translate("Storage", " 其余文件已保留。");
       throw Failure{message};
@@ -259,7 +259,7 @@ public:
         errors << path;
     }
     require(errors.isEmpty(),
-            QCoreApplication::translate("Storage", "已回收 %1 个文件，未能清理以下空目录：%2").arg(removed).arg(errors.join(", ")));
+            QCoreApplication::translate("Storage", "已删除 %1 个文件，但无法移除以下空目录：%2").arg(removed).arg(errors.join(", ")));
     return *result;
   }
 
@@ -283,19 +283,19 @@ private:
       if (!stages.contains(parent)) {
         const auto name = ".zml-storage-" + QUuid::createUuid().toString(QUuid::Id128);
         const auto stage = parent + '/' + name;
-        require(dir.create(name), QCoreApplication::translate("Storage", "无法建立隔离目录：") + stage);
+        require(dir.create(name), QCoreApplication::translate("Storage", "无法创建清理所需的临时目录：%1").arg(stage));
         stages.insert(parent, stage);
         const auto created = inspect(stage);
-        require(created.directory, QCoreApplication::translate("Storage", "隔离目录被替换。"));
+        require(created.directory, QCoreApplication::translate("Storage", "清理所用的临时目录已被替换。"));
         ignored.insert(stage, created.id);
       }
       const auto stage = stages.value(parent);
       Directory destination(stage, ignored.value(stage));
       move.isolated = stage + '/' + source.fileName();
       require(stamp.links == 1 && inspect(move.original) == stamp && dir.move(source.fileName(), destination),
-              QCoreApplication::translate("Storage", "文件已改变或无法隔离：") + move.original);
+              QCoreApplication::translate("Storage", "文件已变化，或无法移到清理用的临时目录：%1").arg(move.original));
       move.moved = true;
-      require(inspect(move.isolated) == stamp, QCoreApplication::translate("Storage", "移入隔离目录的文件身份不符。"));
+      require(inspect(move.isolated) == stamp, QCoreApplication::translate("Storage", "移入清理用的临时目录后，文件与扫描记录不符。"));
     }
   }
 
@@ -307,7 +307,7 @@ private:
       expected.insert(move.isolated);
     for (const auto &stage : stages) {
       checkCancel(cancel);
-      const auto error = QCoreApplication::translate("Storage", "隔离目录内容或权限改变：") + stage;
+      const auto error = QCoreApplication::translate("Storage", "清理用的临时目录内容或权限已变化：%1").arg(stage);
       require(inspect(stage).id == ignored.value(stage), error);
 #ifndef Q_OS_WIN
       require(::access(QFile::encodeName(stage).constData(), W_OK | X_OK) == 0, error);
@@ -320,7 +320,7 @@ private:
       }
       require(!ec, error);
     }
-    require(expected.isEmpty(), QCoreApplication::translate("Storage", "隔离文件已丢失或改名。"));
+    require(expected.isEmpty(), QCoreApplication::translate("Storage", "等待删除的文件已被移动、删除或改名。"));
   }
 
   void revalidate() {
@@ -331,37 +331,37 @@ private:
       require(inspect(stage).id == ignored.value(stage) &&
                   readFile(move.isolated, plan.entries.value(move.original), cancel) ==
                       plan.hashes.value(move.original),
-              QCoreApplication::translate("Storage", "隔离内容已改变：") + move.original);
+              QCoreApplication::translate("Storage", "等待删除的文件已变化：%1").arg(move.original));
     }
     verifyReferences(plan);
     QStringList warnings;
     const auto actual = inventory(plan.request, ignored, cancel, warnings);
     require(warnings.isEmpty() && actual.size() + moves.size() == plan.entries.size(),
-            QCoreApplication::translate("Storage", "隔离期间目录、引用或锁发生变化。"));
+            QCoreApplication::translate("Storage", "准备清理时，目录、文件使用情况或锁定状态已变化。"));
     for (auto it = actual.begin(); it != actual.end(); ++it) {
       checkCancel(cancel);
       const auto expected = plan.entries.constFind(it.key());
       require(expected != plan.entries.cend() && expected.value() == it.value(),
-              QCoreApplication::translate("Storage", "隔离期间出现文件或目录变更：") + it.key());
+              QCoreApplication::translate("Storage", "准备清理时发现文件或目录已变化：%1").arg(it.key()));
       if (it.key().endsWith("/session.lock", Qt::CaseInsensitive) &&
           it.key().contains("/saves/", Qt::CaseInsensitive))
         checkSession(it.key());
       if (plan.hashes.contains(it.key())) {
         verifyParents(plan.entries, it.key());
         require(readFile(it.key(), it.value(), cancel) == plan.hashes.value(it.key()),
-                QCoreApplication::translate("Storage", "隔离期间引用清单已改变：") + it.key());
+                QCoreApplication::translate("Storage", "准备清理时，记录文件使用情况的清单已变化：%1").arg(it.key()));
       }
     }
     verifyStages();
     for (const auto &move : std::as_const(moves)) {
       verifyParents(plan.entries, move.original);
       require(!actual.contains(move.original) && inspect(move.isolated) == plan.entries.value(move.original),
-              QCoreApplication::translate("Storage", "隔离内容或原始路径已改变：") + move.original);
+              QCoreApplication::translate("Storage", "等待删除的文件或其原始路径已变化：%1").arg(move.original));
     }
     for (auto it = ignored.cbegin(); it != ignored.cend(); ++it) {
       const auto stamp = inspect(it.key());
       require(stamp.id == it.value() && (stamp.directory || stamp.links == 1),
-              QCoreApplication::translate("Storage", "提交前锁或隔离目录已改变。"));
+              QCoreApplication::translate("Storage", "删除前发现锁文件或清理用的临时目录已变化。"));
     }
   }
 
@@ -412,9 +412,9 @@ Estimate collect(const Plan &plan, const QSet<Kind> &selection, const Cancel &ca
   for (const auto kind : selection)
     require(kind == Kind::ManagedVersion || kind == Kind::ModLibrary || kind == Kind::SnapshotObject ||
                 kind == Kind::Download,
-            QCoreApplication::translate("Storage", "不能回收云历史或未知类别。"));
+            QCoreApplication::translate("Storage", "云端历史记录和无法识别的文件不能清理。"));
   const auto estimate = plan.report.estimate(selection);
-  require(estimate.items > 0 && plan.report.warnings.isEmpty(), QCoreApplication::translate("Storage", "没有可安全回收的选中项目。"));
+  require(estimate.items > 0 && plan.report.warnings.isEmpty(), QCoreApplication::translate("Storage", "所选类别中没有可以安全删除的文件。"));
   Reservations locks(plan, cancel);
   const auto current = scan(plan.request, locks.ours, cancel);
   if (!current->report.warnings.isEmpty())
@@ -422,7 +422,7 @@ Estimate collect(const Plan &plan, const QSet<Kind> &selection, const Cancel &ca
   require(current->entries == plan.entries && current->hashes == plan.hashes &&
               current->games == plan.games && current->locks == plan.locks && current->refs == plan.refs &&
               current->candidates == plan.candidates,
-          QCoreApplication::translate("Storage", "预览后文件、引用、占用状态或目录已改变，请重新扫描并确认。"));
+          QCoreApplication::translate("Storage", "扫描后文件、使用情况或目录发生了变化。请重新扫描并确认。"));
   Transaction transaction(plan, selection, locks.ours, cancel);
   return transaction.execute(estimate);
 }
@@ -433,7 +433,7 @@ Result<Estimate> reclaim(const Preview &preview, const QSet<Kind> &selection, Co
                          Cancel cancel) {
   return detail::run([&] {
     detail::require(confirmation == Confirmation::DeletePermanently && bool(preview.plan),
-                    QCoreApplication::translate("Storage", "未确认永久回收，没有改动文件。"));
+                    QCoreApplication::translate("Storage", "尚未确认永久删除，所有文件均已保留。"));
     return detail::collect(*preview.plan, selection, cancel);
   });
 }

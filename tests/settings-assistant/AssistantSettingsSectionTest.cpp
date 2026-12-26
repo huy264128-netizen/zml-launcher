@@ -4,6 +4,7 @@
 #include "Agent/ModelFetcher.hpp"
 #include "AppContext/AppContext.hpp"
 #include "Gui/ChatPage.hpp"
+#include "Gui/AssistantTranscript.hpp"
 #include "Gui/MainWindow.hpp"
 #include "Gui/TabManager.hpp"
 #include <QNetworkProxy>
@@ -182,7 +183,8 @@ private slots:
     QVERIFY(control<QPushButton>(&f.page, "settingsApply")->isHidden());
     QVERIFY(control<QPushButton>(&f.page, "settingsDiscard")->isHidden());
     QCOMPARE(ui.key->echoMode(), QLineEdit::Password);
-    QCOMPARE(ui.protocol->count(), 3);
+    QCOMPARE(ui.protocol->count(), 4);
+    QVERIFY(ui.protocol->findData(int(Protocol::ChatCompletions)) >= 0);
     QCOMPARE(ui.timeout->minimum(), 1);
     QCOMPARE(ui.timeout->maximum(), AssistantConfig::maxTimeoutSeconds);
     QCOMPARE(ui.timeout->value(), 60);
@@ -237,7 +239,7 @@ private slots:
     chat.show();
     auto *choose = control<QPushButton>(&chat, "chooseModel");
     auto *input = control<QPlainTextEdit>(&chat);
-    auto *output = control<QTextEdit>(&chat);
+    auto *output = control<AssistantTranscript>(&chat);
     Server server;
     QVERIFY(server.listen(QHostAddress::LocalHost));
     auto model = server.model();
@@ -914,6 +916,20 @@ private slots:
     verifyPrivate(f.page, "gm-secret-key");
   }
 
+  void chatGptCatalogVisibility() {
+    const auto models = ModelFetcher::parseModels(Protocol::ChatGpt, R"({"models":[
+      {"slug":"hidden","visibility":"hide","supported_in_api":true},
+      {"slug":"chatgpt-only","visibility":"list","supported_in_api":false},
+      {"slug":"internal","visibility":"none"},
+      {"slug":"legacy"},
+      {"slug":"chatgpt-only","visibility":"list"}
+    ]})");
+    QCOMPARE(models, QStringList({"chatgpt-only", "legacy"}));
+    QCOMPARE(ModelFetcher::parseModels(Protocol::ChatGpt,
+                                       R"({"data":[{"id":"fallback"}]})"),
+             QStringList({"fallback"}));
+  }
+
   void chatGptOAuthLoginAndPersistence() {
     // 构造包含 https://api.openai.com/auth -> chatgpt_account_id 和 email 的测试 JWT
     const auto makeJwt = [](const QJsonObject &payload) {
@@ -978,7 +994,7 @@ private slots:
                   const QByteArray body =
                       R"({"models":[
                         {"slug":"gpt-5.3-codex","supported_in_api":true},
-                        {"slug":"hidden-model","supported_in_api":false},
+                        {"slug":"hidden-model","visibility":"hide","supported_in_api":true},
                         {"slug":"gpt-5.2","supported_in_api":true}
                       ]})";
                   socket->write("HTTP/1.1 200 OK\r\nConnection: close\r\n"
@@ -1052,6 +1068,9 @@ private slots:
 
     // 点击登录 ChatGPT，完成 PKCE 回调并自动获取模型列表
     loginBtn->click();
+    QTRY_VERIFY_WITH_TIMEOUT(!lastModelsHeader.isEmpty(), 4000);
+    QVERIFY(lastModelsHeader.startsWith(
+        "get /backend-api/codex/models?client_version=0.180.0 "));
     QTRY_COMPARE_WITH_TIMEOUT(modelCombo->count(), 2, 4000);
     QCOMPARE(modelCombo->itemText(0), "gpt-5.3-codex");
     QCOMPARE(modelCombo->itemText(1), "gpt-5.2");

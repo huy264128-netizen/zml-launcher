@@ -8,7 +8,7 @@ QDir activeHistory(const QDir &root, bool version, const QString &name) {
     return QDir(root.filePath("zml/snapshots/" + QString::fromLatin1(key)));
 }
 
-// 只迁移索引。清单文件名覆盖其字节摘要，配置版本还引用上一条记录的完整文件名。
+// 只迁移索引。清单文件名覆盖其字节摘要，配置修订版还引用上一条记录的完整文件名。
 void indexRevision(Plan &plan, const QFileInfo &folder, bool configuration,
                    QHash<QString, QString> &keys) {
     const QDir dir(folder.absoluteFilePath());
@@ -28,12 +28,12 @@ void indexRevision(Plan &plan, const QFileInfo &folder, bool configuration,
                     doc["instance"] == relative(change.versionAsInstance, change.name) &&
                     created.isValid() && (configuration ? sequence > 0 : sequence == 0) &&
                     id == prefix + '-' + QString::fromLatin1(hash(bytes)),
-                QCoreApplication::translate("GameInstance", "快照身份或清单摘要不符，未迁移历史：") + id);
+                QCoreApplication::translate("GameInstance", "快照编号或清单校验值不符，未迁移历史记录：%1").arg(id));
         if (configuration && sequence > 1) {
             const auto old = doc["parent"].toString();
             const auto previous = QStringLiteral("%1-").arg(sequence - 1, 10, 10, QChar('0'));
             require(old.startsWith(previous) && keys.contains(old),
-                    QCoreApplication::translate("GameInstance", "配置版本的父记录缺失，未迁移历史：") + id);
+                    QCoreApplication::translate("GameInstance", "找不到此配置修订版依赖的上一条记录，未迁移历史记录：%1").arg(id));
             revision.parent = keys.value(old);
         } else {
             require(doc["parent"].toString().isEmpty(), QCoreApplication::translate("GameInstance", "快照包含无效的父版本。"));
@@ -43,7 +43,7 @@ void indexRevision(Plan &plan, const QFileInfo &folder, bool configuration,
             for (const auto &file : doc["state"].toObject()["files"].toObject().keys()) {
                 const auto key = folded(file.section('/', 0, 0));
                 require(key != json && key != jar && key != json + ".sha1" && key != jar + ".sha1",
-                        QCoreApplication::translate("GameInstance", "历史文件会与新版本名冲突，请换一个名称：") + file);
+                        QCoreApplication::translate("GameInstance", "历史文件会与新版本名冲突，请换一个名称：%1").arg(file));
             }
         }
         const auto after = migratedManifest(revision, bytes, change);
@@ -55,7 +55,7 @@ void indexRevision(Plan &plan, const QFileInfo &folder, bool configuration,
         require(!configuration && doc["format"] == "zml-instance" && doc["version"].toInt() == 1 &&
                     doc["kind"] == "snapshot" && doc["instance"] == change.name &&
                     doc["files"].isArray() && folder.fileName().section('-', -1).size() != 64,
-                QCoreApplication::translate("GameInstance", "发现无法识别的历史记录，未改名：") + folder.fileName());
+                QCoreApplication::translate("GameInstance", "发现无法识别的历史记录，未改名：%1").arg(folder.fileName()));
         plan.watchDirectory(QDir(dir.filePath("game")));
     }
     plan.revisions.append(std::move(revision));
@@ -67,7 +67,7 @@ void scan(Plan &plan, const QDir &folder, bool configurations) {
     for (const auto &item : folder.entryInfoList(allEntries, QDir::Name)) {
         checkpoint(plan.cancel);
         require(!link(item) && item.isDir() && !item.fileName().startsWith('.'),
-                QCoreApplication::translate("GameInstance", "快照目录中有未完成的写入或未知条目：") + item.fileName());
+                QCoreApplication::translate("GameInstance", "快照目录中有未完成的写入或未知条目：%1").arg(item.fileName()));
         if (!configurations && item.fileName() == "versions") {
             const QDir versionDir(item.absoluteFilePath());
             plan.watchDirectory(versionDir);
@@ -76,7 +76,7 @@ void scan(Plan &plan, const QDir &folder, bool configurations) {
         }
         if (configurations) {
             const auto sequence = item.fileName().left(10);
-            require(!sequences.contains(sequence), QCoreApplication::translate("GameInstance", "配置版本序号重复。"));
+            require(!sequences.contains(sequence), QCoreApplication::translate("GameInstance", "配置修订版序号重复。"));
             sequences.insert(sequence);
         }
         indexRevision(plan, item, configurations, keys);
@@ -89,7 +89,7 @@ QByteArray migratedManifest(const Revision &revision, const QByteArray &bytes, c
     doc.insert("instance", revision.local ? relative(change.versionAsInstance, change.newName) : change.newName);
     if (!revision.parent.isEmpty()) doc.insert("parent", revision.parent);
     if (revision.local && change.versionAsInstance && doc["kind"] == life::fullKind) {
-        // 全量快照可能收录旧名称下的校验文件。原始对象和历史内容不变，但不能在
+        // 实例快照可能收录旧名称下的校验文件。原始对象和历史内容不变，但不能在
         // 恢复时因旧清单没有新名称而移除本次改名生成或搬迁的校验文件。
         auto paths = doc["protected"].toArray();
         for (const auto *suffix : {".json.sha1", ".jar.sha1"}) {

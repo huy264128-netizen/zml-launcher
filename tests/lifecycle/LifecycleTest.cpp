@@ -234,7 +234,9 @@ private slots:
     QTest::mouseClick(button("lifecycleCaptureVersion"), Qt::LeftButton);
     QTRY_COMPARE(versions->topLevelItemCount(), 1);
     QCOMPARE(tabs->currentIndex(), 3);
-    QVERIFY(versions->topLevelItem(0)->text(0).contains("基线"));
+    QVERIFY(versions->topLevelItem(0)->text(0).contains("完整记录"));
+    QVERIFY(versions->topLevelItem(0)->toolTip(0).contains("不依赖"));
+    QCOMPARE(target->itemText(0), "当前配置");
     QVERIFY(put(path("config/settings.toml"), "new-value"));
     QVERIFY(put(path("zml/jvmArgs.json"), R"([{"arguments":["-Xmx2G"]}])"));
     QVERIFY(put(path("mods/extra.jar"), "test"));

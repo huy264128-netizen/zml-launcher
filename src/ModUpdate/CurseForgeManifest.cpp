@@ -182,7 +182,7 @@ Result<Archive> readArchive(const Target &target, const QString &path,
   if (!data)
     return std::unexpected(data.error());
   // 使用同一解析器校验格式、加载器、文件 ID、可选标记和 ZIP 解压边界。
-  // 只调用 open，预览不能调用会命中共享库的 prepare。
+  // 只调用 open，预览不能调用会命中共享资源库的 prepare。
   auto opened = PackImport::open(path, QDir::temp());
   if (!opened)
     return std::unexpected(opened.error());

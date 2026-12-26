@@ -29,7 +29,7 @@ public:
   QString configPath; // 游戏目录的 zml 配置目录。
   QString launchMode = "process"; // 持久化键见 LaunchModes::choices。
   QString selectedInstance; // 当前选中的真实实例名称，不保存实例指针。
-  // 版本实例在 versions/<版本名> 运行，独立实例在 instances/<实例名> 运行。
+  // 版本绑定实例在 versions/<版本名> 运行，独立实例在 instances/<实例名> 运行。
   // 各实例共享游戏根目录下的 libraries、assets 和 .modlib。
   ModHashIndex modHashIndex;
   [[nodiscard]] ModLibrary modLibrary() const { return ModLibrary(dotMinecraftDirectory, modHashIndex); }
@@ -57,7 +57,7 @@ public:
   [[nodiscard]] std::expected<void, QString> readSelectedInstance();
   // 只允许真实实例；原子保存成功后更新 selectedInstance。
   [[nodiscard]] std::expected<void, QString> selectInstance(const QString &name);
-  // 依赖须为匹配的托管版本；版本入口只允许新建，已有独立实例可修改版本要求。
+  // 依赖须为匹配的托管版本；版本绑定实例只允许新建，已有独立实例可修改版本要求。
   [[nodiscard]] std::expected<void, QString> storeInstance(const QString &name, const VersionSpec &required,
                                                          bool asVersion, const Version &dependency, bool create,
                                                          const QString &stagedGame = {},

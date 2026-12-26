@@ -244,26 +244,29 @@ private slots:
     QCOMPARE(registry->reserves.load(), 0);
     QVERIFY(text("storageSummary").contains("2 个游戏目录"));
     QVERIFY(text("storageSummary").contains(QLocale().formattedDataSize(10240 + 12, 1)));
-    QVERIFY(text("storageReuse").contains("3 个文件名对应 2 个文件"));
+    QVERIFY(text("storageReuse").contains("3 个路径对应 2 个文件"));
     QVERIFY(text("storageReuse").contains(QLocale().formattedDataSize(20480 + 12, 1)));
-    QVERIFY(text("storageReuse").contains("可复用 2 个对象"));
+    QVERIFY(text("storageReuse").contains("可共享的文件共 2 个"));
 #ifdef Q_OS_LINUX
     struct stat linked{}, single{};
     QVERIFY(::stat(QFile::encodeName(shared).constData(), &linked) == 0);
     QVERIFY(::stat(QFile::encodeName(freeFile).constData(), &single) == 0);
     const auto allocated = QLocale().formattedDataSize((linked.st_blocks + single.st_blocks) * 512, 1);
     const auto saved = QLocale().formattedDataSize(linked.st_blocks * 512, 1);
-    QVERIFY(text("storageSummary").contains("磁盘分配 " + allocated));
+    QVERIFY(text("storageSummary").contains("占用空间 " + allocated));
     QVERIFY(text("storageReuse").contains("硬链接预计节省 " + saved));
 #endif
+    auto *usageDetails = section->findChild<QLabel *>("storageReuse");
+    QVERIFY(usageDetails && usageDetails->isHidden());
     box("storageByRoot")->click();
+    QVERIFY(!usageDetails->isHidden());
     QVERIFY(details("storageRoots").contains(QDir::toNativeSeparators(second)));
     QVERIFY(details("storageRoots").contains(QDir::toNativeSeparators(root)));
     QCOMPARE(table()->model()->rowCount(), 3);
     QVERIFY(box()->isEnabled());
     QVERIFY(!box()->isChecked());
     QVERIFY(!action("storageReview")->isEnabled());
-    QCOMPARE(table()->model()->index(1, 0).data().toString(), "有引用");
+    QCOMPARE(table()->model()->index(1, 0).data().toString(), "仍需使用");
     box()->click();
     box("storageOnlySelected")->click();
     QCOMPARE(table()->model()->rowCount(), 1);
@@ -283,6 +286,17 @@ private slots:
     QVERIFY(page.close());
     QVERIFY(QFileInfo::exists(freeFile));
     QVERIFY(isSameFile(QFileInfo(shared).filesystemFilePath(), QFileInfo(twin).filesystemFilePath()) == true);
+  }
+
+  void filesCountedWithoutCleanupCandidates() {
+    QVERIFY(QFile::rename(freeFile, root + "/options.txt"));
+    SettingsPage page;
+    mount(page);
+    QCOMPARE(table()->model()->rowCount(), 0);
+    QVERIFY(text("storageSummary").contains(QLocale().formattedDataSize(12, 1)));
+    QVERIFY(text().isEmpty());
+    QVERIFY(text("storageEstimate").contains("未发现可清理的文件"));
+    QVERIFY(!action("storageReview")->isEnabled());
   }
 
   void serviceUnavailableAndRetry() {
@@ -367,13 +381,13 @@ private slots:
     SettingsPage page;
     mount(page);
     QVERIFY(!section->canWrite());
-    QVERIFY(text().contains("仅报告"));
-    QVERIFY(text("storageSummary").contains("磁盘分配"));
+    QVERIFY(text().contains("不能删除文件"));
+    QVERIFY(text("storageSummary").contains("占用空间"));
     QVERIFY(!details().contains("Private diagnostic"));
     if (reason == 3 || reason == 4)
       QVERIFY(!details().isEmpty());
     if (reason < 3 || reason == 5)
-      QCOMPARE(table()->model()->index(0, 0).data().toString(), "仅报告");
+      QCOMPARE(table()->model()->index(0, 0).data().toString(), "仅供查看");
     box()->click();
     QVERIFY(!box()->isEnabled());
     QVERIFY(!review());
@@ -415,11 +429,11 @@ private slots:
     QVERIFY(!QFileInfo::exists(freeFile) && !QFileInfo::exists(otherFile));
     QCOMPARE(readFile(retained), "local history");
     QVERIFY(!box()->isEnabled() && !box()->isChecked());
-    QVERIFY(text().contains("已回收 2 个文件"));
+    QVERIFY(text().contains("已永久删除 2 个文件"));
     QCOMPARE(section->state().error, Error::None);
     QVERIFY(page.pendingPageKeys().isEmpty());
     QCOMPARE(table()->model()->rowCount(), 1);
-    QCOMPARE(table()->model()->index(0, 0).data().toString(), "仅报告");
+    QCOMPARE(table()->model()->index(0, 0).data().toString(), "仅供查看");
   }
 
   void changedBeforeCommit_data() {
@@ -526,7 +540,7 @@ private slots:
     if (change == 0) {
       action("storageRefresh")->click();
       QTRY_VERIFY(!section->state().busy);
-      QCOMPARE(table()->model()->index(0, 0).data().toString(), "有引用");
+      QCOMPARE(table()->model()->index(0, 0).data().toString(), "仍需使用");
       QVERIFY(!box()->isEnabled() && !box()->isChecked());
     }
     if (change == 2) {
@@ -948,7 +962,7 @@ private slots:
     action("storageDiscard")->click();
     action("storageRefresh")->click();
     QTRY_VERIFY(!section->state().busy);
-    QVERIFY(text().contains("仅报告"));
+    QVERIFY(text().contains("不能删除文件"));
     QVERIFY(!box()->isEnabled());
   }
 
@@ -971,7 +985,7 @@ private slots:
     mount(page);
     QVERIFY(action("storageLifecycle")->isEnabled());
     QVERIFY(!action("storageAutomation")->isEnabled());
-    QVERIFY(text("storageInstance").contains("自动策略服务不可用"));
+    QVERIFY(text("storageInstance").contains("暂时无法管理自动任务"));
     QVERIFY(QDir().rename(config, temp->filePath("former-config.json")));
     action("storageLifecycle")->click();
     QTRY_VERIFY(!section->state().busy);

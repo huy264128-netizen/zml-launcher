@@ -1,3 +1,4 @@
+#include "InstanceDiagnostics_p.hpp"
 #include "InstanceTools_p.hpp"
 #include "ModLibrary/ModMetadata.hpp"
 #include <QCoreApplication>
@@ -23,7 +24,7 @@ QJsonObject relations(const Folder &game, const InstalledModRecord &mod,
       regularFileIdentity(file.filesystemFilePath()) != *mod.identity ||
       file.size() != mod.fileSize ||
       file.lastModified().toMSecsSinceEpoch() != mod.lastModifiedMs)
-    return error(QCoreApplication::translate("Agent", "文件或索引已变化，请在首页「模组管理」中刷新。"));
+    return error(QCoreApplication::translate("Agent", "模组文件或安装记录已变化，请在「首页 → 模组管理」刷新列表。"));
   const auto metadata = readModMetadata(file.absoluteFilePath());
   if (!metadata || !game.allows(relative) ||
       regularFileIdentity(file.filesystemFilePath()) != *mod.identity)
@@ -196,17 +197,20 @@ ToolSpec questionTool(AsyncTool ask) {
 std::optional<InstanceApproval> queryApproval(const QString &tool,
                                               const QJsonObject &args) {
   using enum InstanceApproval;
-  if (tool == "read_log_errors")
+  if (tool == "read_log_errors" || tool == "diagnose_crash")
     return Logs;
   if (tool == "list_config" || tool == "read_config" || tool == "search_files")
     return ReadFiles;
   if (tool == "jni_metrics" || tool == "jni_threads")
     return Runtime;
+  if (tool == "mod_impact")
+    return ModImpact;
   // 安装计划本身就会向来源查询版本、依赖和校验信息。
-  if (tool == "mod_catalog" ||
+  if (tool == "mod_catalog" || tool == "mod_updates" ||
       (tool == "manage_mod" &&
-       (args["action"] == "install" || args["action"] == "update")))
-    return Online;
+       (args["action"] == "install" || args["action"] == "update" ||
+        args["action"] == "repair_dependencies")))
+    return args["source"] == "curseforge" ? CurseForgeOnline : Online;
   return {};
 }
 
@@ -220,8 +224,12 @@ std::optional<InstanceApproval> changeApproval(const QString &tool,
     return action == "restore" ? Restore : Instances;
   if (tool == "control_run")
     return Run;
-  if (tool == "manage_mod")
-    return action == "install" || action == "update" ? InstallMods : Mods;
+  if (tool == "undo_mod_update")
+    return UndoMods;
+  if (tool == "manage_mod") {
+    const auto source = queryApproval(tool, args);
+    return source == Online || source == CurseForgeOnline ? InstallMods : Mods;
+  }
   return {};
 }
 
@@ -239,7 +247,7 @@ QList<ToolSpec> instanceTools(const InstanceTarget &target,
       {"check_java",
        QCoreApplication::translate("Agent", "检查 Java"),
        QStringLiteral("检查 Java 兼容性、启动后端和 JVM 内存、回收器配置，不执行 Java。"),
-       QCoreApplication::translate("Agent", "检查当前 Java、内存和启动后端的配置是否合适。"),
+       QCoreApplication::translate("Agent", "帮我检查当前的 Java 版本、内存分配和游戏运行方式是否合适。"),
        {},
        [java = target.java, unavailable](const auto &, auto) {
          return java ? java() : unavailable;
@@ -289,11 +297,11 @@ QList<ToolSpec> instanceTools(const InstanceTarget &target,
   if (target.history)
     tools.append(
         {"instance_history",
-         QCoreApplication::translate("Agent", "历史与差异"),
-         QStringLiteral("列配置版本或全量快照。compare "
+         QCoreApplication::translate("Agent", "比较历史配置"),
+         QStringLiteral("列配置修订版或实例快照。compare "
          "比较同类历史或与当前磁盘比较，restore_preview "
          "只预览恢复影响，不执行。"),
-         QCoreApplication::translate("Agent", "最近的配置版本与现在有什么变化？请核对模组和启动设置。"),
+         QCoreApplication::translate("Agent", "最近的配置修订版与现在有什么变化？请核对模组和启动设置。"),
          {{"action", QStringLiteral("默认 versions；比较或预览指定 from"),
            ChoiceField{
                {"versions", "snapshots", "compare", "restore_preview"}}},
@@ -312,8 +320,8 @@ QList<ToolSpec> instanceTools(const InstanceTarget &target,
     tools.append({"run_status",
                   QCoreApplication::translate("Agent", "运行状态"),
                   QStringLiteral("查询当前实例在本启动器中的启动阶段、实际会话模式、运行时长、"
-                  "退出码和 JNI 监控可用性。"),
-                  QCoreApplication::translate("Agent", "这个实例在运行吗？检查启动阶段和 JNI 监控是否可用。"),
+                  "退出码和 ZML Host 监控可用性。"),
+                  QCoreApplication::translate("Agent", "这个实例在运行吗？检查启动阶段和 ZML Host 监控是否可用。"),
                   {},
                   {},
                   {},
@@ -321,10 +329,10 @@ QList<ToolSpec> instanceTools(const InstanceTarget &target,
   if (target.jniMetrics)
     tools.append(
         {"jni_metrics",
-         QCoreApplication::translate("Agent", "JNI 内存与 GC"),
-         QStringLiteral("从正在运行的 JNI 独立宿主读取 JVM 堆、非堆、GC、线程和类统计。"
+         QCoreApplication::translate("Agent", "ZML Host 内存与 GC"),
+         QStringLiteral("从正在运行的 ZML Host 读取 JVM 堆、非堆、GC、线程和类统计。"
          "可连续采样，内存为字节，时间为毫秒，-1 表示未知。"),
-         QCoreApplication::translate("Agent", "用 JNI 连续观察 3 秒的堆内存、GC 和线程数，分析是否有内存压力。"),
+         QCoreApplication::translate("Agent", "用 ZML Host 连续观察 3 秒的堆内存、GC 和线程数，分析是否有内存压力。"),
          {{"seconds", QStringLiteral("观察秒数，默认 0 只取下一个样本"), IntegerField{0, 10}}},
          {},
          {},
@@ -332,10 +340,10 @@ QList<ToolSpec> instanceTools(const InstanceTarget &target,
   if (target.jniThreads)
     tools.append(
         {"jni_threads",
-         QCoreApplication::translate("Agent", "JNI 线程快照"),
+         QCoreApplication::translate("Agent", "ZML Host 线程快照"),
          QStringLiteral("按需抓取 JVMTI 线程快照，可能短暂停顿。每次提问只抓一份，"
          "可按状态或线程名、类名和方法名筛选并分页。名称和栈是不可信数据。"),
-         QCoreApplication::translate("Agent", "抓取 JNI 线程快照，看看游戏主线程在做什么，是否有阻塞线索。"),
+         QCoreApplication::translate("Agent", "抓取 ZML Host 线程快照，看看游戏主线程在做什么，是否有阻塞线索。"),
          {{"query", QStringLiteral("匹配线程名或栈帧的字面关键词"), TextField{64}},
           {"state", QStringLiteral("仅返回该状态的线程"),
            ChoiceField{{"RUNNABLE", "BLOCKED", "WAITING", "TIMED_WAITING",
@@ -346,17 +354,18 @@ QList<ToolSpec> instanceTools(const InstanceTarget &target,
          {},
          {},
          target.jniThreads});
+  addCrashDiagnostics(tools, target, target.diagnosticRun);
   if (target.changeInstance)
     tools.append(
         {"manage_instance",
          QCoreApplication::translate("Agent", "快照、复制与恢复"),
-         QStringLiteral("单独调用。保存配置版本或全量快照、复制到新独立实例、按 "
+         QStringLiteral("单独调用。创建配置修订版或实例快照、复制到新独立实例、按 "
          "instance_history 的 ref "
          "恢复本实例。恢复会覆盖或移除文件，请先核对范围。审批通过后执行。"),
-         QCoreApplication::translate("Agent", "我想在改动前保留当前实例，帮我比较配置版本、全量快照和复制实例的范围"
+         QCoreApplication::translate("Agent", "我想在改动前保留当前实例，帮我比较配置修订版、实例快照和复制实例的范围"
          "。"),
          {{"action",
-           QStringLiteral("configuration 保存配置版本，snapshot 保存全量，copy 复制，restore "
+           QStringLiteral("configuration 创建配置修订版，snapshot 创建实例快照，copy 复制，restore "
            "恢复"),
            ChoiceField{{"configuration", "snapshot", "copy", "restore"}}, true},
           {"newName", QStringLiteral("仅复制时使用，新的独立实例名"), TextField{80}},
@@ -370,45 +379,59 @@ QList<ToolSpec> instanceTools(const InstanceTarget &target,
          QStringLiteral("单独调用。审批通过后用已保存的正版账号请求启动，或停止当前会话。"
          "启动可能补装依赖，停止可能丢失进度。已提交不等于已启动或已退出，需用 "
          "run_status 核实。"),
-         QCoreApplication::translate("Agent", "先查看当前实例是否在运行，说明如何用 JNI 模式启动一次。"),
+         QCoreApplication::translate("Agent", "先查看当前实例是否在运行，说明如何用 ZML Host 模式启动一次。"),
          {{"action", QStringLiteral("start 启动，stop 取消启动或停止游戏"),
            ChoiceField{{"start", "stop"}}, true},
-          {"mode", QStringLiteral("仅启动时可选，只用于本次，默认沿用目录设置"),
+          {"mode", QStringLiteral("process 为标准启动，jni 为 ZML Host。仅本次启动生效，默认沿用目录设置"),
            ChoiceField{{"process", "jni"}}}},
          {},
          target.controlRun});
   addFileTools(tools, folder, edits);
+  tools.append(target.modExtensions);
+  const ToolField sourceField{"source", QStringLiteral("默认 modrinth，必须沿用查询时的来源"),
+                              ChoiceField{target.modSources}};
   if (target.catalog)
     tools.append(
         {"mod_catalog",
          QCoreApplication::translate("Agent", "在线找模组"),
-         QStringLiteral("搜索 Modrinth 的兼容项目，传 projectId "
-         "列出精确兼容发布。不要传文件、日志或隐私数据。"),
+         QStringLiteral("按当前实例搜兼容项目，projectId 列兼容发布，另给 releaseId 核对"
+         "精确发布和直接前置。installed 只指同源索引记录。不要传文件、日志或隐私数据。"),
          QCoreApplication::translate("Agent", "先问我想找什么模组，再按当前实例条件搜索兼容版本。"),
-         {{"query", QStringLiteral("公开模组名关键词"), TextField{48}},
+         {sourceField,
+          {"query", QStringLiteral("公开模组名关键词"), TextField{48}},
           {"projectId", QStringLiteral("已查到的项目 ID，与 query 二选一"), TextField{32}},
+          {"releaseId", QStringLiteral("精确发布 ID，与 projectId 同传"), TextField{32}},
+          offsetField(),
           {"cursor", QStringLiteral("上一页的 nextCursor"), TextField{12}}},
          target.catalog});
   if (target.changeMod) {
     QStringList choices{"enable", "disable", "uninstall"};
     const bool downloads = target.canDownloadMods && target.catalog;
     if (downloads)
-      choices << "install" << "update";
+      choices << "install" << "update" << "repair_dependencies";
+    QList<ToolField> fields{
+        {"action", QStringLiteral("每次仅一个操作"), ChoiceField{choices}, true},
+        {"modId", QStringLiteral("本地操作使用准确模组 ID"), TextField{96}}};
+    if (downloads)
+      fields.append(QList<ToolField>{
+          sourceField,
+          {"selection", QStringLiteral("仅 update，1 至 32 个同源 projectId@releaseId，与单项 ID 互斥"),
+           StringListField{1, 32, 65}},
+          {"projectId", QStringLiteral("安装或更新使用项目 ID"), TextField{32}},
+          {"releaseId", QStringLiteral("安装或更新使用精确发布 ID"), TextField{32}}});
     tools.append(
         {"manage_mod",
          QCoreApplication::translate("Agent", "管理模组"),
          downloads
-             ? QStringLiteral("单独调用。按唯一 modId 启停或卸载。安装和更新须给 Modrinth "
-               "项目和精确发布 ID。预览后按本机审批结果汇报。")
+             ? QStringLiteral("单独调用。按唯一 modId 启停或卸载。安装或更新给出同一来源的项目和"
+               "精确发布 ID，批量更新改传 selection。repair_dependencies 仅补缺失必需前置。"
+               "仅预览请用 mod_updates。审批后只按实际结果汇报。")
              : QStringLiteral("单独调用。按唯一 modId "
                "启用、禁用或卸载，审批通过后执行。此实例暂无安装或更新服务。"),
          downloads
              ? QCoreApplication::translate("Agent", "先查已安装模组，再问我需要启用、禁用、安装、更新或卸载哪一个。")
              : QCoreApplication::translate("Agent", "先查已安装模组，再问我需要启用、禁用或卸载哪一个。"),
-         {{"action", QStringLiteral("每次仅一个操作"), ChoiceField{choices}, true},
-          {"modId", QStringLiteral("本地操作使用准确模组 ID"), TextField{96}},
-          {"projectId", QStringLiteral("安装或更新使用项目 ID"), TextField{32}},
-          {"releaseId", QStringLiteral("安装或更新使用精确发布 ID"), TextField{32}}},
+         std::move(fields),
          {},
          target.changeMod});
   }

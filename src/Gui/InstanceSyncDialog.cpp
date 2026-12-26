@@ -56,7 +56,7 @@ std::optional<VersionSpec> asVersion(const QJsonObject &object) {
 
 QString transferSize(const SyncStats &stats) {
     const QLocale locale;
-    return InstanceSyncDialog::tr("上传 %1 · 下载 %2 · 复用 %3 个内容块")
+    return InstanceSyncDialog::tr("上传 %1 · 下载 %2 · 跳过 %3 个已有数据块")
         .arg(locale.formattedDataSize(stats.uploadBytes), locale.formattedDataSize(stats.downloadBytes))
         .arg(stats.reusedBlocks);
 }
@@ -66,6 +66,8 @@ bool ask(QWidget *parent, const QString &title, const QString &message) {
     question.setObjectName("confirmInstanceSync");
     question.setOption(QMessageBox::Option::DontUseNativeDialog);
     question.setTextFormat(Qt::PlainText);
+    question.button(QMessageBox::Yes)->setText(title);
+    question.button(QMessageBox::No)->setText(InstanceSyncDialog::tr("取消"));
     question.setDefaultButton(QMessageBox::No);
     return question.exec() == QMessageBox::Yes;
 }
@@ -105,7 +107,7 @@ InstanceSyncDialog::InstanceSyncDialog(StorageManager &manager, SyncTarget targe
     channel->setObjectName("syncChannel");
     channel->setMaxLength(38);
     channel->setPlaceholderText(tr("新建编号，或粘贴另一台设备的同步编号"));
-    auto *generate = button(controls, tr("新编号"), "newSyncChannel");
+    auto *generate = button(controls, tr("生成编号"), "newSyncChannel");
     auto *copy = button(controls, tr("复制编号"), "copySyncChannel");
     grid->addWidget(new QLabel(tr("同步编号"), controls), 2, 0);
     grid->addWidget(channel, 2, 1);
@@ -113,35 +115,35 @@ InstanceSyncDialog::InstanceSyncDialog(StorageManager &manager, SyncTarget targe
     grid->addWidget(copy, 2, 3);
 
     auto *scope = new QHBoxLayout;
-    worlds = new QCheckBox(tr("存档（含禁用项）"), controls);
+    worlds = new QCheckBox(tr("存档（含已禁用）"), controls);
     worlds->setObjectName("syncWorlds");
-    mods = new QCheckBox(tr("模组（含禁用项）"), controls);
+    mods = new QCheckBox(tr("模组（含已禁用）"), controls);
     mods->setObjectName("syncMods");
-    manifest = new QCheckBox(tr("实例版本清单"), controls);
+    manifest = new QCheckBox(tr("游戏版本和加载器"), controls);
     manifest->setObjectName("syncManifest");
     for (auto *box : {worlds, mods, manifest}) scope->addWidget(box);
     scope->addStretch();
     save = button(controls, tr("保存绑定"), "saveSyncBinding");
-    unbind = button(controls, tr("解绑"), "unbindSync");
+    unbind = button(controls, tr("解除绑定…"), "unbindSync");
     grid->addWidget(new QLabel(tr("同步内容"), controls), 3, 0);
     grid->addLayout(scope, 3, 1);
     grid->addWidget(unbind, 3, 2);
     grid->addWidget(save, 3, 3);
-    grid->addWidget(label(controls, tr("另一台设备需使用同一存储位置和编号。存档可能含玩家资料和数据包。"
+    grid->addWidget(label(controls, tr("跨设备同步需使用相同的存储位置和同步编号。存档可能含玩家资料和数据包。"
                                       "同步不含账号、JVM 参数、日志或启动器凭据。")), 4, 0, 1, 4);
 
     auto *actions = new QHBoxLayout;
     direction = new QComboBox(controls);
     direction->setAccessibleName(tr("同步方式"));
     direction->setObjectName("syncDirection");
-    direction->addItem(tr("双向 · 冲突保留双方"), int(SyncDirection::Both));
+    direction->addItem(tr("双向同步 · 冲突时保留两份"), int(SyncDirection::Both));
     direction->addItem(tr("仅上传 · 本机优先"), int(SyncDirection::Upload));
     direction->addItem(tr("仅下载 · 云端优先"), int(SyncDirection::Download));
     revision = new QComboBox(controls);
-    revision->setAccessibleName(tr("同步版本"));
+    revision->setAccessibleName(tr("云端版本"));
     revision->setObjectName("syncRevision");
-    revision->addItem(tr("当前版本"), QString{});
-    inspect = button(controls, tr("检测并预览"), "previewInstanceSync");
+    revision->addItem(tr("云端当前版本"), QString{});
+    inspect = button(controls, tr("比较并预览"), "previewInstanceSync");
     actions->addWidget(direction);
     actions->addWidget(revision, 1);
     grid->addWidget(new QLabel(tr("同步方式"), controls), 5, 0);
@@ -176,8 +178,8 @@ InstanceSyncDialog::InstanceSyncDialog(StorageManager &manager, SyncTarget targe
     status->setObjectName("syncStatus");
     layout->addWidget(status);
     auto *bottom = new QHBoxLayout;
-    openFolder = button(this, tr("打开保留目录"), "openSyncCopies");
-    fill = button(this, tr("将清单填入基本设置"), "useSyncManifest");
+    openFolder = button(this, tr("查看保留的副本"), "openSyncCopies");
+    fill = button(this, tr("将版本填入基本设置"), "useSyncManifest");
     apply = button(this, tr("确认同步…"), "applyInstanceSync");
     closeButton = button(this, tr("关闭"), "closeInstanceSync");
     bottom->addWidget(openFolder);
@@ -280,22 +282,26 @@ void InstanceSyncDialog::invalidate(bool clearRevisions) {
         s3.reset();
         const QSignalBlocker guard(revision);
         revision->clear();
-        revision->addItem(tr("当前版本"), QString{});
+        revision->addItem(tr("云端当前版本"), QString{});
     }
     const auto id = accounts->currentData().toUuid();
     if (manager.state() == StorageManager::State::LoadError) status->setText(manager.loadError());
     else if (manager.busy()) status->setText(tr("正在读取云存储账号…"));
-    else if (id.isNull()) status->setText(bound ? tr("原绑定账号不可用，请重新选择并保存绑定。")
-                                                : tr("请在“管理账号”里添加本地文件夹、WebDAV 或网盘账号。"));
+    else if (id.isNull()) status->setText(bound ? tr("原来绑定的存储账号不可用。请选择其他账号，再点击「保存绑定」。")
+                                                : tr("请先在「设置 → 云存储」添加存储账号。"));
     else if (bound && id == bound->accountId && selection().destination != bound->destination)
         status->setText(tr("原账号的存储目标已改变。请核对新位置并重新保存绑定。"));
-    else if (!bound || selection() != *bound) status->setText(tr("请先保存绑定。保存时不会传输游戏文件。"));
+    else if (selection().channel.isNull())
+        status->setText(tr("请生成同步编号，或粘贴另一台设备复制的完整编号。"));
+    else if (!worlds->isChecked() && !mods->isChecked() && !manifest->isChecked())
+        status->setText(tr("请至少勾选一项要同步的内容。"));
+    else if (!bound || selection() != *bound) status->setText(tr("点击「保存绑定」关联此账号和同步编号。这一步不会传输游戏文件。"));
     else if (revision->currentData(Qt::UserRole + 1).toBool() &&
              direction->currentData().toInt() == int(SyncDirection::Upload))
-        status->setText(tr("此版本只能另存副本。请选择可上传的当前版本，或改为仅下载。"));
+        status->setText(tr("所选云端版本只能下载为副本。请改为「仅下载」，或选择可上传的当前版本。"));
     else if (needsS3Write())
-        status->setText(tr("上传前需单独确认创建并读回一个 S3 测试对象。仅下载只读取已有清单。"));
-    else status->setText(tr("退出游戏后点击“检测并预览”，确认前不会写入云端或替换本机内容。"));
+        status->setText(tr("上传前需确认在 S3 创建并读取一个测试文件。选择「仅下载」时只读取现有清单。"));
+    else status->setText(tr("请确保游戏已退出，再点击「比较并预览」。预览不会更改游戏文件。"));
     updateControls();
 }
 
@@ -311,7 +317,7 @@ void InstanceSyncDialog::updateControls() {
     controls->setEnabled(idle);
     save->setEnabled(ready && !selectionNow.channel.isNull() && (selectionNow.mods || selectionNow.manifest || selectionNow.worlds));
     unbind->setEnabled(bool(bound));
-    inspect->setText(needsS3Write() ? tr("验证 S3 读写…") : tr("检测并预览"));
+    inspect->setText(needsS3Write() ? tr("验证 S3 读写…") : tr("比较并预览"));
     const bool uploadHistory = revision->currentData(Qt::UserRole + 1).toBool() &&
                                direction->currentData().toInt() == int(SyncDirection::Upload);
     inspect->setEnabled(ready && same && !uploadHistory);
@@ -331,7 +337,7 @@ void InstanceSyncDialog::saveBinding() {
     for (const auto &account : manager.accounts()) {
         if (account.uuid != current.accountId) continue;
         if (bound && (bound->destination != current.destination || bound->channel != current.channel) &&
-            !ask(this, tr("更换同步绑定"), tr("改用当前账号、存储位置和同步编号？原位置与本机副本会保留。"))) return;
+            !ask(this, tr("更换同步绑定"), tr("改用所选存储账号、位置和同步编号？原存储位置和本机的文件都会保留。"))) return;
         if (current != selection()) return;
         const auto saved = InstanceSync::bind(target.game, account, current);
         if (!saved) return status->setText(saved.error());
@@ -339,13 +345,13 @@ void InstanceSyncDialog::saveBinding() {
         if (!reloaded) return status->setText(reloaded.error());
         bound = *reloaded;
         invalidate(true);
-        status->setText(tr("已保存本机绑定。下一步可以检测并预览。"));
+        status->setText(tr("已保存绑定，尚未传输游戏文件。"));
         return;
     }
 }
 
 void InstanceSyncDialog::removeBinding() {
-    if (!ask(this, tr("解除绑定"), tr("仅移除本机绑定？不会删除云端文件、存档或已保留的副本。"))) return;
+    if (!ask(this, tr("解除绑定"), tr("解除此实例与存储账号的绑定？本机存档、云端文件和已保存的副本都会保留。"))) return;
     const auto result = InstanceSync::unbind(target.game);
     if (!result) return status->setText(result.error());
     bound.reset();
@@ -385,7 +391,7 @@ void InstanceSyncDialog::check() {
     if (hasS3Access()) return preview();
     s3.reset();
     s3Verification = writeTest ? S3Verification::CreateTestObject : S3Verification::ReadExisting;
-    status->setText(tr("正在检测服务能力…"));
+    status->setText(tr("正在检查云存储…"));
     if (!manager.check(bound->accountId, true)) finish(tr("存储服务暂时不可用，请稍后重试。"));
 }
 
@@ -430,26 +436,26 @@ void InstanceSyncDialog::showPlan() {
     const auto selected = revision->currentData().toString();
     const QSignalBlocker guard(revision);
     revision->clear();
-    revision->addItem(plan.heads().size() > 1 ? tr("请选择一个并发版本") : tr("当前版本"), QString{});
+    revision->addItem(plan.heads().size() > 1 ? tr("请选择要同步的云端版本") : tr("云端当前版本"), QString{});
     const auto heads = plan.heads();
     int historical = 0;
     for (const auto &id : plan.revisions()) {
-        const auto prefix = heads.contains(id) ? tr("当前") : tr("历史副本 %1").arg(++historical);
+        const auto prefix = heads.contains(id) ? tr("最新版本") : tr("历史副本 %1").arg(++historical);
         revision->addItem(prefix + " · " + id.left(12), id);
         revision->setItemData(revision->count() - 1, id, Qt::ToolTipRole);
         revision->setItemData(revision->count() - 1, !heads.contains(id) || heads.size() > 2, Qt::UserRole + 1);
     }
     revision->setCurrentIndex(qMax(0, revision->findData(selected)));
     if (plan.needsRevisionChoice())
-        return finish(tr("有多个并发版本。请选择一个版本重新预览，默认只取回副本，不自动合并。"));
+        return finish(tr("云端有多个版本。请在「同步方式」旁选择要使用的版本，再次预览。默认只下载副本，不会自动合并。"));
     bool conflict = false;
     tree->setUpdatesEnabled(false);
     for (const auto &item : plan.items()) {
         const bool version = item.group == "instance";
-        const auto title = version ? tr("实例版本清单") : item.group == "mods" ? tr("整套模组") : item.group.mid(6);
-        const auto action = item.action == Upload ? tr("上传新版本") :
-                            item.action == PreserveBoth ? tr("另存云端副本") :
-                            version ? tr("接收清单") : item.localFiles ? tr("保留旧版并更新") : tr("下载");
+        const auto title = version ? tr("游戏版本和加载器") : item.group == "mods" ? tr("整套模组") : item.group.mid(6);
+        const auto action = item.action == Upload ? tr("上传到云端") :
+                            item.action == PreserveBoth ? tr("下载为本机副本") :
+                            version ? tr("下载版本信息") : item.localFiles ? tr("备份后更新本机") : tr("下载到本机");
         const auto local = version ? describe(plan.localVersion()) :
             (item.localDisabled ? tr("已禁用 · %1 个文件") : tr("%1 个文件")).arg(item.localFiles);
         const auto remote = version ? describe(plan.remoteVersion()) :
@@ -461,7 +467,7 @@ void InstanceSyncDialog::showPlan() {
             const auto diff = file.localHash.isEmpty() ? tr("仅云端") :
                               file.remoteHash.isEmpty() ? tr("仅本机") :
                               file.localHash != file.remoteHash ? tr("内容不同") :
-                              file.sharingChanged ? tr("共享状态变化") : tr("内容相同");
+                              file.sharingChanged ? tr("共享方式已更改") : tr("内容相同");
             auto *entry = new QTreeWidgetItem(row, {file.path, diff, file.localHash.left(12), file.remoteHash.left(12)});
             entry->setToolTip(0, file.path);
             entry->setToolTip(2, file.localHash);
@@ -471,22 +477,23 @@ void InstanceSyncDialog::showPlan() {
     tree->setUpdatesEnabled(true);
     QString info = transferSize(plan.estimate());
     if (!plan.revision().isEmpty()) info += tr(" · 云端版本 %1").arg(plan.revision().left(12));
-    if (plan.mergesBranches()) info += tr("\n将以所选版本为基础发布新版本，两个旧分支均保留为历史副本。");
+    if (plan.mergesBranches()) info += tr("\n将根据所选版本同步，两个旧版本都会保留在历史记录中。");
     summary->setText(info);
     if (plan.items().isEmpty() && !plan.mergesBranches())
-        return finish(plan.canApply() ? tr("两端内容相同。确认后仅记录本次比对结果。") : tr("当前范围内没有需要同步的变更。"));
-    finish(conflict ? tr("有冲突。双向模式仅另存云端副本，单向模式按所选方向更新。请展开条目核对差异。")
-                    : tr("展开条目可查看文件和 SHA-256 摘要。更新时保留旧版。请仅同步自己信任的内容。"));
+        return finish(plan.canApply() ? tr("本机和云端内容相同。确认后只记录比对结果，无需传输文件。") : tr("当前范围内没有需要同步的变更。"));
+    finish(conflict ? tr("发现冲突。双向同步会把冲突的云端内容另存为本机副本。仅上传或仅下载会按所选方向更新。请展开各项核对差异。")
+                    : tr("展开各项可查看文件和 SHA-256 校验值。更新会保留旧版本。请只同步来源可信的内容。"));
 }
 
 void InstanceSyncDialog::confirm() {
     if (mode != Mode::Idle || !bound || selection() != *bound || !apply->isEnabled()) return;
     const auto id = plan.id();
-    const auto message = tr("确认按当前预览同步实例“%1”和存储账号“%2”？\n%3\n%4\n\n"
-                            "存档按整个世界更新，模组按整套更新。本机旧版和冲突副本会保留在实例的 zml/cloud-sync 下。"
-                            "云端采用追加版本，不会删除历史。").arg(target.game.dirName(), accounts->currentText(),
+    const auto message = tr("确认按预览内容同步实例「%1」和存储账号「%2」吗？"
+                            "\n%3\n%4\n\n存档按整个世界更新，模组按整套更新。"
+                            "旧文件和冲突副本会保存在实例的 zml/cloud-sync 文件夹中，"
+                            "云端历史版本也会保留。").arg(target.game.dirName(), accounts->currentText(),
                                 direction->currentText(), summary->text());
-    if (!ask(this, tr("确认同步计划"), message) || id != plan.id()) return;
+    if (!ask(this, tr("开始同步"), message) || id != plan.id()) return;
     mode = Mode::Applying;
     progress = std::make_shared<SyncProgress>();
     timer->start();
@@ -509,11 +516,11 @@ void InstanceSyncDialog::confirm() {
         preserved = result->preservedDirectory;
         summary->setText(transferSize(*result));
         auto message = tr("同步完成。");
-        if (!preserved.isEmpty()) message += tr(" 另存的副本可在保留目录查看。");
+        if (!preserved.isEmpty()) message += tr(" 点击「查看保留的副本」可打开副本所在文件夹。");
         if (!result->receivedManifest.isEmpty()) {
             if (QFileInfo(target.game.absolutePath()).dir().dirName() == "instances") incoming = asVersion(version);
-            message += incoming ? tr(" 可将清单填入基本设置，核对并点击“保存并安装”后生效。")
-                                : tr(" 已另存版本清单，未改动当前版本。");
+            message += incoming ? tr(" 可将游戏版本和加载器填入「基本设置」，核对后点击「保存并安装」才会生效。")
+                                : tr(" 已另存云端的版本信息，当前游戏版本未更改。");
             if (preserved.isEmpty()) preserved = QFileInfo(result->receivedManifest).absolutePath();
         }
         finish(message);
@@ -525,11 +532,11 @@ void InstanceSyncDialog::updateProgress() {
     if (!progress) return;
     if (progress->phase == SyncProgress::Publishing) {
         closeButton->setEnabled(false);
-        status->setText(tr("正在发布已校验的文件，请稍候…"));
+        status->setText(tr("正在保存已验证的文件…"));
     } else if (progress->cancelled) {
-        status->setText(tr("正在取消，已校验的内容块将保留…"));
+        status->setText(tr("正在取消同步…"));
     } else if (progress->phase == SyncProgress::Scanning) {
-        status->setText(tr("正在比对云端清单和本地文件，已检查 %1 个文件…").arg(progress->files.load()));
+        status->setText(tr("正在比较本机和云端文件，已检查 %1 个…").arg(progress->files.load()));
         bar->setRange(0, 0);
     } else {
         const auto done = progress->bytes.load();

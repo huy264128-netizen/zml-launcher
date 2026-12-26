@@ -37,7 +37,7 @@ bool editorCollector(const QString &token) {
 JvmArgumentsDialog::JvmArgumentsDialog(const Instance &source, QWidget *parent)
     : QDialog(parent), edited(source) {
     setObjectName("jvmArgumentsDialog");
-    setWindowTitle(tr("JVM 参数 · %1").arg(source.name()));
+    setWindowTitle(tr("Java 内存和 JVM 参数 · %1").arg(source.name()));
     resize(640, 510);
     auto *layout = new QVBoxLayout(this);
     layout->setContentsMargins(20, 18, 20, 18);
@@ -47,7 +47,7 @@ JvmArgumentsDialog::JvmArgumentsDialog(const Instance &source, QWidget *parent)
         auto *box = new QSpinBox(this);
         box->setObjectName(name);
         box->setRange(0, 1024 * 1024);
-        box->setSpecialValueText(tr("默认"));
+        box->setSpecialValueText(tr("使用默认值"));
         box->setSuffix(" MiB");
         box->setSingleStep(256);
         box->setKeyboardTracking(false);
@@ -55,22 +55,27 @@ JvmArgumentsDialog::JvmArgumentsDialog(const Instance &source, QWidget *parent)
     };
     minimum = heapBox("initialHeap");
     maximum = heapBox("maximumHeap");
+    minimum->setAccessibleName(tr("初始堆内存"));
+    maximum->setAccessibleName(tr("最大堆内存"));
+    minimum->setToolTip(tr("Java 启动时分配的堆内存（-Xms）。"));
+    maximum->setToolTip(tr("Java 堆内存上限（-Xmx）。游戏还需要额外内存，建议为系统和其他程序留出空间。"));
     auto *heap = new QHBoxLayout;
     heap->addWidget(minimum, 1);
-    heap->addWidget(new QLabel(tr("最大内存"), this));
+    heap->addWidget(new QLabel(tr("最大堆内存"), this));
     heap->addWidget(maximum, 1);
-    form->addRow(tr("初始内存"), heap);
+    form->addRow(tr("初始堆内存"), heap);
     collector = new QComboBox(this);
     collector->setObjectName("garbageCollector");
-    collector->addItem(tr("默认"), QString{});
+    collector->addItem(tr("使用默认值"), QString{});
     for (const auto &entry : jvmCollectors)
         if (entry.label) collector->addItem(QString::fromLatin1(entry.label), QString::fromLatin1(entry.option));
-    form->addRow(tr("垃圾收集器"), collector);
+    form->addRow(tr("垃圾回收器"), collector);
     layout->addLayout(form);
-    auto *hint = new QLabel(tr("每行一个参数，带空格的路径直接写在同一行。需要独立值的选项把值写在下一行。只填写 JVM 参数。选择默认可移除对应参数。"), this);
+    auto *hint = new QLabel(tr("上方设置会同步到下方参数。每行填一个 JVM 参数，路径中的空格可保留。需要单独传入的值请另起一行。"), this);
     hint->setWordWrap(true);
     layout->addWidget(hint);
     raw = new QPlainTextEdit(this);
+    raw->setAccessibleName(tr("自定义 JVM 参数"));
     raw->setObjectName("jvmArgumentText");
     raw->setPlaceholderText("-Xmx4096M\n-Dexample=My Game\n--add-opens\njava.base/java.lang=ALL-UNNAMED");
     raw->setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
@@ -89,7 +94,8 @@ JvmArgumentsDialog::JvmArgumentsDialog(const Instance &source, QWidget *parent)
     apply->setText(tr("保存"));
     buttons->button(QDialogButtonBox::Cancel)->setText(tr("取消"));
     auto *reset = buttons->button(QDialogButtonBox::Reset);
-    reset->setText(tr("清空参数"));
+    reset->setText(tr("清空全部参数"));
+    reset->setToolTip(tr("清除本实例的自定义参数，内存和垃圾回收器恢复默认值。保存后生效。"));
     connect(reset, &QPushButton::clicked, raw, &QPlainTextEdit::clear);
     connect(buttons, &QDialogButtonBox::accepted, this, &JvmArgumentsDialog::save);
     connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
@@ -135,7 +141,7 @@ void JvmArgumentsDialog::validate() {
                 token.contains(QChar::Null) || (option.argContent.size() == 2 &&
                  (option.argContent.last().startsWith('-') || option.argContent.last().trimmed().isEmpty() ||
                   option.argContent.last().contains(QChar::Null)))) {
-                feedback->setText(tr("请检查第 %1 组选项。不要填写主类、启动命令或游戏参数，选项值要单独占一行。").arg(entries.size() + 1));
+                feedback->setText(tr("第 %1 组 JVM 参数无效。单独的值应另起一行，请勿填写 Java 命令、主类或游戏参数。").arg(entries.size() + 1));
                 return;
             }
             if (token.startsWith("-Xms") || token.startsWith("-Xmx")) {
@@ -147,7 +153,7 @@ void JvmArgumentsDialog::validate() {
             }
             if (editorCollector(token)) {
                 if (!gc.isEmpty()) {
-                    feedback->setText(tr("只能启用一种垃圾收集器。"));
+                    feedback->setText(tr("只能选择一种垃圾回收器。"));
                     return;
                 }
                 gc = token;
@@ -162,7 +168,7 @@ void JvmArgumentsDialog::validate() {
     const QSignalBlocker blockMin(minimum), blockMax(maximum), blockGc(collector);
     const auto display = [](QSpinBox *box, qint64 bytes) {
         const bool exact = bytes % mib == 0 && bytes / mib <= box->maximum();
-        box->setSpecialValueText(exact ? tr("默认") : tr("自定义"));
+        box->setSpecialValueText(exact ? tr("使用默认值") : tr("自定义"));
         box->setValue(exact ? int(bytes / mib) : 0);
     };
     display(minimum, initial);
@@ -170,22 +176,21 @@ void JvmArgumentsDialog::validate() {
     collector->setCurrentIndex(gc.isEmpty() ? 0 : collector->findData(gc));
     collector->setPlaceholderText(tr("自定义"));
     if (limit && initial > limit) {
-        feedback->setText(tr("初始内存不能大于最大内存。"));
+        feedback->setText(tr("初始堆内存不能大于最大堆内存。"));
         return;
     }
     if (effective.toArgs().size() != lines.size()) {
         feedback->setText(tr("存在重复或互斥的 JVM 参数，请检查后再保存。"));
         return;
     }
-    feedback->setText(entries.isEmpty() ? tr("将使用游戏版本和 Java 的默认参数。")
-                                        : tr("共 %1 组选项，实例参数优先于版本参数。").arg(entries.size()));
+    feedback->clear();
     apply->setEnabled(true);
 }
 
 void JvmArgumentsDialog::save() {
     if (!apply->isEnabled()) return;
     if (auto saved = edited.saveJvmArguments(entries); !saved) {
-        feedback->setText(tr("无法保存 JVM 参数，%1").arg(saved.error()));
+        feedback->setText(tr("无法保存 JVM 参数。%1").arg(saved.error()));
         return;
     }
     accept();

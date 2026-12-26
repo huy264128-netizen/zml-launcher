@@ -63,7 +63,7 @@ public:
       if (!guard) return;
       task = created;
       if (!task)
-        return finish(std::unexpected(tr("下载管理器未创建任务。")));
+        return finish(std::unexpected(tr("无法开始下载模组。请检查「下载中心」的任务状态后重试。")));
       timer.start();
       if (added)
         added(task);

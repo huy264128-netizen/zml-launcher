@@ -2,6 +2,7 @@
 #include "GameRunner/RunSessionManager.hpp"
 #include "InstallVersion/GameInstaller.hpp"
 #include "InstanceModTools_p.hpp"
+#include "../PackMigration/Migration_p.hpp"
 #include "InstanceTools_p.hpp"
 #include <QCoreApplication>
 #include <QFileInfo>
@@ -46,7 +47,7 @@ QJsonObject arguments(const Instance &instance) {
           ++collectorCount;
     }
   if (minCount > 1 || maxCount > 1 || collectorCount > 1)
-    notices.append(QCoreApplication::translate("Agent", "存在重复的内存或回收器选项，部分选项会被过滤。"));
+    notices.append(QCoreApplication::translate("Agent", "内存大小或垃圾回收器有重复设置，启动器会忽略其中一部分。"));
   for (const auto &arg : args) {
     if (arg.startsWith("-Xmx") || arg.startsWith("-Xms")) {
       const auto match = heap.match(arg);
@@ -139,7 +140,7 @@ QList<InstanceTarget> instanceTargets(const AppContext &context,
                            {"nativeImageRequested", native},
                            {"autoInstallJava", autoInstall}};
         if (required <= 0) {
-          report["status"] = QCoreApplication::translate("Agent", "未知 Java 要求，请先检查版本关联");
+          report["status"] = QCoreApplication::translate("Agent", "暂时无法确定所需的 Java 版本，请先检查实例关联的游戏版本");
           return report;
         }
         report["requiredMajor"] = required;
@@ -171,7 +172,7 @@ QList<InstanceTarget> instanceTargets(const AppContext &context,
                                 std::stop_token token) -> QJsonObject {
         if (!version || !version->isLoaded())
           return detail::error(
-              QCoreApplication::translate("Agent", "未关联可用版本，检查版本 JSON、父版本和托管依赖。"));
+              QCoreApplication::translate("Agent", "此实例没有可用的关联版本。请检查版本配置文件（JSON）、父版本和托管版本。"));
         auto actual = version->spec, expected = requiredSpec;
         actual.managed = expected.managed = false;
         if (!asVersion &&
@@ -198,7 +199,7 @@ QList<InstanceTarget> instanceTargets(const AppContext &context,
           result["nextStep"] =
               check->unavailable
                   ? QCoreApplication::translate("Agent", "存在没有下载来源的文件，请核对加载器或本地备份。")
-                  : QCoreApplication::translate("Agent", "可在首页选中同一实例，通过启动诊断校验并确认修复依赖。");
+                  : QCoreApplication::translate("Agent", "在首页选中该实例，打开「启动与运行 → 启动诊断」检查并修复缺失的文件。");
         return result;
       };
       target.reserveFiles = [directory = root.dotMinecraftDirectory, game] {
@@ -212,7 +213,7 @@ QList<InstanceTarget> instanceTargets(const AppContext &context,
                              {root.dotMinecraftDirectory, game,
                               root.modHashIndex, instance.mods, spec,
                               loaderName(spec), instance.versionAsInstance},
-                             mods);
+                             mods, PackMigration::checkJars);
       result.append(std::move(target));
     }
   }

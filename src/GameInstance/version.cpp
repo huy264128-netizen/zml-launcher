@@ -1,4 +1,5 @@
 #include "VersionData_p.hpp"
+#include <QCoreApplication>
 
 #include <QFile>
 #include <QFileInfo>
@@ -112,31 +113,31 @@ Result readVersion(const QDir &directory, QSet<QString> &stack, int depth, bool 
     const QFileInfo fileInfo(path);
     if (!fileInfo.exists())
         return std::unexpected(VersionError{parent ? VersionErrorCode::MissingParent : VersionErrorCode::Io,
-                                             path, QStringLiteral("Version JSON is missing.")});
+                                             path, QCoreApplication::translate("GameInstance", "找不到游戏版本的 JSON 文件。")});
     const auto identity = fileInfo.canonicalFilePath();
     if (depth >= 64 || stack.contains(identity))
         return std::unexpected(VersionError{VersionErrorCode::InheritanceCycle, path,
-                                             QStringLiteral("Circular or excessively deep version inheritance.")});
+                                             QCoreApplication::translate("GameInstance", "游戏版本的继承关系存在循环，或引用的父版本过多。")});
     QFile file(path);
     if (!file.open(QIODevice::ReadOnly))
         return std::unexpected(VersionError{VersionErrorCode::Io, path, file.errorString()});
     if (file.size() > 16 * 1024 * 1024)
-        return invalid(path, QStringLiteral("Version JSON exceeds 16 MiB."));
+        return invalid(path, QCoreApplication::translate("GameInstance", "游戏版本 JSON 文件超过 16 MiB。"));
     QJsonParseError parseError;
     const auto document = QJsonDocument::fromJson(file.readAll(), &parseError);
     if (parseError.error != QJsonParseError::NoError || !document.isObject())
         return std::unexpected(VersionError{VersionErrorCode::InvalidJson, path,
-                                             QStringLiteral("Invalid version JSON object.")});
+                                             QCoreApplication::translate("GameInstance", "无法解析游戏版本 JSON 文件。")});
     const auto object = document.object();
     if (!object["id"].isString() || !identifier(object["id"].toString()))
-        return invalid(path, QStringLiteral("Invalid version id."));
+        return invalid(path, QCoreApplication::translate("GameInstance", "游戏版本 ID 无效。"));
 
     VersionData result;
     stack.insert(identity);
     if (object.contains("inheritsFrom")) {
         const auto inherited = object["inheritsFrom"].toString();
         if (!identifier(inherited))
-            return invalid(path, QStringLiteral("Invalid parent version id."));
+            return invalid(path, QCoreApplication::translate("GameInstance", "父版本 ID 无效。"));
         QDir versions = directory;
         versions.cdUp();
         auto loaded = readVersion(QDir(versions.filePath(inherited)), stack, depth + 1, true);
@@ -151,7 +152,7 @@ Result readVersion(const QDir &directory, QSet<QString> &stack, int depth, bool 
     result.id = object["id"].toString();
     for (const auto &key : {"mainClass", "type", "assets", "minecraftArguments", "jar"})
         if (object.contains(key) && !object[key].isString())
-            return invalid(path, QStringLiteral("Expected string field: %1").arg(key));
+            return invalid(path, QCoreApplication::translate("GameInstance", "游戏版本中的「%1」字段应为文本。").arg(key));
     if (object.contains("mainClass"))
         result.mainClass = object["mainClass"].toString();
     if (object.contains("type"))
@@ -160,12 +161,12 @@ Result readVersion(const QDir &directory, QSet<QString> &stack, int depth, bool 
         result.assets = object["assets"].toString();
     if (object.contains("downloads")) {
         if (!object["downloads"].isObject())
-            return invalid(path, QStringLiteral("Expected downloads object."));
+            return invalid(path, QCoreApplication::translate("GameInstance", "游戏版本中的下载信息格式无效（downloads）。"));
         const auto downloads = object["downloads"].toObject();
         for (auto it = downloads.begin(); it != downloads.end(); ++it) result.downloads.insert(it.key(), it.value());
         if (downloads.contains("client")) {
             if (!downloadValid(downloads["client"]))
-                return invalid(path, QStringLiteral("Invalid client download."));
+                return invalid(path, QCoreApplication::translate("GameInstance", "客户端下载信息无效。"));
             result.clientDownload = downloads["client"].toObject();
             result.clientJar = directory.absoluteFilePath(directory.dirName() + ".jar");
         }
@@ -173,7 +174,7 @@ Result readVersion(const QDir &directory, QSet<QString> &stack, int depth, bool 
     if (object.contains("jar")) {
         const auto jar = object["jar"].toString();
         if (!identifier(jar))
-            return invalid(path, QStringLiteral("Invalid jar version id."));
+            return invalid(path, QCoreApplication::translate("GameInstance", "客户端 JAR 的版本 ID 无效。"));
         QDir versions = directory;
         versions.cdUp();
         result.clientJar = versions.absoluteFilePath(jar + '/' + jar + ".jar");
@@ -182,64 +183,64 @@ Result readVersion(const QDir &directory, QSet<QString> &stack, int depth, bool 
         const auto java = object["javaVersion"].toObject();
         const auto major = java["majorVersion"].toInt(-1);
         if (major < 1 || java["majorVersion"].toDouble() != major)
-            return invalid(path, QStringLiteral("Invalid Java major version."));
+            return invalid(path, QCoreApplication::translate("GameInstance", "游戏要求的 Java 主版本号无效。"));
         result.javaMajorVersion = major;
     }
     if (object.contains("assetIndex")) {
         if (!downloadValid(object["assetIndex"]) ||
             !identifier(object["assetIndex"].toObject()["id"].toString()))
-            return invalid(path, QStringLiteral("Invalid asset index."));
+            return invalid(path, QCoreApplication::translate("GameInstance", "游戏资源索引信息无效。"));
         result.assetIndex = object["assetIndex"].toObject();
     }
     if (object.contains("logging")) {
         if (!object["logging"].isObject())
-            return invalid(path, QStringLiteral("Expected logging object."));
+            return invalid(path, QCoreApplication::translate("GameInstance", "游戏版本中的日志信息格式无效（logging）。"));
         const auto logging = object["logging"].toObject();
         if (logging.contains("client")) {
             const auto client = logging["client"].toObject();
             if (!client["argument"].isString() || !downloadValid(client["file"]) ||
                 !identifier(client["file"].toObject()["id"].toString()))
-                return invalid(path, QStringLiteral("Invalid logging configuration."));
+                return invalid(path, QCoreApplication::translate("GameInstance", "游戏日志配置无效。"));
             result.logging = client;
         }
     }
     if (object.contains("libraries")) {
         if (!object["libraries"].isArray())
-            return invalid(path, QStringLiteral("Expected libraries array."));
+            return invalid(path, QCoreApplication::translate("GameInstance", "游戏版本中的依赖库列表格式无效（libraries）。"));
         QList<QJsonObject> children;
         QSet<QString> overridden;
         for (const auto &entry : object["libraries"].toArray()) {
             if (!entry.isObject())
-                return invalid(path, QStringLiteral("Invalid library object."));
+                return invalid(path, QCoreApplication::translate("GameInstance", "依赖库列表中有无效的记录。"));
             const auto library = entry.toObject();
             if (!library["name"].isString() || library["name"].toString().isEmpty() ||
                 (library.contains("rules") && !rulesValid(library["rules"])))
-                return invalid(path, QStringLiteral("Invalid library name or rules."));
+                return invalid(path, QCoreApplication::translate("GameInstance", "依赖库名称或适用平台规则无效。"));
             if (library.contains("downloads")) {
                 if (!library["downloads"].isObject())
-                    return invalid(path, QStringLiteral("Invalid library downloads."));
+                    return invalid(path, QCoreApplication::translate("GameInstance", "依赖库下载信息无效。"));
                 const auto downloads = library["downloads"].toObject();
                 if (downloads.contains("artifact") && !downloadValid(downloads["artifact"]))
-                    return invalid(path, QStringLiteral("Invalid library artifact."));
+                    return invalid(path, QCoreApplication::translate("GameInstance", "依赖库的主文件信息无效。"));
                 if (downloads.contains("classifiers")) {
                     if (!downloads["classifiers"].isObject())
-                        return invalid(path, QStringLiteral("Invalid library classifiers."));
+                        return invalid(path, QCoreApplication::translate("GameInstance", "依赖库的平台文件列表无效（classifiers）。"));
                     for (const auto &classifier : downloads["classifiers"].toObject())
                         if (!downloadValid(classifier))
-                            return invalid(path, QStringLiteral("Invalid classifier download."));
+                            return invalid(path, QCoreApplication::translate("GameInstance", "平台专用依赖库的下载信息无效。"));
                 }
             }
             if (library.contains("natives")) {
                 if (!library["natives"].isObject())
-                    return invalid(path, QStringLiteral("Invalid natives mapping."));
+                    return invalid(path, QCoreApplication::translate("GameInstance", "本机依赖库的平台设置无效（natives）。"));
                 for (const auto &native : library["natives"].toObject())
                     if (!native.isString())
-                        return invalid(path, QStringLiteral("Invalid native classifier."));
+                        return invalid(path, QCoreApplication::translate("GameInstance", "本机依赖库的平台标识无效。"));
             }
             if (library.contains("extract") && (!library["extract"].isObject() ||
                 (library["extract"].toObject().contains("exclude") &&
                  !stringList(library["extract"].toObject()["exclude"]))))
-                return invalid(path, QStringLiteral("Invalid native extraction exclusions."));
+                return invalid(path, QCoreApplication::translate("GameInstance", "本机依赖库的解压排除列表无效。"));
             overridden.insert(libraryKey(library));
             children.append(library);
         }
@@ -260,13 +261,13 @@ Result readVersion(const QDir &directory, QSet<QString> &stack, int depth, bool 
     }
     if (object.contains("arguments")) {
         if (!object["arguments"].isObject())
-            return invalid(path, QStringLiteral("Expected arguments object."));
+            return invalid(path, QCoreApplication::translate("GameInstance", "游戏版本中的启动参数格式无效（arguments）。"));
         const auto arguments = object["arguments"].toObject();
         for (const auto &key : {"jvm", "game"}) {
             if (!arguments.contains(key))
                 continue;
             if (!argumentsValid(arguments[key]))
-                return invalid(path, QStringLiteral("Invalid conditional arguments."));
+                return invalid(path, QCoreApplication::translate("GameInstance", "启动参数的适用条件或参数值无效。"));
             if (QString::fromLatin1(key) == "jvm") {
                 result.jvmArgumentLayers.append(arguments[key].toArray());
                 continue;
@@ -326,7 +327,7 @@ std::expected<QStringList, VersionError> VersionDetail::splitLegacy(const QStrin
         }
     }
     if (!quote.isNull())
-        return invalid(path, QStringLiteral("Unterminated quote in legacy arguments."));
+        return invalid(path, QCoreApplication::translate("GameInstance", "旧版游戏的启动参数中有未闭合的引号。"));
     if (started)
         tokens.append(token);
     return tokens;
@@ -338,17 +339,17 @@ std::expected<void, VersionError> Version::loadJson() {
     if (!loaded)
         return std::unexpected(loaded.error());
     if (loaded->mainClass.isEmpty())
-        return invalid(directory.path(), QStringLiteral("Resolved version has no main class."));
+        return invalid(directory.path(), QCoreApplication::translate("GameInstance", "游戏版本未指定启动入口（mainClass）。"));
     const auto configFile = config.isEmpty() ? directory.filePath("zml/version.json") : config;
     bool managed = false;
     QJsonObject configuration;
     if (QFileInfo::exists(configFile)) {
         QFile file(configFile);
         if (!file.open(QIODevice::ReadOnly) || file.size() > 64 * 1024)
-            return std::unexpected(VersionError{VersionErrorCode::Io, configFile, QStringLiteral("Cannot read version configuration.")});
+            return std::unexpected(VersionError{VersionErrorCode::Io, configFile, QCoreApplication::translate("GameInstance", "无法读取游戏版本配置文件。")});
         const auto document = QJsonDocument::fromJson(file.readAll());
         if (!document.isObject() || (document.object().contains("managed") && !document.object()["managed"].isBool()))
-            return invalid(configFile, QStringLiteral("Invalid version configuration."));
+            return invalid(configFile, QCoreApplication::translate("GameInstance", "游戏版本配置格式无效。"));
         managed = document.object()["managed"].toBool(false);
         configuration = document.object();
     }
@@ -357,7 +358,7 @@ std::expected<void, VersionError> Version::loadJson() {
     for (const auto &key : {"minecraftVersion", "forgeVersion", "neoforgeVersion", "fabricVersion", "quiltVersion", "optifineVersion",
                            "liteloaderVersion", "riftVersion", "cleanroomLoaderVersion"})
         if (configuration.contains(key) && !configuration[key].isString())
-            return invalid(configFile, QStringLiteral("Invalid loader version configuration."));
+            return invalid(configFile, QCoreApplication::translate("GameInstance", "加载器版本配置无效。"));
     if (!configuration.value("minecraftVersion").toString().isEmpty())
         next.minecraftVersion = configuration["minecraftVersion"].toString();
     next.forgeVersion = configuration["forgeVersion"].toString();

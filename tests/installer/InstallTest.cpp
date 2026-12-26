@@ -374,6 +374,11 @@ private slots:
                 for (const auto &request : manager->requests) QVERIFY(request.task->urls().first() != "https://example.test/processor.jar");
         } else {
             QCOMPARE(failed.count(), 1);
+            if (scenario == "missing-java") {
+                const auto message = failed.first().at(1).toString();
+                QVERIFY2(message.contains("设置 → Java 运行时"), qPrintable(message));
+                QVERIFY(!message.contains("GameInstaller::"));
+            }
             QCOMPARE(read(jsonPath()), before);
             QCOMPARE(read(targetDirectory() + "/zml/version.json"), configBefore);
             QVERIFY(version.spec.forgeVersion.isEmpty());

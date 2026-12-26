@@ -51,14 +51,14 @@ void validate(Request &request) {
   static const QRegularExpression workspace(QStringLiteral(R"(\Azml-install-[A-Za-z0-9]{6}\z)"));
   for (auto it = request.installerWorkspaces.cbegin(); it != request.installerWorkspaces.cend(); ++it)
     require(request.roots.contains(it.value()) && QFileInfo(it.key()).fileName().contains(workspace),
-            QCoreApplication::translate("Storage", "安装暂存目录缺少有效的游戏根或标识。"));
+            QCoreApplication::translate("Storage", "无法确定下载临时目录所属的游戏目录或任务。"));
   QStringList known;
   for (const auto &path : request.roots + request.installerWorkspaces.keys()) {
     checkDirectory(path);
     const auto normalized = key(path);
     for (const auto &other : std::as_const(known))
       require(normalized != other && !beneath(normalized, other) && !beneath(other, normalized),
-              QCoreApplication::translate("Storage", "游戏根与暂存目录不能嵌套或互为别名。"));
+              QCoreApplication::translate("Storage", "游戏目录和下载临时目录不能相互包含，也不能指向同一位置。"));
     known << normalized;
   }
 }
@@ -66,7 +66,7 @@ void validate(Request &request) {
 void inspectLeases(Plan &plan, bool holdingLocks) {
   for (const auto &file : std::as_const(plan.locks)) {
     if (plan.entries.contains(file))
-      plan.report.warnings << QCoreApplication::translate("Storage", "检测到活动锁，请稍后刷新：") + file;
+      plan.report.warnings << QCoreApplication::translate("Storage", "其他任务可能正在使用此目录，请稍后重新扫描：%1").arg(file);
   }
   if (!plan.report.warnings.isEmpty())
     return;
@@ -95,7 +95,7 @@ References externalReferences(const Request &request, const QString &root) {
     return {};
   auto result = request.readReferences(root);
   if (!result)
-    throw Failure{QCoreApplication::translate("Storage", "无法核实保留策略或任务状态：") + result.error()};
+    throw Failure{QCoreApplication::translate("Storage", "无法核实保留策略或任务状态：%1").arg(result.error())};
   return std::move(*result);
 }
 } // namespace
@@ -117,12 +117,12 @@ void Root::add(Kind kind, const QString &target, State state, QString reason, QS
     }
     if (row.state == State::Eligible && info.links != 1) {
       row.state = State::Referenced;
-      row.reason = QCoreApplication::translate("Storage", "仍有其他硬链接，包含其他游戏根和扫描范围外的链接。");
+      row.reason = QCoreApplication::translate("Storage", "其他位置仍有指向此文件的硬链接，可能在其他游戏目录或扫描范围外。");
     }
   }
   if (row.state == State::Eligible && protectedBy(retained, target)) {
     row.state = State::Referenced;
-    row.reason = QCoreApplication::translate("Storage", "保留策略或任务仍引用该路径。");
+    row.reason = QCoreApplication::translate("Storage", "其他任务需要此文件，或保留规则要求保留此文件。");
   }
   if (row.state == State::Eligible) {
     for (const auto &input : std::as_const(inputs))
@@ -146,10 +146,10 @@ void Root::version(const QString &dir) {
   const auto data = files(dir);
   if (namedVersions.contains(key(name)) || requirements.contains(spec(config)))
     return add(Kind::ManagedVersion, dir, State::Referenced,
-               QCoreApplication::translate("Storage", "实例、父版本、回收站或历史版本仍引用。"), data);
+               QCoreApplication::translate("Storage", "现有实例、版本依赖、回收站或版本历史仍需使用此版本。"), data);
   const auto unknown = [&] {
     add(Kind::ManagedVersion, dir, State::Uncertain,
-        QCoreApplication::translate("Storage", "含额外文件、目录或未验证的客户端，保留整个版本。"), data);
+        QCoreApplication::translate("Storage", "此版本包含额外文件、文件夹或无法验证的客户端，已保留整个版本。"), data);
   };
   const auto childrenHere = children(dir);
   if (!childrenHere.contains(client) || !childrenHere.contains(dir + "/zml") ||
@@ -174,48 +174,48 @@ void Root::version(const QString &dir) {
     const auto expected = download["sha1"].toString().toLatin1().toLower();
     const auto &stamp = entry(jar);
     if (stamp.links != 1)
-      return add(Kind::ManagedVersion, dir, State::Referenced, QCoreApplication::translate("Storage", "客户端仍有共享硬链接。"),
+      return add(Kind::ManagedVersion, dir, State::Referenced, QCoreApplication::translate("Storage", "其他位置仍通过硬链接共用此客户端文件。"),
                  data);
     if (expected.size() != 40 || download["size"].toInteger(-1) != stamp.size ||
         readFile(jar, stamp, stop, 0, QCryptographicHash::Sha1) != expected)
       return unknown();
   }
-  add(Kind::ManagedVersion, dir, State::Eligible, QCoreApplication::translate("Storage", "托管标志已核对，未发现实例或恢复点引用。"),
+  add(Kind::ManagedVersion, dir, State::Eligible, QCoreApplication::translate("Storage", "这是托管版本，没有实例或恢复点需要它。"),
       data, {dir + "/zml", dir});
 }
 
 void Root::library(const QString &file) {
   const auto name = QFileInfo(file).fileName();
   if (!libraryKey(name) || entry(file).size <= 0)
-    return add(Kind::ModLibrary, file, State::Uncertain, QCoreApplication::translate("Storage", "非标准库键或文件为空，保留。"),
+    return add(Kind::ModLibrary, file, State::Uncertain, QCoreApplication::translate("Storage", "无法识别此共享资源，或文件为空，已保留。"),
                {file});
   if (present(file + ".aria2"))
     return add(Kind::ModLibrary, file, State::Uncertain, QCoreApplication::translate("Storage", "仍有下载续传记录，保留库文件。"),
                {file});
   const bool used = libraries.contains(key(name));
   add(Kind::ModLibrary, file, used ? State::Referenced : State::Eligible,
-      used ? QCoreApplication::translate("Storage", "实例索引、更新备份或快照保留此库键。")
-           : QCoreApplication::translate("Storage", "没有索引引用和外部硬链接。"),
+      used ? QCoreApplication::translate("Storage", "实例、更新备份或快照仍需使用此共享资源。")
+           : QCoreApplication::translate("Storage", "没有记录表明仍需使用此文件，也没有其他硬链接。"),
       {file}, {}, true);
 }
 
 void Root::object(const QString &file) {
   const auto name = QFileInfo(file).fileName();
   if (!validHash(name) || path("zml/snapshots/objects/" + name.first(2) + '/' + name) != file)
-    return add(Kind::SnapshotObject, file, State::Uncertain, QCoreApplication::translate("Storage", "非标准对象路径，保留。"),
+    return add(Kind::SnapshotObject, file, State::Uncertain, QCoreApplication::translate("Storage", "快照文件的位置不符合预期，已保留。"),
                {file});
   if (objects.contains(name))
     return add(Kind::SnapshotObject, file, State::Referenced,
-               QCoreApplication::translate("Storage", "恢复点、快照链或保留策略仍在使用。"), {file}, {}, true);
+               QCoreApplication::translate("Storage", "恢复点、其他快照或保留规则仍需要此文件。"), {file}, {}, true);
   if (entry(file).links != 1)
     return add(Kind::SnapshotObject, file, State::Referenced, QCoreApplication::translate("Storage", "存在外部硬链接。"), {file});
   if (present(file + ".aria2"))
-    return add(Kind::SnapshotObject, file, State::Uncertain, QCoreApplication::translate("Storage", "仍有下载续传记录，保留对象。"),
+    return add(Kind::SnapshotObject, file, State::Uncertain, QCoreApplication::translate("Storage", "文件可能需要续传，已保留。"),
                {file});
   if (hash(file) != name.toLatin1())
-    return add(Kind::SnapshotObject, file, State::Uncertain, QCoreApplication::translate("Storage", "内容与对象摘要不符，保留。"),
+    return add(Kind::SnapshotObject, file, State::Uncertain, QCoreApplication::translate("Storage", "文件内容与记录的校验值不符，已保留。"),
                {file});
-  add(Kind::SnapshotObject, file, State::Eligible, QCoreApplication::translate("Storage", "内容校验通过，全部恢复点均未引用。"),
+  add(Kind::SnapshotObject, file, State::Eligible, QCoreApplication::translate("Storage", "文件校验通过，没有恢复点需要它。"),
       {file}, {}, true);
 }
 
@@ -225,8 +225,8 @@ void Root::download(const QString &file, bool known) {
                         !present(file + ".aria2") && !file.endsWith(".aria2") && entry(file).links == 1 &&
                         hash(file) == expected;
   add(Kind::Download, file, released ? State::Eligible : State::Uncertain,
-      released ? QCoreApplication::translate("Storage", "下载任务已放弃续传。清理前会锁定目录。")
-               : QCoreApplication::translate("Storage", "无法确认文件归属、占用状态或是否可以放弃续传。"),
+      released ? QCoreApplication::translate("Storage", "下载任务已停止且不会再续传。清理前会锁定目录。")
+               : QCoreApplication::translate("Storage", "无法确认此文件属于哪个任务、是否正在使用或是否还需续传。"),
       {file});
 }
 
@@ -267,7 +267,7 @@ void Root::classify() {
 void verifyReferences(const Plan &plan) {
   for (auto it = plan.refs.cbegin(); it != plan.refs.cend(); ++it)
     require(externalReferences(plan.request, it.key()) == it.value(),
-            QCoreApplication::translate("Storage", "任务占用状态或保留策略已改变，请重新预览。"));
+            QCoreApplication::translate("Storage", "任务状态或文件保留策略已更改，请重新扫描。"));
 }
 
 std::shared_ptr<Plan> scan(Request request, const Exclusions &ours, const Cancel &cancel) {

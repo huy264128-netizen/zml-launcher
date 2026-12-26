@@ -48,7 +48,7 @@ void verifyClient(const QDir &game, const QString &name, bool version, Plan *pla
         require(managed.isUndefined() || managed == false, QCoreApplication::translate("GameInstance", "托管版本或无效的版本元数据不能操作。"));
     }
     const auto json = read(game.filePath(name + ".json"), jsonLimit);
-    require(life::safeName(json["id"].toString()), QCoreApplication::translate("GameInstance", "普通版本的 JSON 没有有效的 id。"));
+    require(life::safeName(json["id"].toString()), QCoreApplication::translate("GameInstance", "版本绑定实例的 JSON 没有有效的 id。"));
 }
 
 // 活跃和回收站内的同名项可以独立存在，但同一实例身份不能同时指向两个目录。
@@ -65,7 +65,7 @@ void checkNamespace(Plan &plan) {
             const auto key = folded(item.fileName());
             if (sameSource) continue;
             require((!live || key != folded(change.name)) && (target.isEmpty() || key != target),
-                    QCoreApplication::translate("GameInstance", "已有同名实例、版本或目录：") + item.fileName());
+                    QCoreApplication::translate("GameInstance", "已有同名实例、版本或目录：%1").arg(item.fileName()));
             if (!item.isDir() || link(item)) continue;
             const QDir other(item.absoluteFilePath());
             const QFileInfo zml(other.filePath("zml"));
@@ -145,7 +145,7 @@ Plan prepare(Change request, Cancel cancel) {
     if (zml.exists()) plan.watchDirectory(zml);
     plan.watchDirectory(QDir(plan.root.filePath(trashPath)), true);
     require(zml.entryList({".instance-operation-*"}, allEntries).isEmpty(),
-            QCoreApplication::translate("GameInstance", "发现未完成的实例事务。请先检查并保留以下目录中的暂存文件：") + zml.path());
+            QCoreApplication::translate("GameInstance", "上次实例操作未完成。请保留以下目录中的临时文件，检查实例后再试：%1").arg(zml.path()));
     auto &change = plan.change;
     change = std::move(request);
     change.root = plan.root.absolutePath();
@@ -213,7 +213,7 @@ struct Locks {
     void acquire(const QString &path) {
         const QFileInfo info(path);
         require(!occupied(info) || (!link(info) && hardLinkCount(info.filesystemFilePath()) == 1u),
-                QCoreApplication::translate("GameInstance", "实例锁路径不可用：") + path);
+                QCoreApplication::translate("GameInstance", "实例锁路径不可用：%1").arg(path));
         auto lock = std::make_unique<QLockFile>(path);
         lock->setStaleLockTime(0);
         require(lock->tryLock(0), QCoreApplication::translate("GameInstance", "游戏正在运行或有安装、快照、同步等任务，请稍后再试。"));

@@ -1,5 +1,6 @@
 #include "Gui/InstanceLifecycleDialog.hpp"
 #include "Gui/PackExportDialog.hpp"
+#include "GameInstance/LoaderDisplayName.hpp"
 #include <QComboBox>
 #include <QDesktopServices>
 #include <QDialogButtonBox>
@@ -61,7 +62,7 @@ InstanceLifecycleDialog::InstanceLifecycleDialog(QDir directory, std::optional<Q
                                                  QWidget *parent)
     : QDialog(parent), root(std::move(directory)), game(selected.value_or(QDir{})) {
   setObjectName("instanceLifecycleDialog");
-  setWindowTitle(tr("实例备份与存档"));
+  setWindowTitle(tr("复制、备份与存档"));
   resize(730, 525);
   auto *layout = new QVBoxLayout(this);
   auto *heading =
@@ -94,8 +95,13 @@ InstanceLifecycleDialog::InstanceLifecycleDialog(QDir directory, std::optional<Q
                              preview([game = game, name] { return lc::previewCopy(game, name); });
                          }),
                   0, 0);
-  grid->addWidget(button(tr("创建全量快照…"), "lifecycleSnapshot", [this] { snapshot(); }), 0, 1);
-  grid->addWidget(button(tr("恢复备份…"), "lifecycleRestore",
+  const auto snapshotButton = [&](const char *name) {
+    auto *item = button(tr("创建实例快照…"), name, [this] { snapshot(); });
+    item->setToolTip(tr("保存当前实例的配置、模组、存档和截图。快照与实例存放在同一游戏目录。"));
+    return item;
+  };
+  grid->addWidget(snapshotButton("lifecycleSnapshot"), 0, 1);
+  grid->addWidget(button(tr("恢复完整备份…"), "lifecycleRestore",
                          [this] {
                            const auto path = QFileDialog::getOpenFileName(this, tr("选择同名实例的完整备份"),
                                                                           {}, tr("ZML 备份 (*.zip)"));
@@ -103,21 +109,21 @@ InstanceLifecycleDialog::InstanceLifecycleDialog(QDir directory, std::optional<Q
                              preview([game = game, path] { return lc::previewRestore(game, path); });
                          }),
                   0, 2);
-  grid->addWidget(button(tr("完整备份…"), "lifecycleBackup", [this] { saveZip(lc::ArchiveKind::Backup); }), 1,
+  grid->addWidget(button(tr("保存完整备份…"), "lifecycleBackup", [this] { saveZip(lc::ArchiveKind::Backup); }), 1,
                   0);
-  grid->addWidget(label(tr("保存为 ZML ZIP，包含存档、截图、模组、资源包与游戏配置。")), 1, 1, 1, 2);
+  grid->addWidget(label(tr("将存档、截图、模组、资源包和游戏配置保存为 ZIP 文件。")), 1, 1, 1, 2);
   grid->addWidget(
-      button(tr("ZML 便携导出…"), "lifecycleExport", [this] { saveZip(lc::ArchiveKind::Export); }), 2, 0);
+      button(tr("导出 ZML 便携包…"), "lifecycleExport", [this] { saveZip(lc::ArchiveKind::Export); }), 2, 0);
   grid->addWidget(
       label(tr(
-          "导出 ZML ZIP，排除存档、截图和本机游戏选项。配置仍可能包含私人信息，分享前请检查内容与分发许可。")),
+          "不含存档、截图和本机游戏选项。分享前请检查隐私信息和分发许可。")),
       2, 1, 1, 2);
   grid->addWidget(
       button(tr("导出 Prism ZIP…"), "lifecycleExportPrism", [this] { saveZip(lc::ArchiveKind::Prism); }), 3,
       0);
-  grid->addWidget(label(tr("便携导出为 Prism / MultiMC 格式。保留禁用模组，略过禁用的资源包和光影包。")), 3,
+  grid->addWidget(label(tr("不含存档、截图和本机选项。已禁用的内容中只保留模组。")), 3,
                   1, 1, 2);
-  grid->addWidget(button(tr("保存配置版本…"), "lifecycleCaptureVersion", [this] { snapshot({}, true); }), 4,
+  grid->addWidget(button(tr("创建配置修订版…"), "lifecycleCaptureVersion", [this] { snapshot({}, true); }), 4,
                   0);
   grid->addWidget(label(tr("记录版本、运行参数、模组和配置。回滚配置时保留当前存档和截图。")), 4, 1, 1, 2);
   grid->addWidget(button(tr("导出 Modrinth 整合包…"), "lifecycleExportMrpack", [this] {
@@ -126,40 +132,38 @@ InstanceLifecycleDialog::InstanceLifecycleDialog(QDir directory, std::optional<Q
     dialog->setAttribute(Qt::WA_DeleteOnClose);
     dialog->open();
   }), 5, 0);
-  grid->addWidget(label(tr("核对来源，预览 .mrpack 清单并逐项选择配置。")), 5, 1, 1, 2);
+  grid->addWidget(label(tr("核对文件来源，选择要分享的配置，并预览 .mrpack 文件清单。")), 5, 1, 1, 2);
   source->setEnabled(selected.has_value());
   stack->addWidget(source);
   auto *imports = new QGroupBox(tr("导入为新实例"));
   auto *choices = new QGridLayout(imports);
   choices->addWidget(
-      button(tr("打开 ZML / Prism ZIP…"), "lifecycleImport", [this] { importInstance(false); }), 0, 0);
+      button(tr("导入实例 ZIP…"), "lifecycleImport", [this] { importInstance(false); }), 0, 0);
   choices->addWidget(
       button(tr("迁移 Prism / MultiMC 目录…"), "lifecycleMigrate", [this] { importInstance(true); }), 0, 1);
-  choices->addWidget(label(tr("迁移时选择含 mmc-pack.json 的实例目录。仅处理本地文件，不执行外部启动命令。")),
+  choices->addWidget(label(tr("从文件夹迁移时，请选择含 mmc-pack.json 的实例目录。")),
                      1, 0, 1, 2);
   stack->addWidget(imports);
   stack->addWidget(label(
-      selected ? tr("本机全量快照包括存档和运行配置。账号、Java 路径、JVM 参数及自定义客户端不随 ZIP 迁移。")
-               : tr("管理现有实例时，请先在实例树中双击实例。")));
+      selected ? tr("支持 ZML、Prism 和 MultiMC。不会导入账号、Java 路径、JVM 参数和自定义客户端。")
+               : tr("这里可以导入新实例。要管理现有实例，请先在首页双击选择该实例。")));
   stack->addStretch();
   tabs->addTab(actions, tr("复制与迁移"));
 
   auto *historyPage = new QWidget;
   auto *historyLayout = new QVBoxLayout(historyPage);
-  historyLayout->addWidget(
-      label(tr("全量快照独立记录实例文件和存档。比较时重新扫描磁盘，可发现其他程序的改动。")));
   history = table("lifecycleHistory", {tr("创建时间"), tr("范围"), tr("说明"), tr("文件数"), tr("大小")}, 2);
   historyLayout->addWidget(history, 1);
   auto *historyRow = new QHBoxLayout;
-  historyRow->addWidget(button(tr("创建全量快照…"), "lifecycleNewFull", [this] { snapshot(); }));
+  historyRow->addWidget(snapshotButton("lifecycleNewFull"));
   historyRow->addWidget(button(tr("刷新"), "lifecycleRefreshSnapshots", [this] { reloadSnapshots(); }));
   historyRow->addStretch();
-  compareDisk = button(tr("比较磁盘变化…"), "lifecycleCompareDisk", [this] { compare(false); });
+  compareDisk = button(tr("与当前文件比较…"), "lifecycleCompareDisk", [this] { compare(false); });
   historyRow->addWidget(compareDisk);
-  recover = button(tr("预览恢复…"), "lifecycleRollback", [this] { recoverSnapshot(); });
+  recover = button(tr("预览恢复快照…"), "lifecycleRollback", [this] { recoverSnapshot(); });
   historyRow->addWidget(recover);
   historyLayout->addLayout(historyRow);
-  tabs->addTab(historyPage, tr("全量与存档快照"));
+  tabs->addTab(historyPage, tr("实例与世界快照"));
   tabs->setTabEnabled(1, selected.has_value());
 
   auto *saves = new QWidget;
@@ -175,7 +179,7 @@ InstanceLifecycleDialog::InstanceLifecycleDialog(QDir directory, std::optional<Q
   worldActions = new QWidget;
   auto *buttons = new QHBoxLayout(worldActions);
   buttons->setContentsMargins(0, 0, 0, 0);
-  buttons->addWidget(button(tr("打开目录"), "worldOpen", [this] {
+  buttons->addWidget(button(tr("打开存档文件夹"), "worldOpen", [this] {
     const auto name = selectedWorld();
     const auto folder = QFileInfo(game.filePath("saves/" + name));
     if (name.isEmpty() || !folder.isDir() || folder.isSymLink() || folder.isJunction() ||
@@ -184,7 +188,7 @@ InstanceLifecycleDialog::InstanceLifecycleDialog(QDir directory, std::optional<Q
       status->setText(tr("无法打开存档目录，请先刷新。"));
   }));
   buttons->addWidget(button(tr("复制…"), "worldCopy", [this] { importWorld(true, selectedWorld()); }));
-  buttons->addWidget(button(tr("重命名…"), "worldRename", [this] {
+  buttons->addWidget(button(tr("重命名文件夹…"), "worldRename", [this] {
     const auto world = selectedWorld();
     const auto name = requestName(this, tr("重命名文件夹"), tr("新文件夹名（游戏内世界名保持不变）"), world);
     if (name.isEmpty() || world == name)
@@ -196,14 +200,14 @@ InstanceLifecycleDialog::InstanceLifecycleDialog(QDir directory, std::optional<Q
           reloadWorlds();
         });
   }));
-  buttons->addWidget(button(tr("快照…"), "worldSnapshot", [this] { snapshot(selectedWorld()); }));
+  buttons->addWidget(button(tr("创建世界快照…"), "worldSnapshot", [this] { snapshot(selectedWorld()); }));
   buttons->addWidget(
       button(tr("导出 ZIP…"), "worldExport", [this] { saveZip(lc::ArchiveKind::Backup, selectedWorld()); }));
   buttons->addWidget(button(tr("移出存档…"), "worldArchive", [this] {
     const auto world = selectedWorld();
     QMessageBox box(
         QMessageBox::Question, tr("移出存档"),
-        tr("为「%1」创建快照，然后移出 saves 文件夹。稍后可以从“全量与存档快照”恢复。").arg(world),
+        tr("先为「%1」创建世界快照，再将它移出游戏的存档列表。以后可在「实例与世界快照」中恢复。").arg(world),
         QMessageBox::Yes | QMessageBox::Cancel, this);
     box.setTextFormat(Qt::PlainText);
     box.button(QMessageBox::Yes)->setText(tr("创建快照并移出"));
@@ -212,7 +216,7 @@ InstanceLifecycleDialog::InstanceLifecycleDialog(QDir directory, std::optional<Q
     if (box.exec() != QMessageBox::Yes)
       return;
     run(
-        tr("正在保存恢复点…"), [game = game, world] { return lc::archiveWorld(game, world); },
+        tr("正在创建世界快照并移出存档…"), [game = game, world] { return lc::archiveWorld(game, world); },
         [this](const auto &) {
           status->setText(tr("存档已移出，快照已保留。"));
           reloadWorlds();
@@ -225,18 +229,18 @@ InstanceLifecycleDialog::InstanceLifecycleDialog(QDir directory, std::optional<Q
   auto *configPage = new QWidget;
   auto *configLayout = new QVBoxLayout(configPage);
   configLayout->addWidget(
-      label(tr("跟踪 Minecraft、加载器、Java、JVM 参数、模组状态和配置文件。回滚时保留存档与截图。")));
+      label(tr("选择要恢复的修订版，可先对比变化。回滚只还原版本、模组和配置，保留当前存档和截图。")));
   auto *configActions = new QHBoxLayout;
   configActions->addWidget(
-      button(tr("保存当前配置…"), "lifecycleNewVersion", [this] { snapshot({}, true); }));
+      button(tr("创建修订版…"), "lifecycleNewVersion", [this] { snapshot({}, true); }));
   configActions->addWidget(button(tr("刷新"), "lifecycleRefreshVersions", [this] { reloadVersions(); }));
   configActions->addStretch();
   configLayout->addLayout(configActions);
   versions = table("lifecycleVersions",
-                   {tr("版本"), tr("保存时间"), tr("说明"), tr("来源"), tr("新增 / 修改 / 删除")}, 2);
+                   {tr("修订版"), tr("保存时间"), tr("说明"), tr("来源"), tr("新增 / 修改 / 删除")}, 2);
   configLayout->addWidget(versions, 1);
   auto *versionRow = new QHBoxLayout;
-  versionRow->addWidget(label(tr("与所选版本比较")));
+  versionRow->addWidget(label(tr("对比目标")));
   compareTarget = new QComboBox;
   compareTarget->setObjectName("lifecycleCompareTarget");
   compareTarget->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
@@ -244,10 +248,10 @@ InstanceLifecycleDialog::InstanceLifecycleDialog(QDir directory, std::optional<Q
   versionRow->addWidget(compareTarget, 1);
   compareVersion = button(tr("查看差异…"), "lifecycleCompareVersion", [this] { compare(true); });
   versionRow->addWidget(compareVersion);
-  recoverVersion = button(tr("预览回滚…"), "lifecycleRollbackVersion", [this] { recoverSnapshot(true); });
+  recoverVersion = button(tr("预览回滚配置…"), "lifecycleRollbackVersion", [this] { recoverSnapshot(true); });
   versionRow->addWidget(recoverVersion);
   configLayout->addLayout(versionRow);
-  tabs->addTab(configPage, tr("配置版本历史"));
+  tabs->addTab(configPage, tr("配置时间线"));
   tabs->setTabEnabled(3, selected.has_value());
 
   status = label(tr("请先关闭正在使用这些文件的游戏或其他启动器。"));
@@ -346,7 +350,7 @@ void InstanceLifecycleDialog::reloadSnapshots() {
           }
           auto *row = new QTreeWidgetItem(
               history, {item.created.toLocalTime().toString("yyyy-MM-dd HH:mm:ss"),
-                        item.world.isEmpty() ? tr("整个实例") : tr("存档 · %1").arg(item.world), item.label,
+                        item.world.isEmpty() ? tr("实例快照") : tr("世界快照 · %1").arg(item.world), item.label,
                         QString::number(item.files), humanSize(item.bytes)});
           row->setData(0, Qt::UserRole, item.path);
           row->setData(1, Qt::UserRole, item.world);
@@ -356,20 +360,20 @@ void InstanceLifecycleDialog::reloadSnapshots() {
         }
         if (first)
           history->setCurrentItem(first);
-        status->setText(unavailable ? tr("%1 个快照清单不可用，其他快照仍可预览。").arg(unavailable)
+        status->setText(unavailable ? tr("无法读取 %1 个快照，其他快照仍可预览。").arg(unavailable)
                         : items->isEmpty()
-                            ? tr("还没有快照。可在本页创建全量快照，或为本地存档单独创建快照。")
-                            : tr("共 %1 个本地快照。选择一项查看恢复范围。").arg(items->size()));
+                            ? tr("暂无快照。可在这里创建实例快照，或在「本地存档」为单个世界创建快照。")
+                            : tr("共 %1 个快照").arg(items->size()));
       });
 }
 
 void InstanceLifecycleDialog::reloadVersions() {
   versions->clear();
   compareTarget->clear();
-  compareTarget->addItem(tr("当前磁盘"));
+  compareTarget->addItem(tr("当前配置"));
   updateActions();
   run(
-      tr("正在读取配置版本…"), [game = game] { return lc::configurationVersions(game); },
+      tr("正在读取配置修订版…"), [game = game] { return lc::configurationVersions(game); },
       [this](const auto &items) {
         const QStringList sources{tr("手动"), tr("恢复前"), tr("更新"), tr("同步")};
         QTreeWidgetItem *first = nullptr;
@@ -379,8 +383,8 @@ void InstanceLifecycleDialog::reloadVersions() {
           const auto counts =
               tr("%1 / %2 / %3").arg(item.changes.added).arg(item.changes.modified).arg(item.changes.removed);
           auto *row = new QTreeWidgetItem(versions,
-                                          {name + (item.restarted                          ? tr(" · 重建基线")
-                                                   : item.baseline && item.error.isEmpty() ? tr(" · 基线")
+                                          {name + (item.restarted                          ? tr(" · 新的完整记录")
+                                                   : item.baseline && item.error.isEmpty() ? tr(" · 完整记录")
                                                                                            : QString{}),
                                            item.created.toLocalTime().toString("yyyy-MM-dd HH:mm:ss"),
                                            item.error.isEmpty() ? item.label : item.error,
@@ -388,6 +392,10 @@ void InstanceLifecycleDialog::reloadVersions() {
                                            item.error.isEmpty() ? counts : tr("不可用")});
           row->setData(0, Qt::UserRole, item.path);
           row->setToolTip(2, row->text(2).toHtmlEscaped());
+          if (item.restarted)
+            row->setToolTip(0, tr("此前的记录不可用。此修订版完整保存了当时的配置，变更数量按空配置计算。"));
+          else if (item.baseline && item.error.isEmpty())
+            row->setToolTip(0, tr("此修订版包含完整配置，不依赖更早的修订版。"));
           if (!item.error.isEmpty()) {
             ++unavailable;
             row->setDisabled(true);
@@ -400,10 +408,10 @@ void InstanceLifecycleDialog::reloadVersions() {
         if (first)
           versions->setCurrentItem(first);
         status->setText(
-            items->isEmpty() ? tr("还没有配置历史。请先保存当前配置作为基线。")
+            items->isEmpty() ? tr("暂无配置修订版。点击「创建修订版」保存当前配置。")
             : unavailable
-                ? tr("%1 个配置版本不可用，请检查快照目录。").arg(unavailable)
-                : tr("共 %1 个配置版本。变更数量包括版本字段、运行选项和文件。").arg(items->size()));
+                ? tr("%1 个配置修订版不可用，请检查快照目录。").arg(unavailable)
+                : tr("共 %1 个配置修订版").arg(items->size()));
       });
 }
 
@@ -414,7 +422,7 @@ void InstanceLifecycleDialog::compare(bool configuration) {
   const auto from = selected.front()->data(0, Qt::UserRole).toString();
   const auto to = configuration ? compareTarget->currentData().toString() : QString{};
   run(
-      to.isEmpty() ? tr("正在读取磁盘并校验文件…") : tr("正在重建配置版本并比较…"),
+      to.isEmpty() ? tr("正在读取并校验当前文件…") : tr("正在读取并比较配置修订版…"),
       [game = game, from, to] { return lc::compareSnapshots(game, from, to); },
       [this, configuration](const auto &changes) { showDifference(*changes, configuration); });
 }
@@ -441,20 +449,20 @@ void InstanceLifecycleDialog::reloadWorlds() {
           status->setText(tr("%1 个存档暂不可用。将鼠标悬停在对应行查看原因。").arg(unavailable));
           return;
         }
-        status->setText(items->isEmpty() ? tr("未发现含 level.dat 的本地存档。")
-                                         : tr("共 %1 个存档。可从“全量与存档快照”恢复。").arg(items->size()));
+        status->setText(items->isEmpty() ? tr("暂未找到存档。可导入世界 ZIP，或选择包含 level.dat 的存档文件夹。")
+                                         : tr("共 %1 个存档").arg(items->size()));
       });
 }
 
 void InstanceLifecycleDialog::snapshot(const QString &world, bool configuration) {
-  const auto description = requestName(this, configuration ? tr("保存配置版本") : tr("创建快照"), tr("说明"),
-                                       configuration     ? tr("手动保存")
-                                       : world.isEmpty() ? tr("全量快照")
-                                                         : world);
+  const auto title = configuration ? tr("创建配置修订版")
+                                   : world.isEmpty() ? tr("创建实例快照") : tr("创建世界快照");
+  const auto description = requestName(this, title, tr("说明"),
+                                       configuration ? tr("手动保存") : world.isEmpty() ? tr("实例快照") : world);
   if (description.isEmpty())
     return;
   run(
-      tr("正在创建并校验快照…"),
+      configuration ? tr("正在创建并校验配置修订版…") : tr("正在创建并校验快照…"),
       [game = game, description, world, configuration] {
         if (configuration)
           return lc::createConfigurationVersion(game, description);
@@ -516,7 +524,7 @@ void InstanceLifecycleDialog::importWorld(bool directory, const QString &copy) {
                          : directory     ? QDir(path).dirName()
                                          : QFileInfo(path).completeBaseName();
   const auto name =
-      requestName(this, tr("导入或复制世界"), tr("目标存档文件夹名（同名时先预览替换范围）"), suggested);
+      requestName(this, tr("导入或复制世界"), tr("存档文件夹名称（同名时可先预览哪些文件会被替换或移除）"), suggested);
   if (name.isEmpty())
     return;
   preview([game = game, name, path, copying = !copy.isEmpty()]() -> lc::Result<Preview> {
@@ -556,18 +564,21 @@ void InstanceLifecycleDialog::confirm(const Preview &plan) {
   }
   QDialog dialog(this);
   dialog.setObjectName("lifecyclePreview");
-  dialog.setWindowTitle(tr("确认文件变化"));
+  dialog.setWindowTitle(tr("核对文件变更"));
   dialog.resize(620, 470);
   auto *layout = new QVBoxLayout(&dialog);
   const auto target = plan.world().isEmpty() ? plan.instance() : plan.instance() + "/saves/" + plan.world();
-  layout->addWidget(label(tr("%1 → %2\n源文件合计 %3").arg(plan.format(), target, humanSize(plan.bytes()))));
+  layout->addWidget(label(tr("来源：%1\n目标：%2\n来源文件总大小：%3").arg(plan.format(), target, humanSize(plan.bytes()))));
   if (plan.world().isEmpty()) {
     const auto versions = plan.versions();
     QStringList items{"Minecraft " + versions.value("minecraftVersion").toString()};
-    for (auto it = versions.begin(); it != versions.end(); ++it)
-      if (it.key() != "minecraftVersion")
-        items.append(it.key().chopped(7) + ' ' + it.value().toString());
-    layout->addWidget(label(items.join(" · ") + tr("。缺失的托管依赖将在启动时按需补装。")));
+    for (auto it = versions.begin(); it != versions.end(); ++it) {
+      if (it.key() == "minecraftVersion" || it.value().toString().isEmpty())
+        continue;
+      const auto loader = it.key().chopped(7);
+      items.append(zml::loaderDisplayName(loader) + ' ' + it.value().toString());
+    }
+    layout->addWidget(label(items.join(" · ") + tr("。启动时会尝试补装缺少的版本和加载器。")));
   }
   auto *files = new QTabWidget;
   auto addList = [files](const QString &title, const QStringList &values) {
@@ -583,14 +594,20 @@ void InstanceLifecycleDialog::confirm(const Preview &plan) {
   addList(tr("将移除"), plan.removed());
   addList(tr("将新增"), plan.added());
   layout->addWidget(files, 1);
-  layout->addWidget(label(plan.createsTarget() ? tr("将在新目录创建副本，保留原始数据。")
+  layout->addWidget(label(plan.createsTarget() ? tr("将在新文件夹中创建副本，原文件保持不变。")
                           : plan.configurationOnly()
-                              ? tr("先自动保存当前配置，再回滚所选版本。保留所有存档和截图。")
-                              : tr("恢复前自动创建快照。可在“全量与存档快照”撤销。")));
+                              ? tr("先保存当前配置，再回滚到所选修订版。存档和截图会保留。")
+                              : tr("恢复前会自动创建快照。如需撤销，可在「实例与世界快照」恢复这份快照。")));
   layout->addWidget(label(tr("模组、脚本和数据包可能执行代码。请确认文件来源可信。")));
   auto *buttons = new QDialogButtonBox(QDialogButtonBox::Cancel);
-  auto *apply = buttons->addButton(plan.createsTarget() ? tr("确认创建") : tr("确认恢复"),
-                                   QDialogButtonBox::AcceptRole);
+  QString action;
+  if (!plan.world().isEmpty())
+    action = plan.createsTarget() ? tr("创建存档") : tr("替换存档");
+  else if (plan.configurationOnly())
+    action = tr("回滚配置");
+  else
+    action = plan.createsTarget() ? tr("创建实例") : tr("恢复实例");
+  auto *apply = buttons->addButton(action, QDialogButtonBox::AcceptRole);
   apply->setObjectName("lifecycleApply");
   apply->setAutoDefault(false);
   buttons->button(QDialogButtonBox::Cancel)->setText(tr("取消"));
@@ -615,8 +632,8 @@ void InstanceLifecycleDialog::confirm(const Preview &plan) {
         published = plan.instance();
         completion = result->isEmpty() ? tr("已创建实例 %1。").arg(published)
                      : plan.configurationOnly()
-                         ? tr("已回滚 %1 的配置。可从“配置版本历史”撤销。").arg(published)
-                         : tr("已恢复 %1。可从“全量与存档快照”撤销。").arg(published);
+                         ? tr("已回滚「%1」的配置。如需撤销，请在「配置时间线」恢复回滚前的修订版。").arg(published)
+                         : tr("已恢复「%1」。如需撤销，请在「实例与世界快照」恢复操作前的快照。").arg(published);
         accept();
       });
 }

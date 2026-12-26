@@ -288,7 +288,7 @@ void CurseForgeSource::request(const QString &path, const QUrlQuery &params,
   if (requests.isEmpty()) {
     if (!available())
       return done(error(Code::AccessDenied, QCoreApplication::translate("ModSource",
-          "请在「设置 → 镜像源 → CurseForge」输入获授权的 API Key 或启用镜像。")));
+          "请在「设置 → 镜像源 → CurseForge」输入获授权的 API 密钥（API Key），或启用镜像。")));
     return done(error(Code::Network, QCoreApplication::translate("ModSource", "没有可用的 CurseForge 来源，请检查镜像源设置。")));
   }
   send(network, requests,
@@ -297,7 +297,7 @@ void CurseForgeSource::request(const QString &path, const QUrlQuery &params,
         if (status == 401 || status == 403)
           return done(error(
               Code::AccessDenied,
-              QCoreApplication::translate("ModSource", "CurseForge 拒绝访问。请检查 API Key 的授权及项目分发限制。")));
+              QCoreApplication::translate("ModSource", "CurseForge 拒绝访问。请检查 API 密钥的权限和项目的分发限制。")));
         if (status == 429)
           return done(error(Code::RateLimited,
                             QCoreApplication::translate("ModSource", "CurseForge 请求过于频繁，请稍后重试。")));
@@ -510,7 +510,7 @@ CurseForgeSource::pinnedFiles(QList<ModRef> refs) {
                       return finish(
                           promise,
                           error(Code::NotFound,
-                                QCoreApplication::translate("ModSource", "CurseForge 项目不可用或限制分发：") + modId));
+                                QCoreApplication::translate("ModSource", "CurseForge 项目不可用或限制分发：%1").arg(modId)));
                     const auto summary = items.value(modId);
                     auto entry = release(obj, summary);
                     if (!entry)

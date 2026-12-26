@@ -1,6 +1,7 @@
 #include "Agent/Agent.hpp"
 #include "Agent/Stream.hpp"
 #include "Gui/ChatPage.hpp"
+#include "Gui/AssistantTranscript.hpp"
 #include "Gui/MainWindow.hpp"
 #include "Gui/SettingsPage.hpp"
 #include "Gui/TabManager.hpp"
@@ -541,7 +542,7 @@ data: {"candidates":[{"content":{"parts":[{"text":"案"}]},"finishReason":"STOP"
     ChatPage page(settings);
     page.show();
     auto *input = page.findChild<QPlainTextEdit *>();
-    auto *output = page.findChild<QTextEdit *>();
+    auto *output = page.findChild<AssistantTranscript *>();
     auto *choose = page.findChild<QPushButton *>("chooseModel");
     auto *send = page.findChild<QPushButton *>("send");
     QVERIFY(input && output && choose && send);
@@ -632,7 +633,7 @@ data: {"candidates":[{"content":{"parts":[{"text":"案"}]},"finishReason":"STOP"
     bar->setCurrentIndex(1);
     QTRY_VERIFY(page->isVisible());
     auto *input = page->findChild<QPlainTextEdit *>();
-    auto *messages = page->findChild<QTextEdit *>();
+    auto *messages = page->findChild<AssistantTranscript *>();
     auto *button = page->findChild<QPushButton *>("send");
     auto *model = page->findChild<QPushButton *>("chooseModel");
     QVERIFY(input && messages && button && model);

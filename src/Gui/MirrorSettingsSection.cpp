@@ -153,10 +153,10 @@ MirrorSettingsSection::MirrorSettingsSection(std::shared_ptr<Preferences> prefs,
   column->addWidget(scope);
   column->addWidget(label(
       this,
-      tr("勾选可用源，按从上到下的顺序尝试。更改自动保存，对新请求生效。")));
+      tr("勾选要使用的下载源，再用「上移」和「下移」调整尝试顺序。优先使用最上方的已勾选项，更改自动保存。")));
   sources = new QListWidget(this);
   sources->setObjectName("mirrorPriority");
-  sources->setAccessibleName(tr("源优先级"));
+  sources->setAccessibleName(tr("下载源优先顺序"));
   sources->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
   column->addWidget(sources);
   auto *actions = new QHBoxLayout;
@@ -217,21 +217,21 @@ void MirrorSettingsSection::showService(int row) {
     description = tr("Minecraft 官方依赖库");
     break;
   case Platform::Forge:
-    description = tr("Forge 安装器与 Maven 依赖，版本列表仍从官方获取");
+    description = tr("Forge 安装包和依赖，版本列表来自官网");
     break;
   case Platform::NeoForge:
-    description = tr("NeoForge 版本列表、安装器与 Maven 依赖");
+    description = tr("NeoForge 版本列表、安装包和依赖");
     break;
   case Platform::Fabric:
   case Platform::Quilt:
     description =
-        tr("%1 版本列表、加载器配置与 Maven 依赖").arg(tabs->tabText(index));
+        tr("%1 版本列表、加载器和依赖").arg(tabs->tabText(index));
     break;
   case Platform::Modrinth:
     description = tr("Modrinth 查询、图标与文件下载");
     break;
   case Platform::CurseForge:
-    description = tr("CurseForge 查询与 edge.forgecdn.net 文件下载");
+    description = tr("CurseForge 搜索和下载");
     break;
   }
   scope->setText(description);
@@ -258,9 +258,8 @@ void MirrorSettingsSection::showService(int row) {
   sources->setCurrentRow(row);
   notice->setText(
       platform == Platform::CurseForge
-          ? tr("官方查询需要 API Key，未设置时自动跳过。MCIM "
-               "无需密钥。其他文件域名保持原样。")
-          : tr("镜像由第三方提供，内容可能延迟。请只启用可信的源。"));
+          ? tr("查询 CurseForge 官方源需要 API 密钥。使用 MCIM 无需密钥。")
+          : tr("请只启用可信的镜像源。"));
   refreshAvailability();
 }
 
@@ -291,7 +290,7 @@ void MirrorSettingsSection::saveOrder() {
       !preferences->save(index, entry)) {
     showService(selected);
     notice->setText(entry.enabled.isEmpty()
-                        ? tr("请至少启用一个源。")
+                        ? tr("请至少勾选一个下载源。")
                         : tr("保存失败，已恢复上次保存的顺序和启用状态。"));
     return;
   }
@@ -301,7 +300,7 @@ void MirrorSettingsSection::saveOrder() {
 
 void MirrorSettingsSection::addKeyForm(QVBoxLayout *column) {
   auto *keyHeading = new QHBoxLayout;
-  auto *keyLabel = label(keyForm, tr("CurseForge API Key"), true);
+  auto *keyLabel = label(keyForm, tr("CurseForge API 密钥"), true);
   keyHeading->addWidget(keyLabel, 1);
   clearKey = new QPushButton(tr("清除密钥"), keyForm);
   clearKey->setObjectName("downloadsClearKey");
@@ -370,16 +369,16 @@ void MirrorSettingsSection::refreshAvailability() {
                                           : tr("输入本次运行的密钥"));
   Error error = keyError;
   if (keyConflict) {
-    keyStatus->setText(tr("会话密钥已在其他位置更改。请放弃输入后重新填写。"));
+    keyStatus->setText(tr("本次使用的密钥已在其他位置更改。请点击「放弃输入」后重新填写。"));
     error = Error::Save;
   } else if (keyError == Error::Validation) {
     keyStatus->setText(
-        tr("密钥须为 1–1024 个可见 ASCII 字符，不能包含空格或换行。"));
+        tr("密钥长度应为 1–1024 个字符，只能包含英文字母、数字和半角标点符号，不能有空格或换行。"));
   } else if (keyError == Error::Save) {
     keyStatus->setText(tr("清除密钥失败，请重试。"));
   } else if (dirty) {
-    keyStatus->setText(configured ? tr("提交后将替换本次运行的密钥。")
-                                  : tr("尚未使用输入的密钥。"));
+    keyStatus->setText(configured ? tr("点击「仅本次使用」将替换当前密钥。退出启动器后不保留密钥。")
+                                  : tr("点击「仅本次使用」后，输入的密钥才会生效。"));
   } else {
     keyStatus->setText(configured ? tr("本次运行已设置密钥。")
                                   : tr("本次运行未设置密钥。"));

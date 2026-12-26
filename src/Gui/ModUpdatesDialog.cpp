@@ -57,7 +57,7 @@ ModUpdatesDialog::ModUpdatesDialog(DownloadManager &downloads, Target current,
   channel = new QComboBox(this);
   channel->setObjectName("updateChannel");
   channel->setAccessibleName(tr("发布渠道"));
-  channel->addItems({tr("仅稳定版"), tr("含 Beta"), tr("含 Beta 和 Alpha")});
+  channel->addItems({tr("仅稳定版"), tr("稳定版和 Beta 版"), tr("稳定版、Beta 版和 Alpha 版")});
   source = new QComboBox(this);
   source->setObjectName("updateSource");
   source->setAccessibleName(tr("更新来源"));
@@ -76,7 +76,7 @@ ModUpdatesDialog::ModUpdatesDialog(DownloadManager &downloads, Target current,
   hint->setTextFormat(Qt::PlainText);
   hint->setWordWrap(true);
   layout->addWidget(hint);
-  optionalFiles = new QCheckBox(tr("包含清单中全部可选文件"), this);
+  optionalFiles = new QCheckBox(tr("一并安装清单中的所有可选文件"), this);
   optionalFiles->setObjectName("updateIncludeOptional");
   layout->addWidget(optionalFiles);
   table = new QTreeWidget(this);
@@ -90,7 +90,7 @@ ModUpdatesDialog::ModUpdatesDialog(DownloadManager &downloads, Target current,
   layout->addWidget(table, 3);
   auto *tools = new QHBoxLayout;
   all = button(tr("全选"), "selectAllUpdates");
-  none = button(tr("清空"), "clearUpdates");
+  none = button(tr("取消全选"), "clearUpdates");
   previewButton = button(tr("预览变更"), "previewUpdates");
   tools->addWidget(all);
   tools->addWidget(none);
@@ -98,7 +98,7 @@ ModUpdatesDialog::ModUpdatesDialog(DownloadManager &downloads, Target current,
   tools->addWidget(previewButton);
   layout->addLayout(tools);
   changes = new QPlainTextEdit(this);
-  changes->setPlaceholderText(tr("预览后，可在这里核对文件变更和依赖。"));
+  changes->setPlaceholderText(tr("选择更新并点击「预览变更」，在这里核对将新增、替换或移除的文件。"));
   changes->setObjectName("updateChanges");
   changes->setReadOnly(true);
   layout->addWidget(changes, 3);
@@ -175,7 +175,7 @@ void ModUpdatesDialog::reject() {
   if (busy) {
     cancelled->store(true);
     if (applying) {
-      status->setText(tr("已请求取消。正在等待当前文件校验或实例发布结束…"));
+      status->setText(tr("正在取消，请等待文件检查或保存完成…"));
       return;
     }
   }
@@ -196,7 +196,7 @@ bool ModUpdatesDialog::ensureSource() {
   if (!isCurse() || CurseForgeSource::available()) return true;
   configureCurseForge(this);
   if (CurseForgeSource::available()) return true;
-  status->setText(tr("未配置 CurseForge，未发送请求。"));
+  status->setText(tr("尚未设置 CurseForge API 密钥，本次未连接 CurseForge。"));
   return false;
 }
 
@@ -218,38 +218,37 @@ void ModUpdatesDialog::reset() {
   checkButton->setVisible(!localOnly);
   migrate->setVisible(action == Pack && migrationEnabled);
   localButton->setVisible(action == Pack && !current.versionAsInstance);
-  localButton->setText(recorded ? tr("选择新版文件…") : tr("关联原整合包…"));
+  localButton->setText(recorded ? tr("选择新版整合包…") : tr("关联原整合包…"));
   checkButton->setText(action == Undo ? tr("预览撤销") : tr("检查更新"));
   applyButton->setText(action == Undo ? tr("确认撤销") : tr("应用更新"));
   for (QWidget *w : QList<QWidget *>{table, all, none, previewButton})
     w->setVisible(action != Undo && !localOnly);
   if (action == Mods)
-    hint->setText(tr("检查时向 %1 查询有来源记录的已启用模组及其依赖。"
-                     "未记录来源和已禁用的模组不会自动更新。").arg(source->currentText()));
+    hint->setText(tr("仅检查已启用且来源为 %1 的模组和前置。").arg(source->currentText()));
   else if (localOnly)
     hint->setText(current.versionAsInstance
-        ? tr("原位更新要求独立实例。可使用跨版本迁移创建副本。")
-        : tr("选择可信的 CurseForge ZIP 或 manifest.json。按项目和文件编号核对分发权限。"
-             "更换游戏或加载器版本请使用跨版本迁移。"));
+        ? tr("版本绑定实例无法直接更新整合包。可在「跨版本迁移」中创建独立副本。")
+        : tr("请选择可信的 CurseForge ZIP 或 manifest.json 文件。"
+             "启动器会向 CurseForge 核对文件分发权限。如需更换游戏或加载器版本，"
+             "请使用「跨版本迁移」。"));
   else if (action == Undo)
     hint->setText(
-        tr("只撤销当前实例的上一次更新。先核对文件和版本，不访问网络。"));
+        tr("仅撤销当前实例的上一次更新。请核对下方将还原的文件，撤销后无法重做。"));
   else {
     const auto scope =
-        action == Packs ? tr("此目录内各独立实例") : tr("当前实例");
+        action == Packs ? tr("此游戏目录下各独立实例") : tr("当前实例");
     hint->setText(
-        tr("点击检查更新会向已启用的 Modrinth 源发送%1的原始整合包 "
-           "SHA-512。预览需要下载新版 .mrpack。每个实例分别发布和撤销。")
+        tr("检查更新时，会将%1所用整合包的 SHA-512 校验值发送给 Modrinth。预览时会下载新版 .mrpack 文件。")
             .arg(scope));
     if (action == Pack && !recorded)
       changes->setPlainText(
-          tr("未找到来源记录。可选择当前版本的原始 .mrpack，核对文件后关联。"));
+          tr("未找到整合包来源。请点击「关联原整合包」，选择当前版本的原始 .mrpack 文件并核对。"));
   }
   setBusy(false);
   if (action == Undo)
     check();
   else
-    status->setText(localOnly ? tr("选择本地清单后预览变更。")
+    status->setText(localOnly ? tr("选择本地整合包或清单文件，预览将要变动的文件。")
                               : tr("选择范围和渠道后点击「检查更新」。"));
 }
 
@@ -297,7 +296,7 @@ void ModUpdatesDialog::invalidate() {
     return;
   refreshSelection();
   changes->setPlainText(messages.join('\n'));
-  status->setText(tr("选择已改变，请重新预览。"));
+  status->setText(tr("选择已更改，请重新预览变更。"));
 }
 
 void ModUpdatesDialog::check() {
@@ -321,7 +320,7 @@ void ModUpdatesDialog::check() {
     return;
   }
   const bool curse = isCurse();
-  status->setText(tr("正在检查 %1 发布版本…").arg(curse ? "CurseForge" : "Modrinth"));
+  status->setText(tr("正在向 %1 查询可用版本…").arg(curse ? "CurseForge" : "Modrinth"));
   if (action == Mods) {
     (void)QtConcurrent::run([t = current, scope, flag = cancelled, curse] {
       return checkSourceMods(t, curse ? curseForge(flag) : modrinth(flag), scope);
@@ -393,10 +392,10 @@ void ModUpdatesDialog::showRows(QList<Row> result, QStringList notes) {
                       .arg(rows.size())
                       .arg(count)
                       .arg(catalog && !catalog->errors.isEmpty()
-                               ? tr("存在未能核对的项目，请查看详情。")
-                           : count ? tr("勾选后预览变更。")
+                               ? tr("部分项目无法核实，请查看上方详情。")
+                           : count ? tr("请勾选要更新的项目，再点击「预览变更」。")
                            : catalog && !rows.isEmpty()
-                               ? tr("可以单独检查已安装版本的依赖。")
+                               ? tr("不勾选更新时，可点击「检查依赖」查找已安装版本缺少的前置。")
                                : QString{}));
   setBusy(false);
 }
@@ -448,7 +447,7 @@ void ModUpdatesDialog::buildPreview() {
   setBusy(true);
   changes->clear();
   if (catalog) {
-    status->setText(tr("正在检查所选版本与所有保留模组的依赖…"));
+    status->setText(tr("正在检查新版模组和保留的模组所需的前置…"));
     (void)QtConcurrent::run([value = *catalog, pick, flag = cancelled, curse = isCurse()] {
       return planSourceMods(value, pick, curse ? curseForge(flag) : modrinth(flag));
     }).then(this, [this](SourcePlan value) {
@@ -494,23 +493,23 @@ void ModUpdatesDialog::displayPlans() {
   if (applyButton->isEnabled())
     status->setText(
         mode->currentIndex() == Undo
-            ? tr("确认后恢复原文件。")
-            : tr("仅应用可信来源。确认后会替换上次撤销记录，建议先备份存档。"));
+            ? tr("确认撤销后会还原列出的文件，无法重做本次更新。")
+            : tr("请先备份存档，并确认文件来源可信。应用后只能撤销本次更新。"));
   else
-    status->setText(tr("没有可执行的变更，或预览中存在冲突。"));
+    status->setText(tr("无需更改文件，或存在尚未解决的冲突。请查看上方预览。"));
 }
 
 void ModUpdatesDialog::applyNext() {
   if (plans.isEmpty() || cancelled->load()) {
     if (!plans.isEmpty())
-      messages << tr("其余实例未执行。");
+      messages << tr("其余实例未作更改。");
     plans.clear();
     rows.clear();
     table->clear();
     catalog.reset();
     applying = false;
     recorded = QFileInfo::exists(current.instance.filePath("zml/modpack.json"));
-    localButton->setText(recorded ? tr("选择新版文件…") : tr("关联原整合包…"));
+    localButton->setText(recorded ? tr("选择新版整合包…") : tr("关联原整合包…"));
     applyButton->setText(mode->currentIndex() == Undo ? tr("确认撤销")
                                                       : tr("应用更新"));
     changes->setPlainText(messages.join('\n'));

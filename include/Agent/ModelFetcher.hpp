@@ -27,6 +27,7 @@ public:
                                  QString *nextPageToken = nullptr);
 
 signals:
+  // 成功解析的空目录也发 fetched。无法获取或识别目录时只发 failed。
   void fetched(const QStringList &models);
   void tokenRefreshed(const zml::agent::Model &updated);
   void failed(const QString &reason);

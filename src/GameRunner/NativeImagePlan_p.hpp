@@ -17,6 +17,8 @@ struct NativeImagePlan {
     QDir cache;
     QString program;
     QString compiler;
+    QStringList compilerOptions;
+    QStringList moduleOptions; // 仅保留 FML 13 已知的模块参数，参与镜像指纹。
     QString buildReason;
     QString mainClass;
     QString version;

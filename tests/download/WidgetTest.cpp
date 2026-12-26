@@ -72,6 +72,9 @@ private slots:
     auto *progress =
         center.findChild<QProgressBar *>("downloadOverallProgress");
     QCOMPARE(progress->value(), 750);
+    auto *summary = center.findChild<QLabel *>("downloadSummary");
+    QVERIFY(summary);
+    QCOMPARE(summary->text(), QStringLiteral("下载中 1"));
     auto b = manager.downloadFor(Category::Mod, {"https://cdn.test/a.jar"},
                                  dir.path(), "a.jar");
     manager.updateTask(b, State::Active, 70, 0, {}, 12);

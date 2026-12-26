@@ -6,12 +6,11 @@
 namespace zml::agent {
 
 bool AssistantConfig::requiresKey() const {
-  return model.protocol == Protocol::ChatGpt ||
-         model.baseUrl.host() == Model::defaultBaseUrl(model.protocol).host();
+  return model.capabilities().requiresKey;
 }
 
 RunOptions AssistantConfig::options() const {
-  return {.timeoutMs = timeoutSeconds * 1000, .stream = stream};
+  return limits.options(stream, timeoutSeconds);
 }
 
 std::expected<void, QString> AssistantConfig::validate() const {
@@ -23,14 +22,15 @@ std::expected<void, QString> AssistantConfig::validate() const {
                                : QCoreApplication::translate("Agent", "此服务需要 API 密钥。"));
   if (timeoutSeconds < 1 || timeoutSeconds > maxTimeoutSeconds)
     return std::unexpected(QCoreApplication::translate("Agent", "请求超时必须在 1 到 600 秒之间。"));
-  return {};
+  return limits.validate();
 }
 
-struct AssistantSettings::Record {
+struct AssistantSettings::Record : ProviderOptions {
   QUuid uuid;
   QString protocol, baseUrl, modelId, keyRef, apiKey;
   bool stream = true;
   int timeoutSeconds = 60;
+  int toolMode = int(ToolMode::Named);
 
   static void configureConfig(ArrayConfigManager<Record> &config) {
     config.setKeychainNamespace("ZMinecraftLauncher", "assistant");
@@ -41,6 +41,10 @@ struct AssistantSettings::Record {
     config.bind("modelId", &Record::modelId);
     config.bind("stream", &Record::stream);
     config.bind("timeoutSeconds", &Record::timeoutSeconds);
+    config.bind("contextWindow", &Record::window);
+    config.bind("outputReserve", &Record::reserve);
+    config.bind("maxToolRounds", &Record::maxToolRounds);
+    config.bind("toolMode", &Record::toolMode);
     config.bind("keyRef", &Record::keyRef);
     config.bindKeychain("apiKey", &Record::apiKey, [](const Record &item) {
       if (item.keyRef == "none" || QUuid(item.keyRef).isNull())
@@ -55,14 +59,11 @@ struct AssistantSettings::Record {
   }
 
   std::optional<AssistantConfig> decode() const {
-    if ((protocol != "responses" && protocol != "gemini" &&
-         protocol != "chatgpt") ||
-        (keyRef != "none" && QUuid(keyRef).isNull()))
+    const auto proto = parseProtocol(protocol);
+    if (!proto || !validate() || (keyRef != "none" && QUuid(keyRef).isNull()))
       return {};
-    const auto proto = protocol == "gemini"    ? Protocol::Gemini
-                       : protocol == "chatgpt" ? Protocol::ChatGpt
-                                               : Protocol::Responses;
-    Model model{proto, QUrl(baseUrl, QUrl::StrictMode), modelId, {}};
+    Model model{*proto, QUrl(baseUrl, QUrl::StrictMode), modelId, {}};
+    model.toolMode = ToolMode(toolMode);
     if (proto == Protocol::ChatGpt) {
       if (!apiKey.isEmpty()) {
         const auto doc = QJsonDocument::fromJson(apiKey.toUtf8());
@@ -84,7 +85,7 @@ struct AssistantSettings::Record {
         timeoutSeconds > AssistantConfig::maxTimeoutSeconds)
       return {};
     model.baseUrl = model.normalizedBaseUrl();
-    return AssistantConfig{std::move(model), stream, timeoutSeconds};
+    return AssistantConfig{std::move(model), stream, timeoutSeconds, *this};
   }
 };
 
@@ -95,6 +96,13 @@ AssistantSettings::AssistantSettings(const QDir &directory, QObject *parent)
 AssistantSettings::~AssistantSettings() = default;
 
 bool AssistantSettings::hasSavedConfig() const { return !stored.isEmpty(); }
+
+QList<AssistantSettings::Profile> AssistantSettings::profiles() const {
+  QList<Profile> out;
+  for (const auto &item : stored)
+    out.append({item.uuid, item.protocol, item.modelId, item.baseUrl});
+  return out;
+}
 
 bool AssistantSettings::missingKey() const {
   return !sessionOnly && hasSavedConfig() && active.model.apiKey.isEmpty() &&
@@ -111,7 +119,10 @@ void AssistantSettings::setState(State next) {
 }
 
 void AssistantSettings::activate(AssistantConfig config, bool temporary) {
-  const bool changed = active.model != config.model;
+  const auto id = temporary || stored.isEmpty() ? QUuid{} : stored.first().uuid;
+  // 会话绑定包含配置 ID。转为临时配置时 ID 也发生变化，即使模型和密钥相同。
+  const bool changed = active.model != config.model || profileId != id;
+  profileId = id;
   active = std::move(config);
   sessionOnly = temporary;
   if (changed)
@@ -134,9 +145,17 @@ void AssistantSettings::reload() {
     if (!ok) {
       error = tr(
           "无法读取助手配置。请检查 assistant.json 和系统钥匙串，然后重试。");
-    } else if (staging.size() > 1 ||
-               (!staging.isEmpty() && !(loaded = staging.first().decode()))) {
-      error = tr("assistant.json 中的模型配置无效，请修正文件后重试。");
+    } else {
+      // 首项为当前配置。旧版单条数组直接兼容。损坏条目不静默丢弃。
+      for (const auto &item : std::as_const(staging)) {
+        auto decoded = item.decode();
+        if (!decoded) {
+          error = tr("assistant.json 中的模型配置无效，请修正文件后重试。");
+          break;
+        }
+        if (!loaded)
+          loaded = std::move(decoded);
+      }
     }
     if (!error.isEmpty()) {
       staging.clear();
@@ -155,7 +174,44 @@ void AssistantSettings::reload() {
   });
 }
 
+bool AssistantSettings::selectProfile(const QUuid &id) {
+  if (phase != State::Ready || id.isNull() || profileId == id)
+    return false;
+  for (qsizetype i = 0; i < stored.size(); ++i) {
+    if (stored.at(i).uuid != id)
+      continue;
+    auto next = stored.at(i).decode();
+    if (!next)
+      return false;
+    staging = stored;
+    staging.move(i, 0);
+    commit(std::move(*next));
+    return true;
+  }
+  return false;
+}
+
+bool AssistantSettings::removeCurrentProfile() {
+  if (phase != State::Ready || sessionOnly || stored.size() < 2)
+    return false;
+  auto next = stored.at(1).decode();
+  if (!next)
+    return false;
+  staging = stored.mid(1);
+  commit(std::move(*next));
+  return true;
+}
+
 bool AssistantSettings::apply(AssistantConfig candidate, bool onlyThisSession) {
+  return save(std::move(candidate), onlyThisSession, false);
+}
+
+bool AssistantSettings::addProfile(AssistantConfig candidate) {
+  return save(std::move(candidate), false, true);
+}
+
+bool AssistantSettings::save(AssistantConfig candidate, bool onlyThisSession,
+                             bool asNew) {
   if (phase != State::Ready && !(onlyThisSession && phase == State::LoadError))
     return false;
   auto &model = candidate.model;
@@ -170,7 +226,7 @@ bool AssistantSettings::apply(AssistantConfig candidate, bool onlyThisSession) {
     emit saveFinished({});
     return true;
   }
-  Record item = stored.value(0);
+  Record item = asNew ? Record{} : stored.value(0);
   if (item.uuid.isNull())
     item.uuid = QUuid::createUuid();
   QString key;
@@ -188,9 +244,7 @@ bool AssistantSettings::apply(AssistantConfig candidate, bool onlyThisSession) {
   } else {
     key = QString::fromUtf8(model.apiKey);
   }
-  const auto protocol = model.protocol == Protocol::Gemini    ? "gemini"
-                        : model.protocol == Protocol::ChatGpt ? "chatgpt"
-                                                              : "responses";
+  const auto protocol = protocolId(model.protocol);
   const auto baseUrl = model.baseUrl.toString(QUrl::FullyEncoded);
   // 换密钥时使用新条目，避免 JSON 提交失败时覆盖原有密钥。
   if (key.isEmpty())
@@ -204,7 +258,13 @@ bool AssistantSettings::apply(AssistantConfig candidate, bool onlyThisSession) {
   item.modelId = model.name;
   item.stream = candidate.stream;
   item.timeoutSeconds = candidate.timeoutSeconds;
-  staging = {std::move(item)};
+  static_cast<ProviderOptions &>(item) = candidate.limits;
+  item.toolMode = int(model.toolMode);
+  staging = stored;
+  if (asNew || staging.isEmpty())
+    staging.prepend(std::move(item));
+  else
+    staging.first() = std::move(item);
   commit(std::move(candidate));
   return true;
 }
@@ -237,6 +297,8 @@ void AssistantSettings::commit(AssistantConfig next) {
         stored = std::move(staging);
         error.clear();
         activate(std::move(next), false);
+        if (missingKey())
+          error = tr("未找到此服务的密钥，请重新填写并保存。");
         setState(State::Ready);
         emit saveFinished(
             ok ? QString{}

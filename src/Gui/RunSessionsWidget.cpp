@@ -27,13 +27,13 @@ using Phase = RunSession::Phase;
 
 QString phaseName(const RunSession &entry) {
     switch (entry.phase()) {
-    case Phase::Queued: return QObject::tr("等待依赖");
+    case Phase::Queued: return QObject::tr("等待安装");
     case Phase::Resolving: return QObject::tr("查询版本");
-    case Phase::Installing: return QObject::tr("补装依赖");
+    case Phase::Installing: return QObject::tr("安装缺失文件");
     case Phase::Preparing: return QObject::tr("准备中");
     case Phase::Running: return entry.processId() ? QObject::tr("运行中") : QObject::tr("启动中");
     case Phase::Stopping: return QObject::tr("正在停止");
-    case Phase::Building: return QObject::tr("原生构建");
+    case Phase::Building: return QObject::tr("编译游戏");
     case Phase::Refreshing: return QObject::tr("刷新登录");
     case Phase::InstallingJava: return QObject::tr("准备 Java");
     case Phase::Idle:
@@ -98,7 +98,7 @@ class ProcessChart final : public QWidget {
 public:
     explicit ProcessChart(bool memory) : memory(memory) {
         setMinimumHeight(84);
-        setAccessibleName(memory ? tr("最近一分钟的进程驻留内存") : tr("最近一分钟的进程 CPU 使用率"));
+        setAccessibleName(memory ? tr("最近一分钟的物理内存占用") : tr("最近一分钟的进程 CPU 使用率"));
     }
 
     void append(qint64 ms, double value) {
@@ -125,7 +125,7 @@ protected:
             if (point.value >= 0) valid = true;
         }
         if (!valid) {
-            p.drawText(rect(), Qt::AlignCenter, tr("暂无可用采样"));
+            p.drawText(rect(), Qt::AlignCenter, tr("暂无监控数据"));
             return;
         }
         const auto end = points.constLast().at;
@@ -171,21 +171,21 @@ public:
             return value;
         };
         cpu = title("sessionCpu");
-        cpu->setText(tr("进程 CPU 使用率"));
+        cpu->setText(tr("CPU 使用率"));
+        cpu->setToolTip(tr("一个 CPU 核心满载时显示 100%。"));
         layout->addWidget(cpuHistory = new ProcessChart(false), 1);
         rss = title("sessionResidentMemory");
-        rss->setText(tr("进程驻留内存"));
+        rss->setText(tr("内存占用"));
         layout->addWidget(memoryHistory = new ProcessChart(true), 1);
-        auto *note = new QLabel(tr("每秒采样一次，单个核心满载为 100%。进程结束后保留最后的数据。"
-                                   "查看 JVM 堆和线程快照需使用「JNI 独立宿主」。"), this);
+        auto *note = new QLabel(tr("要查看 Java 堆内存，请在「启动设置」中选择「ZML Host」、关闭 GraalVM 后重新启动游戏。"), this);
         note->setWordWrap(true);
         layout->addWidget(note);
     }
 
     void append(qint64 ms, double percent, qint64 resident) {
-        cpu->setText(tr("进程 CPU 使用率   %1").arg(percent < 0 ? QStringLiteral("—")
+        cpu->setText(tr("CPU 使用率   %1").arg(percent < 0 ? QStringLiteral("—")
                          : tr("%1%").arg(percent, 0, 'f', 1)));
-        rss->setText(tr("进程驻留内存   %1").arg(resident < 0 ? QStringLiteral("—")
+        rss->setText(tr("内存占用   %1").arg(resident < 0 ? QStringLiteral("—")
                          : locale().formattedDataSize(resident, 1)));
         cpuHistory->append(ms, percent);
         memoryHistory->append(ms, double(resident));
@@ -207,7 +207,7 @@ RunSessionsWidget::RunSessionsWidget(RunSessionManager &source, QWidget *parent)
     row->addWidget(count);
     selector = new QComboBox(this);
     selector->setObjectName("runSessionSelector");
-    selector->setAccessibleName(tr("选择要查看的运行会话"));
+    selector->setAccessibleName(tr("选择要查看日志和运行数据的游戏"));
     selector->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
     selector->setMinimumContentsLength(12);
     row->addWidget(selector, 1);
@@ -314,13 +314,13 @@ void RunSessionsWidget::select(RunSession *entry) {
 }
 
 void RunSessionsWidget::updateRows() {
-    count->setText(tr("活动会话 %1").arg(manager.activeCount()));
+    count->setText(tr("启动或运行中 %1").arg(manager.activeCount()));
     QHash<QString, int> duplicates;
     for (const auto *entry : manager.sessions()) ++duplicates[entry->name()];
     for (int i = 0; i < selector->count(); ++i) {
         const auto *entry = manager.find(selector->itemData(i).toUuid());
         if (!entry) continue;
-        auto mode = entry->mode() == "jni" ? tr("JNI 独立宿主") : tr("独立 JVM");
+        auto mode = entry->mode() == "jni" ? tr("ZML Host") : tr("标准启动");
         if (entry->usesGraalVM()) mode = tr("GraalVM");
         const auto path = QDir::toNativeSeparators(entry->instancePath());
         auto title = tr("%1  ·  %2  ·  %3").arg(entry->name(), phaseName(*entry), mode);
@@ -336,7 +336,7 @@ void RunSessionsWidget::display() {
     const auto view = pages.value(entry);
     logs->setCurrentWidget(view.logs);
     monitors->setCurrentWidget(view.monitor);
-    selector->setToolTip(tr("日志与监控会话：%1\n左侧启动目标保持不变。")
+    selector->setToolTip(tr("正在查看「%1」的日志和运行数据。切换查看对象不会影响左侧选中的实例。")
                          .arg(QDir::toNativeSeparators(entry->instancePath()).toHtmlEscaped()));
     updateDetails();
 }
@@ -368,19 +368,22 @@ void RunSessionsWidget::updateDetails() {
     auto *entry = manager.find(selector->currentData().toUuid());
     if (!entry) return;
     const bool running = entry->phase() == Phase::Running && entry->processId();
-    action->setText(!entry->active() ? tr("移除记录") : running ? tr("停止此会话") : tr("取消任务"));
+    action->setText(!entry->active() ? tr("移除运行记录") : running ? tr("停止此游戏")
+        : entry->phase() == Phase::Building ? tr("取消编译") : entry->stopped() ? tr("正在停止") : tr("取消启动"));
     action->setEnabled(entry->phase() != Phase::Stopping);
-    action->setToolTip(entry->active() ? tr("只影响上方选中的会话") : tr("仅清除这条会话记录和内存中的日志"));
+    action->setToolTip(!entry->active() ? tr("移除此记录和窗口中的日志，保留磁盘上的日志文件。")
+        : entry->phase() == Phase::Installing ? tr("取消本次启动，已开始的安装任务会继续运行。")
+        : tr("只影响此处选择的游戏"));
     QStringList parts;
     if (entry->processId()) {
         const auto ms = entry->elapsedMs();
         const auto seconds = ms / 1000;
-        parts << tr("PID %1").arg(entry->processId())
-              << tr("%1:%2:%3").arg(seconds / 3600, 2, 10, QChar('0'))
+        parts << tr("进程 ID %1").arg(entry->processId())
+              << tr("运行时长 %1:%2:%3").arg(seconds / 3600, 2, 10, QChar('0'))
                      .arg(seconds / 60 % 60, 2, 10, QChar('0')).arg(seconds % 60, 2, 10, QChar('0'));
         if (running) {
             const auto view = pages.value(entry);
-            if (view.resident >= 0) parts << tr("驻留内存 %1").arg(locale().formattedDataSize(view.resident, 1));
+            if (view.resident >= 0) parts << tr("物理内存 %1").arg(locale().formattedDataSize(view.resident, 1));
             if (view.percent >= 0) parts << tr("CPU %1%").arg(view.percent, 0, 'f', 1);
         }
     }
@@ -400,11 +403,13 @@ void RunSessionsWidget::confirmStop(RunSession *entry) {
         return;
     }
     auto *question = new QMessageBox(QMessageBox::Warning, tr("停止游戏"),
-        tr("停止「%1」？未保存的进度可能丢失。\n%2\n其他会话会继续运行。")
+        tr("停止「%1」？未保存的进度可能丢失。\n%2\n其他游戏会继续运行。")
             .arg(entry->name(), QDir::toNativeSeparators(entry->instancePath())),
         QMessageBox::Yes | QMessageBox::Cancel, this);
     question->setTextFormat(Qt::PlainText);
     question->setObjectName("confirmStopSession");
+    question->button(QMessageBox::Yes)->setText(tr("停止游戏"));
+    question->button(QMessageBox::Cancel)->setText(tr("继续游戏"));
     question->setAttribute(Qt::WA_DeleteOnClose);
     question->setDefaultButton(QMessageBox::Cancel);
     connect(question, &QDialog::finished, this, [this, id](int result) {

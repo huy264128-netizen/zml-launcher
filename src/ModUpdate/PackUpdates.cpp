@@ -22,8 +22,7 @@ Result<void> validate(const QJsonObject &object) {
     const auto path = it.key();
     if (!safeRelative(path) || seen.contains(path.toCaseFolded()) ||
         !readDescription(it.value().toObject()))
-      return std::unexpected(QCoreApplication::translate("ModUpdate", "整合包文件清单无效或路径重复：") +
-                             path);
+      return std::unexpected(QCoreApplication::translate("ModUpdate", "整合包文件清单无效或路径重复：%1").arg(path));
     seen.insert(path.toCaseFolded());
   }
   return {};
@@ -71,7 +70,7 @@ Result<QJsonObject> readManifest(const Target &target) {
     return object;
   if (object->value("source") != "modrinth")
     return std::unexpected(
-        QCoreApplication::translate("ModUpdate", "此整合包来自其他来源，目前仅能更新 Modrinth 整合包。"));
+        QCoreApplication::translate("ModUpdate", "此整合包来自其他平台，无法通过 Modrinth 检查更新。"));
   if (auto valid = validate(*object); !valid)
     return std::unexpected(valid.error());
   return object;
@@ -87,14 +86,14 @@ Result<Candidate> checkPack(const Target &target, const Source &source,
   if (!manifest)
     return std::unexpected(manifest.error());
   if (source.id != manifest->value("source").toString() || !source.archive)
-    return std::unexpected(QCoreApplication::translate("ModUpdate", "该来源不支持按整合包摘要查询。"));
+    return std::unexpected(QCoreApplication::translate("ModUpdate", "此来源不支持通过文件校验值查找整合包。"));
   const auto sha512 = manifest->value("archiveSha512").toString();
   const auto ref = source.archive(sha512);
   if (!ref)
     return std::unexpected(ref.error());
   if (ref->projectId.isEmpty() || ref->releaseId.isEmpty())
     return std::unexpected(
-        QCoreApplication::translate("ModUpdate", "来源未返回原始整合包的项目和发布 ID。"));
+        QCoreApplication::translate("ModUpdate", "来源未返回原整合包的项目和版本编号。"));
   auto result = candidates(target, source, *ref, channel, true);
   if (!result)
     return result;
@@ -159,13 +158,13 @@ Plan planPack(const Target &target, const QString &archive, bool associate,
                        QCoreApplication::translate("ModUpdate", "（仅记录来源与文件清单）");
   else {
     plan->notes << QCoreApplication::translate("ModUpdate", "整合包 · ") + packName(old) + " → " + packName(now);
-    plan->notes << QCoreApplication::translate("ModUpdate", "原依赖 · ") + dependencies(old["dependencies"].toObject());
+    plan->notes << QCoreApplication::translate("ModUpdate", "当前游戏版本和加载器 · ") + dependencies(old["dependencies"].toObject());
     if (now["archiveSha512"] == old["archiveSha512"])
       return fail(QCoreApplication::translate("ModUpdate", "当前已是该整合包版本。"));
     if (!expectedArchive && old["name"] != now["name"])
       return fail(QCoreApplication::translate("ModUpdate", "本地整合包名称不同，请用原项目的版本或导入为新实例。"));
   }
-  plan->notes << QCoreApplication::translate("ModUpdate", "目标依赖 · ") + dependencies(now["dependencies"].toObject());
+  plan->notes << QCoreApplication::translate("ModUpdate", "新版要求的游戏版本和加载器 · ") + dependencies(now["dependencies"].toObject());
   auto spec = target.spec;
   spec.managed = false;
   if (spec != pack.spec)
@@ -183,7 +182,7 @@ Plan planPack(const Target &target, const QString &archive, bool associate,
   QSet<QString> seen;
   for (const auto &path : std::as_const(paths)) {
     if (!packPath(path)) {
-      plan->notes << QCoreApplication::translate("ModUpdate", "保留更新范围以外的路径 · ") + path;
+      plan->notes << QCoreApplication::translate("ModUpdate", "不在更新范围内，保留原文件 · ") + path;
       continue;
     }
     if (seen.contains(path.toCaseFolded()) ||
@@ -199,7 +198,7 @@ Plan planPack(const Target &target, const QString &archive, bool associate,
       const auto expected = readDescription(newFile);
       const auto actual = fingerprint(dest, &*expected);
       if (!actual)
-        plan->errors << QCoreApplication::translate("ModUpdate", "原包与当前实例不一致 · ") + path;
+        plan->errors << QCoreApplication::translate("ModUpdate", "原整合包的文件与当前实例不一致 · ") + path;
       else
         plan->guards.insert(path, *actual);
       continue;
@@ -221,7 +220,7 @@ Plan planPack(const Target &target, const QString &archive, bool associate,
       }
       plan->changes[path].before = *actual;
     } else if (occupied(dest)) {
-      plan->errors << QCoreApplication::translate("ModUpdate", "新增路径被本地文件占用 · ") + path;
+      plan->errors << QCoreApplication::translate("ModUpdate", "要添加的文件与本地文件重名 · ") + path;
       continue;
     }
     if (!newFile.isEmpty()) {

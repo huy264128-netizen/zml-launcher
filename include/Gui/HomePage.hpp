@@ -94,6 +94,7 @@ private:
     void updateJavaHint();
     [[nodiscard]] QString effectiveJavaSelection() const;
     void refreshOnlineAccounts(const QUuid &selectUuid = {});
+    [[nodiscard]] QString accountHint() const;
     [[nodiscard]] bool isBusy() const;
     [[nodiscard]] bool navigationBusy() const;
     [[nodiscard]] bool canLaunchSelected() const;
@@ -173,6 +174,7 @@ private:
     QLabel *uuid;
     QLabel *workingDirectory;
     QLabel *backendNote;
+    QLabel *launchHint;
     QLabel *status;
     QLabel *error;
     QPushButton *launch;

@@ -374,7 +374,7 @@ void CloudSettingsSectionTest::cancelAndRefresh() {
   QVERIFY(report);
   QCOMPARE(report->support(Capability::List), Support::Advertised);
   QCOMPARE(features->topLevelItemCount(), 13);
-  QCOMPARE(features->topLevelItem(0)->text(1), "服务声明");
+  QCOMPARE(features->topLevelItem(0)->text(1), "服务商声明支持，尚未验证");
   QCOMPARE(features->topLevelItem(9)->text(1), "不支持");
   const auto checkId = report->checkId;
   f.page.refreshCurrentPage();

@@ -18,13 +18,20 @@ add_library(assistant_fixture STATIC
     ../../src/Gui/MainWindow.cpp ../../src/Gui/TabManager.cpp
     ../../include/Gui/TopBar.hpp ../../src/Gui/TopBar.cpp
     ../../include/Gui/ChatPage.hpp ../../src/Gui/ChatPage.cpp
+    ../../src/Agent/ChatSessions.cpp
+    ../../src/Gui/ChatSessionList.cpp ../../include/Gui/ChatSessionList.hpp
     ../../include/Gui/AssistantCard.hpp ../../src/Gui/AssistantCard.cpp
+    ../../include/Gui/AssistantTranscript.hpp ../../src/Gui/AssistantTranscript.cpp
+    ../../src/Gui/AssistantToolHistory.cpp
+    ../../include/Gui/AssistantApprovalMenu.hpp ../../src/Gui/AssistantApprovalMenu.cpp
     ../../include/Agent/AssistantSettings.hpp ../../src/Agent/AssistantSettings.cpp
     ../../include/Agent/Agent.hpp ../../src/Agent/Agent.cpp
     ../../include/Agent/ChatGptAuth.hpp ../../src/Agent/ChatGptAuth.cpp
     ../../include/Agent/ModelFetcher.hpp ../../src/Agent/ModelFetcher.cpp
     ../../src/Agent/Context.cpp ../../src/Agent/Model.cpp ../../src/Agent/Stream.cpp
     ../../src/Agent/ToolSpec.cpp ../../src/Agent/InstanceTools.cpp
+    ../../src/Agent/InstanceDiagnostics.cpp ../../src/Agent/InstanceCrashEvidence.cpp
+    ../../src/Gui/GameLogParser.cpp
     ../../src/Agent/InstanceAccess.cpp ../../src/Agent/InstanceLogs.cpp
     ../../src/Agent/InstanceModTools.cpp ../../src/Agent/InstanceFiles.cpp
     ../../src/AppContext/AppContext.cpp ../../src/AppContext/ConfigManager.cpp
@@ -49,6 +56,12 @@ if(WIN32)
 else()
     target_sources(assistant_fixture PRIVATE ../../src/File/linux/HardLink.cpp)
 endif()
+target_sources(assistant_fixture PRIVATE
+    ../../src/Agent/ModAssistant.cpp ../../src/Agent/ModAssistantCatalog.cpp
+    ../../src/Agent/ModAssistantImpact.cpp ../../src/Agent/ModAssistantUpdates.cpp
+    ../../src/ModSource/CurseForgeSource.cpp ../../src/File/ResourceZip.cpp
+    ../../src/InstallVersion/PackImport.cpp)
+target_compile_definitions(assistant_fixture PUBLIC ZML_RESOURCE_TESTS)
 target_include_directories(assistant_fixture BEFORE PUBLIC fakes ../../include)
 target_link_libraries(assistant_fixture PUBLIC Qt6::Concurrent Qt6::Network
     Qt6::NetworkAuth Qt6::Widgets LibArchive::LibArchive)
@@ -56,7 +69,21 @@ target_link_libraries(assistant_fixture PUBLIC Qt6::Concurrent Qt6::Network
 add_executable(settings_assistant_test AssistantSettingsSectionTest.cpp
     ../../include/Gui/AssistantSettingsSection.hpp ../../src/Gui/AssistantSettingsSection.cpp)
 target_link_libraries(settings_assistant_test PRIVATE assistant_fixture Qt6::Test)
+add_executable(chat_transcript_test ../assistant-transcript/ChatPageTranscriptTest.cpp)
+target_link_libraries(chat_transcript_test PRIVATE assistant_fixture Qt6::Test)
+add_test(NAME chat_transcript COMMAND chat_transcript_test)
+add_executable(session_page_test ../assistant-sessions/ChatSessionPageTest.cpp)
+target_link_libraries(session_page_test PRIVATE assistant_fixture Qt6::Test)
+add_test(NAME session_page_test COMMAND session_page_test)
+set_tests_properties(chat_transcript session_page_test PROPERTIES TIMEOUT 45
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QPA_PLATFORMTHEME=;QT_STYLE_OVERRIDE=Fusion;QT_IM_MODULE=compose;QT_IM_MODULES=compose")
+
 foreach(scale 1 1.5 2)
+    if(NOT scale STREQUAL "1")
+        add_test(NAME chat_transcript_${scale} COMMAND chat_transcript_test)
+        set_tests_properties(chat_transcript_${scale} PROPERTIES TIMEOUT 45
+            ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QPA_PLATFORMTHEME=;QT_STYLE_OVERRIDE=Fusion;QT_IM_MODULE=compose;QT_IM_MODULES=compose;QT_SCALE_FACTOR=${scale}")
+    endif()
     add_test(NAME settings_assistant_${scale} COMMAND settings_assistant_test)
     set_tests_properties(settings_assistant_${scale} PROPERTIES TIMEOUT 60
         ENVIRONMENT "QT_SCALE_FACTOR=${scale}")

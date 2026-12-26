@@ -18,14 +18,14 @@ void applyDelta(QJsonObject &state, const QJsonArray &patch) {
   QSet<QPair<QString, QString>> seen;
   for (const auto &value : patch) {
     const auto row = value.toArray();
-    require(row.size() >= 3, QCoreApplication::translate("Storage", "快照差量缺少字段。"));
+    require(row.size() >= 3, QCoreApplication::translate("Storage", "快照的变更记录不完整。"));
     const auto op = row[0].toString();
     const auto section = row[1].toString();
     const auto field = row[2].toString();
     require((op == "+" || op == "~" || op == "-") && parts.contains(section) &&
                 row.size() == (op == "-" ? 3 : 4) && !field.isEmpty() &&
                 parts[section].contains(field) == (op != "+") && !seen.contains({section, field}),
-            QCoreApplication::translate("Storage", "快照差量的分区、操作或前一状态不符。"));
+            QCoreApplication::translate("Storage", "快照中的变更与原有文件或操作记录不符。"));
     seen.insert({section, field});
     if (op == "-")
       parts[section].remove(field);
@@ -43,7 +43,7 @@ void recordState(Root &root, const QJsonObject &state, const QJsonObject &doc) {
               files.size() == doc["files"].toInteger(-1) &&
               sha256(QJsonDocument(state).toJson(QJsonDocument::Compact)) ==
                   doc["stateHash"].toString().toLatin1(),
-          QCoreApplication::translate("Storage", "重建的快照状态与清单摘要不符。"));
+          QCoreApplication::translate("Storage", "按记录还原的快照内容与清单校验值不符。"));
 
   const auto versions = state["versions"].toObject();
   const auto requirement = spec(versions);
@@ -63,7 +63,7 @@ void recordState(Root &root, const QJsonObject &state, const QJsonObject &doc) {
     const auto file = root.path("zml/snapshots/objects/" + digest.first(2) + '/' + digest);
     const auto &stamp = root.entry(file);
     require(stamp.size == size && stamp.links == 1,
-            QCoreApplication::translate("Storage", "快照对象缺失、大小不符或有外部链接：") + file);
+            QCoreApplication::translate("Storage", "快照文件缺失、大小不符或存在外部链接：%1").arg(file));
     bytes += size;
     if (root.countedObjects.contains(digest)) {
       root.plan.report.byRoot[root.base].snapshotReuseBytes += size;
@@ -87,13 +87,13 @@ void legacy(Root &root, const QString &folder, const QJsonObject &doc, const QSt
   require(doc["format"] == "zml-instance" && doc["version"].toInt() == 1 && doc["kind"] == "snapshot" &&
               safeName(name) && (world.isEmpty() || safeName(world)) && doc["files"].isArray() &&
               (expected.isEmpty() || expected.section('/', -1) == name),
-          QCoreApplication::translate("Storage", "不能核对旧版快照：") + folder);
+          QCoreApplication::translate("Storage", "不能核对旧版快照：%1").arg(folder));
   const auto history = QFileInfo(folder).dir().dirName();
   const auto version = "versions/" + name;
   const bool forVersion =
       expected.isEmpty() ? sha256(version.toUtf8()) == history.toLatin1() : expected == version;
   require(forVersion || !expected.isEmpty() || sha256(("instances/" + name).toUtf8()) == history.toLatin1(),
-          QCoreApplication::translate("Storage", "旧版快照的实例身份不符：") + folder);
+          QCoreApplication::translate("Storage", "旧版快照的实例身份不符：%1").arg(folder));
   if (forVersion)
     root.namedVersions.insert(key(name));
   if (world.isEmpty())
@@ -123,7 +123,7 @@ void Root::collectHistory(const QString &directory, const QString &instance) {
   const auto visit = [&](const QString &folder, bool version) {
     checkCancel(stop);
     const auto id = QFileInfo(folder).fileName();
-    require(!id.startsWith('.'), QCoreApplication::translate("Storage", "有未完成或未知的快照：") + folder);
+    require(!id.startsWith('.'), QCoreApplication::translate("Storage", "有未完成或未知的快照：%1").arg(folder));
     const auto file = folder + "/zml-instance.json";
     const auto doc = json(file);
     const auto identity = doc["instance"].toString();
@@ -156,7 +156,7 @@ void Root::collectHistory(const QString &directory, const QString &instance) {
             baseRecord == (!version || restart || (index - 1) % 16 == 0) &&
             (baseRecord ? doc["state"].isObject() && !doc.contains("patch")
                         : doc["patch"].isArray() && !doc.contains("state")),
-        QCoreApplication::translate("Storage", "快照标识、链或基线无法核实：") + file);
+        QCoreApplication::translate("Storage", "无法核对快照编号、依赖的其他快照或初始备份：%1").arg(file));
     if (subject.first() == "versions")
       namedVersions.insert(key(subject.last()));
     if (!version) {

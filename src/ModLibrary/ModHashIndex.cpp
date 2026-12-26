@@ -1,4 +1,5 @@
 #include "ModLibrary/ModHashIndex.hpp"
+#include <QCoreApplication>
 #include "File/HardLink.hpp"
 #include <QCryptographicHash>
 #include <QDebug>
@@ -67,7 +68,7 @@ ModHashIndex::hashFile(const QString &path) {
       hash->addData(chunk);
   }
   if (!total || total != size)
-    return std::unexpected(QStringLiteral("Empty or incomplete mod file."));
+    return std::unexpected(QCoreApplication::translate("ModLibrary", "模组文件为空或不完整。"));
   return Hashes{{"sha512", sha512.result().toHex()},
                 {"sha256", sha256.result().toHex()},
                 {"sha1", sha1.result().toHex()},

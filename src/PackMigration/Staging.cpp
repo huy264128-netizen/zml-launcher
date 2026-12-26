@@ -57,7 +57,7 @@ void inventory(const QDir &game, fs::Tree &tree, const QString &relative,
     const auto path = relative.isEmpty() ? entry.fileName()
                                          : relative + '/' + entry.fileName();
     require(!fs::link(entry) && fs::safeRelative(path),
-            QCoreApplication::translate("PackMigration", "迁移目录内存在链接或非法路径：") + path);
+            QCoreApplication::translate("PackMigration", "迁移目录内存在链接或非法路径：%1").arg(path));
     if (entry.isDir())
       inventory(game, tree, path, cancel);
     else
@@ -65,7 +65,7 @@ void inventory(const QDir &game, fs::Tree &tree, const QString &relative,
   }
 }
 
-// 用实际文件重建索引。重新链接到正式共享库后，不复用私有事务中的库键与文件身份。
+// 用实际文件重建索引。重新链接到正式共享资源库后，不复用私有事务中的库键与文件身份。
 void indexMods(const QDir &game, const PlanData &plan,
                const QMap<QString, QString> &entries) {
   const auto held = fs::reserve(game, {});
@@ -79,7 +79,7 @@ void indexMods(const QDir &game, const PlanData &plan,
     const auto path = "mods/" + record.fileName;
     const auto it = plan.incoming.constFind(path);
     require(it != plan.incoming.cend() && record.enabled,
-            QCoreApplication::translate("PackMigration", "新实例出现计划外的模组：") + path);
+            QCoreApplication::translate("PackMigration", "新实例出现计划外的模组：%1").arg(path));
     record.libraryEntry = entries.value(path);
     if (it->ref.sourceId == "curseforge") {
       record.sourceId = it->ref.sourceId;
@@ -100,12 +100,12 @@ QStringList prepareResult(Stage &stage, fs::Tree &expected,
     checkCancel(cancel);
     const auto &path = it.key();
     require(ModUpdate::safeParents(stage.work, path),
-            QCoreApplication::translate("PackMigration", "暂存路径不可用：") + path);
+            QCoreApplication::translate("PackMigration", "迁移使用的临时位置不可用：%1").arg(path));
     const auto hash = fs::digest(stage.work.filePath(path));
     auto payload = it->expected;
     payload.hashes.insert("sha256", QString::fromLatin1(hash));
     require(bool(ModUpdate::fingerprint(stage.work.filePath(path), &payload)),
-            QCoreApplication::translate("PackMigration", "事务暂存内容已改变：") + path);
+            QCoreApplication::translate("PackMigration", "迁移用的临时文件已更改：%1").arg(path));
     expected.add(path, {{}, payload.size, hash});
     if (ModUpdate::modJar(path))
       jars.insert(path, stage.work.filePath(path));
@@ -123,13 +123,13 @@ QStringList prepareResult(Stage &stage, fs::Tree &expected,
     const QFileInfo from(stage.work.filePath(path)), to(result.filePath(path));
     fs::checkParents(result, path);
     require(QDir().mkpath(to.absolutePath()),
-            QCoreApplication::translate("PackMigration", "无法创建目标目录：") + path);
+            QCoreApplication::translate("PackMigration", "无法创建目标目录：%1").arg(path));
     if (ModUpdate::modJar(path) && !it->expected.urls.isEmpty()) {
       if (!stage.entries.contains(path)) {
         const auto installed = checked(stage.library.install(
             it->ref, it->expected, to.dir(), from.absoluteFilePath(), true));
         require(!installed.entryName.isEmpty(),
-                QCoreApplication::translate("PackMigration", "无法关联共享模组：") + path);
+                QCoreApplication::translate("PackMigration", "无法关联共享模组：%1").arg(path));
         stage.entries.insert(path, installed.entryName);
       }
       checked(stage.library.linkedEntry(to.absoluteFilePath(),
@@ -139,7 +139,7 @@ QStringList prepareResult(Stage &stage, fs::Tree &expected,
       if (!key.isEmpty()) {
         require(bool(createHardLink(QFileInfo(it->local).filesystemFilePath(),
                                     to.filesystemFilePath())),
-                QCoreApplication::translate("PackMigration", "无法复用已核验的 CurseForge 资源：") + path);
+                QCoreApplication::translate("PackMigration", "无法复用已核验的 CurseForge 资源：%1").arg(path));
         stage.entries.insert(path, key);
         auto item = files.value(path).toObject();
         item.insert("libraryEntry", key);
@@ -147,12 +147,12 @@ QStringList prepareResult(Stage &stage, fs::Tree &expected,
       } else {
         require(bool(moveFileNoReplace(from.filesystemFilePath(),
                                        to.filesystemFilePath())),
-                QCoreApplication::translate("PackMigration", "无法暂存已解析文件：") + path);
+                QCoreApplication::translate("PackMigration", "无法为新实例准备整合包文件：%1").arg(path));
       }
     } else {
       require(bool(moveFileNoReplace(from.filesystemFilePath(),
                                      to.filesystemFilePath())),
-              QCoreApplication::translate("PackMigration", "无法暂存目标文件：") + path);
+              QCoreApplication::translate("PackMigration", "无法为新实例准备文件：%1").arg(path));
     }
   }
   manifest.insert("files", files);
@@ -222,7 +222,7 @@ Result<std::shared_ptr<Stage>> prepare(Plan plan, ModLibrary library,
         require(ModUpdate::safeParents(base, path) &&
                     base.absoluteFilePath(path) == it->local &&
                     ModUpdate::fingerprint(it->local, &it->expected),
-                QCoreApplication::translate("PackMigration", "预览后本地文件已变化：") + path);
+                QCoreApplication::translate("PackMigration", "预览后本地文件已变化：%1").arg(path));
       }
       if (ModUpdate::modJar(path) && !it->expected.urls.isEmpty()) {
         const auto hit = checked(stage->library.install(
@@ -230,7 +230,7 @@ Result<std::shared_ptr<Stage>> prepare(Plan plan, ModLibrary library,
             true));
         if (hit.status != ModLibrary::Status::NeedsDownload) {
           require(!hit.entryName.isEmpty(),
-                  QCoreApplication::translate("PackMigration", "缓存出现同名冲突：") + path);
+                  QCoreApplication::translate("PackMigration", "缓存出现同名冲突：%1").arg(path));
           stage->entries.insert(path, hit.entryName);
           payload.localPath = stage->result.filePath(path);
         }
@@ -290,10 +290,10 @@ Result<Outcome> publish(const std::shared_ptr<Stage> &stage, Version runtime,
             source.game, QCoreApplication::translate("PackMigration", "跨版本迁移前 · ") + req.newName,
             zml::lifecycle::SnapshotSource::Update, read));
     const auto sourceLock = fs::publicationLock(source);
-    // 完整复核生成的配置、共享库链接和本地副本。撤销只信任实际发布的这一份清单。
+    // 完整复核生成的配置、共享资源库链接和本地副本。撤销只信任实际发布的这一份清单。
     inventory(stage->result, token->published, {}, cancel);
     require(expected.matches(token->published),
-            QCoreApplication::translate("PackMigration", "暂存内容已变化，未发布新实例。"));
+            QCoreApplication::translate("PackMigration", "迁移期间文件已变化，未创建新实例。请重新预览。"));
     for (auto it = stage->entries.cbegin(); it != stage->entries.cend(); ++it) {
       checkCancel(cancel);
       checked(stage->library.linkedEntry(stage->result.filePath(it.key()),
@@ -343,14 +343,14 @@ Result<QString> undo(const Undo &token, Cancellation cancel) {
     fs::checkDirectory(archive, true);
     checkCancel(cancel);
     require(archive.mkpath(".") && archive.mkdir(id),
-            QCoreApplication::translate("PackMigration", "无法创建撤销保管目录。"));
+            QCoreApplication::translate("PackMigration", "无法创建用于保留新实例文件的目录。"));
     // 失败时只移除本次创建的空目录，绝不递归删除保管内容。
     auto cleanup = qScopeGuard([&] {
       archive.rmdir(id + "/instances");
       archive.rmdir(id);
     });
     require(archive.mkdir(id + "/instances"),
-            QCoreApplication::translate("PackMigration", "无法创建撤销保管目录。"));
+            QCoreApplication::translate("PackMigration", "无法创建用于保留新实例文件的目录。"));
     const auto path = archive.filePath(id + "/instances/" + target.name());
     fs::checkParents(archive, id + "/instances/" + target.name());
     checkUndoReferences(root, target.name());

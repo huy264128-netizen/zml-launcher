@@ -7,6 +7,7 @@
 #include "GameRunner/NativeImageGameRunner.hpp"
 #include "NativeImagePlan_p.hpp"
 
+#include <QDateTime>
 #include <QJsonArray>
 #include <QLockFile>
 #include <QMutex>
@@ -180,7 +181,7 @@ void OfflineLaunchController::resumeAfterJava(const QString &error) {
     }
     if (!runtime || (!error.isEmpty() && !job->fallbackJava)) {
         setPhase(Phase::Idle);
-        emit failed(error.isEmpty() ? tr("未找到兼容的 Java，请在启动设置中安装或指定 Java。") : error, {});
+        emit failed(error.isEmpty() ? tr("未找到兼容的 Java。请在「设置 → Java 运行时」安装，或在「启动设置」指定安装目录。") : error, {});
         emit finished(-1);
         return;
     }
@@ -200,7 +201,7 @@ void OfflineLaunchController::beginPreparation(const std::shared_ptr<OfflinePrep
                                                             *job->fallbackJava, job->cancelled)) {
             QMutexLocker lock(&job->mutex);
             job->result.emplace(std::unexpected(VersionError{VersionErrorCode::InvalidContext,
-                job->instance->selectedJvm, tr("旧 Java 安装校验失败，请在启动设置中点击“安装或更新”修复后重试。")}));
+                job->instance->selectedJvm, tr("已安装的 Java 未通过校验。请在「设置 → Java 运行时」点击「安装或更新」，完成后重试。")}));
             return;
         }
         // generateBootArg 只消费已有版本快照，不在此线程重新关联版本或读取上下文。
@@ -300,7 +301,11 @@ void OfflineLaunchController::completePreparation(const std::shared_ptr<OfflineP
     // 即使下次启动替换快照或 controller 正在析构，也保持引用对象有效到 Runner 销毁。
     connect(game, &QObject::destroyed,
             [minecraft = job->minecraft, instance = job->instance] {});
-    connect(game, &AbstractGameRunner::processStarted, this, &OfflineLaunchController::processStarted);
+    connect(game, &AbstractGameRunner::processStarted, this, [this, nativeRun](qint64 pid) {
+        processStartMs = QDateTime::currentMSecsSinceEpoch();
+        nativeStarted = nativeRun;
+        emit processStarted(pid);
+    });
     auto filter = std::make_shared<LaunchLogFilter>(job->account.accessToken);
     connect(game, &AbstractGameRunner::sendLog, this, [this, filter](const QByteArray &bytes) {
         const auto safe = filter->append(bytes);
@@ -388,7 +393,7 @@ void OfflineLaunchController::stop() {
         delete resolution.data();
         resolution.clear();
         setPhase(Phase::Idle);
-        emit statusChanged(tr("已取消启动；已提交的安装任务继续完成。"));
+        emit statusChanged(tr("已取消启动。已开始的安装任务会继续运行。"));
         emit finished(-1);
     } else if (preparation) {
         preparation->cancelled = true;

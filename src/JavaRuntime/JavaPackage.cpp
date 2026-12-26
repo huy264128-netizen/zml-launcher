@@ -204,7 +204,7 @@ Result<void> publish(const QDir &root, const Package &package, Installation &ins
                           QUuid::createUuid().toString(QUuid::Id128).left(12);
         const auto destination = root.filePath(name);
         if (*cancelled || !QDir().rename(installation.home.absolutePath(), destination))
-            return std::unexpected(QCoreApplication::translate("JavaRuntime", "无法发布 Java 安装目录，请检查写入权限。"));
+            return std::unexpected(QCoreApplication::translate("JavaRuntime", "无法将 Java 安装到目标文件夹，请检查写入权限。"));
         installation.home = QDir(destination);
     }
     return {};

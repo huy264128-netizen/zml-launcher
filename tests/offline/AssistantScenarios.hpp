@@ -210,7 +210,7 @@ inline void runtime(AppContext &context, LaunchDownloads &downloads, const QDir 
     QVERIFY(!control.preview({{"action", "start"}, {"args", "-Dtest"}}));
     const auto plan = control.preview(start);
     QVERIFY2(plan, plan ? "" : qPrintable(plan.error()["error"].toString()));
-    QVERIFY(plan->details.contains("JNI") && !plan->details.contains(context.settings.defaultAccount));
+    QVERIFY(plan->details.contains("ZML Host") && !plan->details.contains(context.settings.defaultAccount));
     const auto account = context.settings.defaultAccount;
     context.settings.defaultAccount.clear();
     QCOMPARE(applyPlan(*plan)["status"].toString(), "failed");

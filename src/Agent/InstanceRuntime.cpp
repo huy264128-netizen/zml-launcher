@@ -86,7 +86,7 @@ QString threadLabel(const QString &name) {
 
 QJsonObject filterSnapshot(const QJsonObject &raw, std::stop_token token) {
   if (raw.contains("error") || !raw["threads"].isArray())
-    return error(QCoreApplication::translate("Agent", "JVMTI 不可用或抓取失败，请在首页运行监控中检查。"));
+    return error(QCoreApplication::translate("Agent", "无法获取 Java 线程信息。当前 JVM 可能不支持 JVMTI。请打开「首页 → 启动与运行 → 运行监控」查看详情。"));
   static const QSet<QString> states{"BLOCKED", "WAITING", "TIMED_WAITING",
                                     "RUNNABLE", "TERMINATED"};
   static const QRegularExpression method(
@@ -176,11 +176,11 @@ void monitor(const Sessions &sessions,
   if (!session || !session->active() ||
       !session->controller().runtimeMonitorActive())
     return done(
-        error(QCoreApplication::translate("Agent", "没有正在运行的 JNI 独立宿主。请检查运行状态和 GraalVM 设置。")));
+        error(QCoreApplication::translate("Agent", "要查看 Java 运行数据，请在「启动设置」中取消勾选「使用 GraalVM 启动」，将运行方式设为「ZML Host」，保存后重新启动游戏。")));
   const auto id = session->id();
   if (sample && !sample->run.isNull()) {
     if (sample->run != id || sample->filtered.isEmpty())
-      return done(error(QCoreApplication::translate("Agent", "快照尚未就绪、已超时或会话已切换，请稍后重新提问。")));
+      return done(error(QCoreApplication::translate("Agent", "运行数据还未就绪、请求已超时或游戏已切换，请稍后重新查询。")));
     return done(threadPage(sample->filtered, args));
   }
   auto &controller = session->controller();
@@ -247,7 +247,7 @@ void monitor(const Sessions &sessions,
       },
       Qt::SingleShotConnection);
   if (!controller.requestThreadSnapshot())
-    finish(error(QCoreApplication::translate("Agent", "线程快照请求未提交，可能已有抓取任务，请稍后重试。")));
+    finish(error(QCoreApplication::translate("Agent", "暂时无法获取线程快照。上一次请求可能还在进行，请稍后重试。")));
 }
 
 // 仅在本机比较启动配置。工作线程不访问 AppContext
@@ -292,7 +292,7 @@ QJsonObject start(const Sessions &sessions, const AppContext &context,
                        .compare(expected.account, Qt::CaseInsensitive) == 0;
       });
   if (account == context.OnlineProfiles.cend())
-    return failed(QCoreApplication::translate("Agent", "请先在启动设置中登录并保存微软账号。"));
+    return failed(QCoreApplication::translate("Agent", "请先在「设置 → 游戏账号」登录微软账号，再到该实例的「启动设置」选择并保存账号。"));
   for (const auto &directory : context.minecraftDirs) {
     for (const auto &candidate : directory.instances) {
       if (candidate.directory.absolutePath() != sessions.game.path)
@@ -308,7 +308,7 @@ QJsonObject start(const Sessions &sessions, const AppContext &context,
         return failed(QCoreApplication::translate("Agent", "启动请求被拒绝，请检查账号、实例占用和启动设置。"));
       const auto *entry = sessions.manager->find(*started);
       if (!entry || (!entry->active() && entry->exitCode() != 0))
-        return failed(QCoreApplication::translate("Agent", "启动失败，请在首页检查该实例的诊断信息。"));
+        return failed(QCoreApplication::translate("Agent", "启动失败。请在首页选中该实例，打开「启动与运行 → 启动诊断」查看原因。"));
       return {{"status", "applied"},
               {"kind", "run"},
               {"action", "start"},
@@ -342,7 +342,7 @@ ReviewTool controls(const Sessions &sessions, const AppContext &context,
     auto *entry = sessions.current();
     if (!id.isNull()) {
       if (!entry || entry->id() != id || !entry->active() || entry->stopped())
-        return failed(QCoreApplication::translate("Agent", "原运行会话已变化，未停止其他会话。"));
+        return failed(QCoreApplication::translate("Agent", "原来的游戏已退出或已切换，其他正在运行的游戏未受影响。"));
       sessions.manager->stop(id);
       return QJsonObject{{"status", "applied"},
                          {"kind", "run"},
@@ -364,13 +364,13 @@ ReviewTool controls(const Sessions &sessions, const AppContext &context,
     if (!stop && (!id.isNull() || !LaunchModes::parse(mode) || invalid ||
                   version.isEmpty()))
       return std::unexpected(
-          error(QCoreApplication::translate("Agent", "实例已有活动会话或启动配置无效，请核对运行状态和版本关联。")));
+          error(QCoreApplication::translate("Agent", "实例可能正在启动或运行，或启动配置无效。请核对运行状态和关联的游戏版本。")));
     if (!stop && !hasAccount)
       return std::unexpected(
-          error(QCoreApplication::translate("Agent", "请先登录并保存此实例的微软账号或全局默认账号。")));
+          error(QCoreApplication::translate("Agent", "请先在「设置 → 游戏账号」登录微软账号，再将其设为默认账号或选作此实例的启动账号。")));
     if (!stop && native && args.contains("mode"))
       return std::unexpected(
-          error(QCoreApplication::translate("Agent", "已启用 GraalVM，请先关闭原生镜像再指定本次 Java 后端。")));
+          error(QCoreApplication::translate("Agent", "此实例已启用 GraalVM。如需为本次启动指定 Java 运行方式，请在「启动设置」取消勾选「使用 GraalVM 启动」并保存。")));
     const auto title =
         stop ? QCoreApplication::translate("Agent", "停止当前实例") : QCoreApplication::translate("Agent", "启动当前实例");
     const auto details =
@@ -385,9 +385,9 @@ ReviewTool controls(const Sessions &sessions, const AppContext &context,
                    "本次选择不改写默认启动方式。\n可能联网刷新登录、补装游戏和 "
                    "Java，"
                    "并运行客户端和模组代码。请只启动可信实例。")
-                   .arg(version, native          ? QCoreApplication::translate("Agent", "GraalVM 原生镜像或采集构建")
-                                 : mode == "jni" ? QCoreApplication::translate("Agent", "JNI 独立宿主")
-                                                 : QCoreApplication::translate("Agent", "独立 JVM"));
+                   .arg(version, native          ? QCoreApplication::translate("Agent", "使用 GraalVM 启动（可能需要先采集并编译）")
+                                 : mode == "jni" ? QCoreApplication::translate("Agent", "ZML Host")
+                                                 : QCoreApplication::translate("Agent", "标准启动"));
     return ToolReview{
         title, details, stop ? QCoreApplication::translate("Agent", "确认停止") : QCoreApplication::translate("Agent", "确认启动"),
         [submit, mode](QObject *, std::stop_token token, ToolCompletion done) {
@@ -403,6 +403,17 @@ void attachRuntime(InstanceTarget &target, const AppContext &context,
   target.controlRun =
       controls(sessions, context, instance,
                target.info["launchMode"].toString(), services.launchReady);
+  target.diagnosticRun = [sessions]() -> DiagnosticRun {
+    auto *entry = sessions.current();
+    if (!entry)
+      return {};
+    DiagnosticRun run{entry->id(), entry->processId(), 0, status(entry), {}};
+    if (run.processId > 0) {
+      run.startedMs = entry->controller().lastProcessStartedMs();
+      run.nativeImageExecuted = entry->controller().lastProcessWasNativeImage();
+    }
+    return run;
+  };
   target.runStatus = [sessions](QObject *, const auto &, auto,
                                 ToolCompletion done) {
     done(sessions.manager ? status(sessions.current())

@@ -18,7 +18,7 @@
 
 通用查询用 `ModUpdate::sourceFor(sourceId, cancelled)`，返回 `Result<Source>`，只认 `modrinth` 和 `curseforge`。失败时报告 `error()`，不自动切换来源。`source->lookup({ref, filter, cursor})` 接收既有 `ModInfoQuery`。按已记录的项目和发布 ID 核对原件时使用空筛选、空游标。查询目标列表时发布 ID 留空，传入目标 Minecraft 与加载器并跟随 `nextCursor`。CurseForge 的 `Source::archive` 为空。
 
-整合包迁移时，先用 `PackImport::open(path, root)` 解析，保留整个 `PackImport` 对象。用户同意获取文件后才在后台执行 `prepare(library, includeOptional)`。这一步可能命中并链接共享库。有待获取文件时在管理器线程调用 `GameInstaller::downloadModpack(minecraft, opened.pack)`，等待 `installationFinished`，失败或取消则停止。随后在后台执行 `opened.linkFiles(library)`，任一步失败均返回其原始错误。再在工作线程复核目标包的实际内容和分发许可。
+整合包迁移时，先用 `PackImport::open(path, root)` 解析，保留整个 `PackImport` 对象。用户同意获取文件后才在后台执行 `prepare(library, includeOptional)`。这一步可能命中并链接共享资源库。有待获取文件时在管理器线程调用 `GameInstaller::downloadModpack(minecraft, opened.pack)`，等待 `installationFinished`，失败或取消则停止。随后在后台执行 `opened.linkFiles(library)`，任一步失败均返回其原始错误。再在工作线程复核目标包的实际内容和分发许可。
 
 ```cpp
 PackMigration::Result<PackMigration::ResolvedPack>

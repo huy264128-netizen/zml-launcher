@@ -37,7 +37,7 @@ bool sameName(const QString &a, const QString &b) {
 void requireFree(const QDir &parent, const QString &name) {
   checkDirectory(parent, true);
   for (const auto &other : parent.entryList(allEntries))
-    require(!sameName(name, other), QCoreApplication::translate("GameInstance", "已存在同名项目：") + name);
+    require(!sameName(name, other), QCoreApplication::translate("GameInstance", "已有同名文件或文件夹：%1").arg(name));
 }
 
 bool regular(const QFileInfo &file) {
@@ -50,7 +50,7 @@ void checkWorldLock(const QFileInfo &marker) {
     return;
   QFile file(marker.absoluteFilePath());
   require(regular(marker) && file.open(QIODevice::ReadOnly),
-          QCoreApplication::translate("GameInstance", "无法检查存档占用状态：") + marker.absolutePath());
+          QCoreApplication::translate("GameInstance", "无法检查存档是否正在使用：%1").arg(marker.absolutePath()));
 #ifdef Q_OS_WIN
   OVERLAPPED offset{};
   auto handle = reinterpret_cast<HANDLE>(_get_osfhandle(file.handle()));
@@ -64,7 +64,7 @@ void checkWorldLock(const QFileInfo &marker) {
   request.l_whence = SEEK_SET;
   const bool available = ::fcntl(file.handle(), F_GETLK, &request) == 0 && request.l_type == F_UNLCK;
 #endif
-  require(available, QCoreApplication::translate("GameInstance", "存档可能正在使用中，请先关闭游戏：") + marker.absolutePath());
+  require(available, QCoreApplication::translate("GameInstance", "存档可能正在使用中，请先关闭游戏：%1").arg(marker.absolutePath()));
 }
 
 void checkRoot(const QDir &root) {
@@ -75,7 +75,7 @@ void checkRoot(const QDir &root) {
 
 void addFile(Tree &tree, const QString &relative, const QFileInfo &source, bool hashes) {
   require(regular(source) && source.size() >= 0 && source.size() <= maxBytes - tree.bytes,
-          QCoreApplication::translate("GameInstance", "文件不可用或超出备份大小限制：") + relative);
+          QCoreApplication::translate("GameInstance", "文件不可用或超出备份大小限制：%1").arg(relative));
   tree.add(relative, {source.absoluteFilePath(), source.size(),
                       hashes ? digest(source.absoluteFilePath()) : QByteArray{}});
 }
@@ -88,7 +88,7 @@ void scan(Tree &tree, const QDir &base, const QString &relative, bool world, boo
   for (const auto &file : here.entryInfoList(allEntries, QDir::Name)) {
     require(++count <= maxEntries, QCoreApplication::translate("GameInstance", "目录条目过多。"));
     auto path = relative.isEmpty() ? file.fileName() : relative + '/' + file.fileName();
-    require(safeRelative(path) && !link(file), QCoreApplication::translate("GameInstance", "拒绝链接或不安全的路径：") + path);
+    require(safeRelative(path) && !link(file), QCoreApplication::translate("GameInstance", "拒绝链接或不安全的路径：%1").arg(path));
     if (file.fileName() == "session.lock")
       checkWorldLock(file);
     const bool allowed = tree.localSnapshot() ? snapshotPath(path, tree.kind, clientName, file.isDir())
@@ -133,7 +133,7 @@ void scanInstance(Tree &tree, const QDir &game, bool portable, bool prism) {
   }
 }
 
-// 老版本实例可能没有 zml/version.json。只解析本地继承链中的版本标识，
+// 早期的版本绑定实例可能没有 zml/version.json。只解析本地继承链中的版本标识，
 // 不导入父目录内容或自定义启动参数。预览后更换版本 JSON 也会使计划失效。
 void captureVersion(const Location &loc, Tree &tree, QJsonObject &config) {
   QDir directory = loc.game;
@@ -203,7 +203,7 @@ QJsonObject prismVersions(const QJsonObject &doc) {
     const auto key = components.value(uid);
     const auto version = object["version"].toString();
     require(!key.isEmpty() && !version.isEmpty() && !output.contains(key) && !object["disabled"].toBool(),
-            QCoreApplication::translate("GameInstance", "不支持自定义、禁用、重复或未锁定版本的组件：") + uid);
+            QCoreApplication::translate("GameInstance", "不支持自定义、禁用、重复或未锁定版本的组件：%1").arg(uid));
     output.insert(key, version);
   }
   const auto prefix = output.value("minecraftVersion").toString() + '-';
@@ -325,11 +325,11 @@ bool included(const QString &path, bool world, bool portable, bool directory) {
 void checkDirectory(const QDir &directory, bool optional) {
   const QFileInfo info(directory.absolutePath());
   require(!link(info) && ((optional && !info.exists()) || (info.isDir() && info.isReadable())),
-          QCoreApplication::translate("GameInstance", "目录不可读或包含链接：") + info.absoluteFilePath());
+          QCoreApplication::translate("GameInstance", "目录不可读或包含链接：%1").arg(info.absoluteFilePath()));
 }
 
 void checkParents(const QDir &base, const QString &relative) {
-  require(safeRelative(relative), QCoreApplication::translate("GameInstance", "路径不安全：") + relative);
+  require(safeRelative(relative), QCoreApplication::translate("GameInstance", "路径不安全：%1").arg(relative));
   checkDirectory(base);
   auto parent = base;
   const auto parts = relative.split('/');
@@ -405,10 +405,10 @@ Reservation reserve(const QDir &game, Reservation existing) {
 QByteArray readSmall(const QString &path, qint64 maxSize) {
   QFile file(path);
   require(regular(QFileInfo(path)) && file.open(QIODevice::ReadOnly) && file.size() <= maxSize,
-          QCoreApplication::translate("GameInstance", "文件不可读或过大：") + path);
+          QCoreApplication::translate("GameInstance", "文件不可读或过大：%1").arg(path));
   const auto bytes = file.read(maxSize + 1);
   require(bytes.size() <= maxSize && bytes.size() == file.size() && file.error() == QFile::NoError,
-          QCoreApplication::translate("GameInstance", "读取文件失败：") + path);
+          QCoreApplication::translate("GameInstance", "读取文件失败：%1").arg(path));
   return bytes;
 }
 
@@ -426,7 +426,7 @@ QJsonObject spec(const QJsonObject &input) {
       continue;
     const auto value = input[field].toString();
     require(input[field].isString() && (value.isEmpty() || (value.contains(valid) && safeName(value))),
-            QCoreApplication::translate("GameInstance", "实例版本无效：") + field);
+            QCoreApplication::translate("GameInstance", "实例版本无效：%1").arg(field));
     if (!value.isEmpty())
       result.insert(field, value);
   }
@@ -439,11 +439,11 @@ QByteArray digest(const QString &path) {
   const QFileInfo source(path);
   QFile input(path);
   require(regular(source) && input.open(QIODevice::ReadOnly) && input.size() <= maxBytes,
-          QCoreApplication::translate("GameInstance", "无法读取文件：") + path);
+          QCoreApplication::translate("GameInstance", "无法读取文件：%1").arg(path));
   QCryptographicHash hash(QCryptographicHash::Sha256);
   require(hash.addData(&input) && input.error() == QFile::NoError && input.pos() == source.size() &&
               QFileInfo(path).lastModified() == source.lastModified(),
-          QCoreApplication::translate("GameInstance", "读取失败或文件正在改动：") + path);
+          QCoreApplication::translate("GameInstance", "读取失败或文件正在改动：%1").arg(path));
   return hash.result().toHex();
 }
 
@@ -452,7 +452,7 @@ void writeNew(const QString &path, const QByteArray &data) {
   require(QDir().mkpath(QFileInfo(path).absolutePath()) &&
               file.open(QIODevice::WriteOnly | QIODevice::NewOnly) && file.write(data) == data.size() &&
               file.flush(),
-          QCoreApplication::translate("GameInstance", "无法写入新文件：") + path);
+          QCoreApplication::translate("GameInstance", "无法写入新文件：%1").arg(path));
 }
 
 void moveDirectory(const QString &from, const QString &to) {
@@ -463,7 +463,7 @@ void moveDirectory(const QString &from, const QString &to) {
   const bool ok = ::renameat2(AT_FDCWD, QFile::encodeName(from).constData(), AT_FDCWD,
                               QFile::encodeName(to).constData(), RENAME_NOREPLACE) == 0;
 #endif
-  require(ok, QCoreApplication::translate("GameInstance", "无法发布目录，请检查权限、同名项目和文件系统：") + to);
+  require(ok, QCoreApplication::translate("GameInstance", "无法将文件夹移到目标位置。请检查写入权限、同名文件和文件系统：%1").arg(to));
 }
 
 void verifyWorldName(const Location &loc, const QString &name, bool mustExist) {
@@ -496,7 +496,7 @@ void Tree::add(const QString &relative, Entry entry) {
     const auto existing = spellings.constFind(folded);
     require(existing == spellings.cend() ||
                 (*existing == prefix && i + 1 < parts.size() && !files.contains(prefix)),
-            QCoreApplication::translate("GameInstance", "存在重名文件或目录冲突：") + relative);
+            QCoreApplication::translate("GameInstance", "存在重名文件或目录冲突：%1").arg(relative));
     if (existing == spellings.cend())
       spellings.insert(folded, prefix);
   }
@@ -588,7 +588,7 @@ Tree readPrism(const QDir &directory) {
 
 void copyFiles(const QDir &root, const Tree &tree, const QStringList &names, const QDir &output,
                bool matchLibraryByContent) {
-  // 本机复制只复用原有共享关系。外部迁入可按内容匹配，但硬链接源始终来自共享库。
+  // 本机复制只复用原有共享关系。外部迁入可按内容匹配，但硬链接源始终来自共享资源库。
   const QDir library(root.filePath(".modlib"));
   QMultiHash<QString, QFileInfo> entries;
   static const QRegularExpression key(QStringLiteral(R"(\A[a-zA-Z0-9_.-]+?--[0-9a-f]{64}--(.+)\z)"));
@@ -607,7 +607,7 @@ void copyFiles(const QDir &root, const Tree &tree, const QStringList &names, con
     const QFileInfo source(item.source);
     require(regular(source) && source.size() == item.size && !occupied(dest) &&
                 QDir().mkpath(dest.absolutePath()),
-            QCoreApplication::translate("GameInstance", "文件已变化或无法准备暂存路径：") + name);
+            QCoreApplication::translate("GameInstance", "文件已变化，或无法创建临时文件：%1").arg(name));
     bool linked = false;
     if (tree.world.isEmpty() && immutablePath(name)) {
       for (const auto &candidate : entries.values(dest.fileName())) {
@@ -619,13 +619,13 @@ void copyFiles(const QDir &root, const Tree &tree, const QStringList &names, con
                 : isSameFile(source.filesystemFilePath(), candidate.filesystemFilePath()) != true)
           continue;
         const auto result = createHardLink(candidate.filesystemFilePath(), dest.filesystemFilePath());
-        require(bool(result), QCoreApplication::translate("GameInstance", "无法复用共享资源：") + name);
+        require(bool(result), QCoreApplication::translate("GameInstance", "无法复用共享资源：%1").arg(name));
         linked = true;
         break;
       }
     }
     if (!linked) {
-      require(QFile::copy(item.source, target), QCoreApplication::translate("GameInstance", "无法复制文件：") + name);
+      require(QFile::copy(item.source, target), QCoreApplication::translate("GameInstance", "无法复制文件：%1").arg(name));
       // 本地模组索引用大小和修改时间识别原始文件，副本保留时间但不共享 inode。
       QFile copy(target);
       if (copy.open(QIODevice::ReadWrite | QIODevice::ExistingOnly) || copy.open(QIODevice::ReadOnly))
@@ -635,7 +635,7 @@ void copyFiles(const QDir &root, const Tree &tree, const QStringList &names, con
     }
     require(digest(target) == item.sha256 &&
                 (item.modified < 0 || QFileInfo(target).lastModified().toMSecsSinceEpoch() == item.modified),
-            QCoreApplication::translate("GameInstance", "文件已改变或复制校验失败：") + name);
+            QCoreApplication::translate("GameInstance", "文件已改变或复制校验失败：%1").arg(name));
   }
 }
 } // namespace zml::lifecycle::detail

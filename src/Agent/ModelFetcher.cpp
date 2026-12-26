@@ -33,21 +33,38 @@ ModelFetcher::ModelFetcher(QObject *parent) : QObject(parent) {}
 
 ModelFetcher::~ModelFetcher() { stopInternal(); }
 
-QStringList ModelFetcher::parseModels(Protocol protocol,
-                                      const QByteArray &payload,
-                                      QString *nextPageToken) {
+namespace {
+std::optional<QStringList> parseCatalog(Protocol protocol,
+                                        const QByteArray &payload,
+                                        QString *nextPageToken) {
   if (nextPageToken)
     nextPageToken->clear();
   const auto doc = QJsonDocument::fromJson(payload);
   if (!doc.isObject())
     return {};
   const auto root = doc.object();
+  // 空数组或全部被服务明确过滤的条目表示没有兼容模型。缺少目录、
+  // 协议错误及完全无法解析的条目走 failed，不能误报为账号没有模型。
+  if (root.contains("error") && !root["error"].isNull())
+    return {};
+  const bool native =
+      protocol == Protocol::Gemini || protocol == Protocol::ChatGpt;
+  auto catalog = root[native ? "models" : "data"];
+  if (catalog.isUndefined() && protocol != Protocol::Gemini)
+    catalog = root[native ? "data" : "models"];
+  if (!catalog.isArray())
+    return {};
+  const auto items = catalog.toArray();
+  bool recognized = items.isEmpty();
   QStringList result;
   QSet<QString> seen;
 
   const auto addUnique = [&](const QString &id) {
     const auto trimmed = id.trimmed();
-    if (!trimmed.isEmpty() && !seen.contains(trimmed)) {
+    if (!trimmed.isEmpty() && !seen.contains(trimmed) &&
+        !std::ranges::any_of(
+            trimmed, [](QChar ch) { return ch.isSpace() || !ch.isPrint(); })) {
+      recognized = true;
       seen.insert(trimmed);
       result.append(trimmed);
     }
@@ -57,8 +74,7 @@ QStringList ModelFetcher::parseModels(Protocol protocol,
     if (nextPageToken)
       *nextPageToken =
           root[QStringLiteral("nextPageToken")].toString().trimmed();
-    const auto models = root[QStringLiteral("models")].toArray();
-    for (const auto &entry : models) {
+    for (const auto &entry : items) {
       const auto obj = entry.toObject();
       const auto methods =
           obj[QStringLiteral("supportedGenerationMethods")].toArray();
@@ -70,50 +86,75 @@ QStringList ModelFetcher::parseModels(Protocol protocol,
             break;
           }
         }
-        if (!supportsGenerate)
+        if (!supportsGenerate) {
+          recognized |= !obj["name"].toString().trimmed().isEmpty();
           continue;
+        }
       }
       auto id = obj[QStringLiteral("name")].toString().trimmed();
       if (id.startsWith(QStringLiteral("models/")))
         id.remove(0, 7);
       addUnique(id);
     }
+    if (!recognized)
+      return {};
     std::ranges::sort(result);
     return result;
   }
 
   if (protocol == Protocol::ChatGpt) {
-    const auto models = root.contains(QStringLiteral("models"))
-                            ? root[QStringLiteral("models")].toArray()
-                            : root[QStringLiteral("data")].toArray();
-    for (const auto &entry : models) {
+    for (const auto &entry : items) {
       const auto obj = entry.toObject();
-      if (obj.contains(QStringLiteral("supported_in_api")) &&
-          !obj[QStringLiteral("supported_in_api")].toBool())
+      // ChatGPT 登录按 visibility 展示，supported_in_api 只适用于 API
+      // 密钥模式。兼容没有 visibility 字段的旧目录和 data/id 响应。
+      const auto visibility = obj[QStringLiteral("visibility")];
+      if (!visibility.isUndefined() &&
+          visibility.toString() != QStringLiteral("list")) {
+        recognized |= visibility.isString() &&
+                      (obj["slug"].isString() || obj["id"].isString());
         continue;
+      }
       auto id = obj[QStringLiteral("slug")].toString().trimmed();
       if (id.isEmpty())
         id = obj[QStringLiteral("id")].toString().trimmed();
       addUnique(id);
     }
+    if (!recognized)
+      return {};
     return result;
   }
 
-  // OpenAI Responses / OpenAI-compatible
-  const auto items = root.contains(QStringLiteral("data"))
-                         ? root[QStringLiteral("data")].toArray()
-                         : root[QStringLiteral("models")].toArray();
+  // OpenAI Responses、Chat Completions 及兼容服务。
   for (const auto &entry : items) {
+    if (entry.isString()) {
+      addUnique(entry.toString());
+      continue;
+    }
     const auto obj = entry.toObject();
     auto id = obj[QStringLiteral("id")].toString().trimmed();
     if (id.isEmpty())
       id = obj[QStringLiteral("slug")].toString().trimmed();
     if (id.isEmpty())
       id = obj[QStringLiteral("name")].toString().trimmed();
+    if (!id.isEmpty() && obj["supported_in_api"].isBool() &&
+        !obj["supported_in_api"].toBool()) {
+      recognized = true;
+      continue;
+    }
     addUnique(id);
   }
+  if (!recognized)
+    return {};
   std::ranges::sort(result);
   return result;
+}
+
+} // namespace
+
+QStringList ModelFetcher::parseModels(Protocol protocol,
+                                      const QByteArray &payload,
+                                      QString *nextPageToken) {
+  return parseCatalog(protocol, payload, nextPageToken).value_or(QStringList{});
 }
 
 bool ModelFetcher::fetch(Model model) {
@@ -121,8 +162,8 @@ bool ModelFetcher::fetch(Model model) {
   model.baseUrl = model.normalizedBaseUrl();
   if (!model.validateService() || !model.modelsEndpoint().isValid())
     return false;
-  if (model.protocol == Protocol::ChatGpt && model.apiKey.isEmpty() &&
-      model.refreshToken.isEmpty())
+  if (model.capabilities().requiresKey && model.apiKey.isEmpty() &&
+      !(model.protocol == Protocol::ChatGpt && !model.refreshToken.isEmpty()))
     return false;
 
   current = std::move(model);
@@ -151,8 +192,12 @@ bool ModelFetcher::fetch(Model model) {
                 current.tokenExpiresAt = tokens.expiresAt;
               if (!tokens.email.isEmpty())
                 current.accountLabel = tokens.email;
-              emit tokenRefreshed(current);
-              sendRequest();
+              // 槽可同步取消或切到另一份配置，不得再用旧刷新流程发请求。
+              const auto refreshed = current;
+              const QPointer<ModelFetcher> guard(this);
+              emit tokenRefreshed(refreshed);
+              if (guard && running && !reply && !refresher && pageCount == 0)
+                sendRequest();
             });
     connect(refresher, &ChatGptAuth::failed, this, [this](const QString &err) {
       if (refresher)
@@ -219,8 +264,13 @@ void ModelFetcher::sendRequest(const QString &pageToken) {
     }
     QString nextToken;
     const auto pageModels =
-        parseModels(current.protocol, r->readAll(), &nextToken);
-    for (const auto &m : pageModels)
+        parseCatalog(current.protocol, r->readAll(), &nextToken);
+    if (!pageModels) {
+      stopInternal();
+      emit failed(tr("无法读取模型列表。请检查「连接方式」和 API 根地址。"));
+      return;
+    }
+    for (const auto &m : *pageModels)
       if (!collected.contains(m))
         collected.append(m);
     if (current.protocol == Protocol::Gemini && !nextToken.isEmpty() &&
@@ -240,6 +290,7 @@ void ModelFetcher::cancel() { stopInternal(); }
 
 void ModelFetcher::stopInternal() {
   running = false;
+  current = {};
   collected.clear();
   pageCount = 0;
   if (refresher) {

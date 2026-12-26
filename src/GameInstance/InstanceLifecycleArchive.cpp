@@ -39,7 +39,7 @@ Tree parseManifest(const QByteArray &bytes, bool snapshot) {
     const auto hash = item["sha256"].toString();
     require(included(name, !tree.world.isEmpty(), tree.kind == "export") &&
                 (snapshot || !localMetadata(name)) && hash.contains(sha256),
-            QCoreApplication::translate("GameInstance", "备份路径或摘要不受支持：") + name);
+            QCoreApplication::translate("GameInstance", "备份路径或摘要不受支持：%1").arg(name));
     tree.add(name, {{}, item["size"].toInteger(-1), hash.toLatin1()});
   }
   if (snapshot) {
@@ -72,7 +72,7 @@ void writeHeader(archive *writer, const QString &path, qint64 size) {
   archive_entry_set_filetype(header.get(), AE_IFREG);
   archive_entry_set_perm(header.get(), 0600);
   require(archive_write_header(writer, header.get()) == ARCHIVE_OK,
-          QCoreApplication::translate("GameInstance", "无法写入 ZIP 条目：") + path);
+          QCoreApplication::translate("GameInstance", "无法写入 ZIP 条目：%1").arg(path));
 }
 
 void append(archive *writer, QByteArrayView bytes) {
@@ -83,20 +83,20 @@ void append(archive *writer, QByteArrayView bytes) {
 void writeFile(archive *writer, const QString &name, const Entry &item) {
   QFile input(item.source);
   require(!link(QFileInfo(item.source)) && input.open(QIODevice::ReadOnly) && input.size() == item.size,
-          QCoreApplication::translate("GameInstance", "打包前文件已变化：") + name);
+          QCoreApplication::translate("GameInstance", "打包前文件已变化：%1").arg(name));
   writeHeader(writer, name, item.size);
   QCryptographicHash hash(QCryptographicHash::Sha256);
   QByteArray buffer(chunkSize, Qt::Uninitialized);
   while (input.pos() < item.size) {
     const auto count = input.read(buffer.data(), qMin<qint64>(buffer.size(), item.size - input.pos()));
-    require(count > 0, QCoreApplication::translate("GameInstance", "读取文件失败：") + name);
+    require(count > 0, QCoreApplication::translate("GameInstance", "读取文件失败：%1").arg(name));
     const QByteArrayView chunk(buffer.constData(), count);
     hash.addData(chunk);
     append(writer, chunk);
   }
   require(input.size() == item.size && hash.result().toHex() == item.sha256 &&
               archive_write_finish_entry(writer) == ARCHIVE_OK,
-          QCoreApplication::translate("GameInstance", "打包过程中文件已更改或写入失败：") + name);
+          QCoreApplication::translate("GameInstance", "打包过程中文件已更改或写入失败：%1").arg(name));
 }
 
 Reader openZip(const QString &path) {
@@ -224,7 +224,7 @@ Tree readSnapshot(const Location &loc, const QString &path) {
     checkParents(game, it.key());
     it->source = game.filePath(it.key());
     require(QFileInfo(it->source).size() == it->size && digest(it->source) == it->sha256,
-            QCoreApplication::translate("GameInstance", "快照文件缺失或校验失败：") + it.key());
+            QCoreApplication::translate("GameInstance", "快照文件缺失或校验失败：%1").arg(it.key()));
   }
   excludePrivateText(tree);
   return tree;
@@ -324,7 +324,7 @@ Tree readZip(const QString &path, const QDir &output, bool world) {
       require(name.startsWith("game/"), QCoreApplication::translate("GameInstance", "ZIP 不符合 ZML 备份格式。"));
       name.remove(0, 5);
       require(included(name, false) && !localMetadata(name),
-              QCoreApplication::translate("GameInstance", "不允许覆盖启动器配置或共享目录：") + name);
+              QCoreApplication::translate("GameInstance", "不允许覆盖启动器配置或共享目录：%1").arg(name));
     }
     const auto remaining = metadata ? (prism ? 1024 * 1024 : maxManifest) : maxBytes - raw.bytes;
     const auto declared = archive_entry_size(header);

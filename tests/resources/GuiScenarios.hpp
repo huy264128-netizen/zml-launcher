@@ -691,7 +691,7 @@ inline void resourcePage(AppContext &context, DotMinecraft &root, const QDir &te
     QTest::mouseClick(importButton, Qt::LeftButton);
     QTRY_COMPARE(list->rowCount(), 1);
     QCOMPARE(list->item(0, 0)->text(), "local.zip");
-    QCOMPARE(list->item(0, 2)->text(), "共享 ZIP");
+    QCOMPARE(list->item(0, 2)->text(), "共享资源库中的 ZIP");
     list->selectRow(0);
     QVERIFY(toggle->isEnabled());
     QTest::mouseClick(toggle, Qt::LeftButton);
@@ -789,7 +789,7 @@ inline void resourcePage(AppContext &context, DotMinecraft &root, const QDir &te
     QTRY_VERIFY(store->isVisible());
     QCOMPARE(source->currentData().toString(), "curseforge");
     QVERIFY(!source->isEnabled());
-    QVERIFY(status->text().contains("API Key"));
+    QVERIFY(status->text().contains("镜像源") && status->text().contains("API 密钥"));
     auto *settings = store->findChild<QPushButton *>("openMirrorSettings");
     QVERIFY(settings);
     SettingsPage mirrors;

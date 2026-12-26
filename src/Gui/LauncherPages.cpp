@@ -262,7 +262,7 @@ struct StorageCoordinator {
         return std::unexpected(QObject::tr("无法锁定游戏目录，请稍后重试。"));
       auto lease = sharedGate->reserveDownloads();
       if (!lease)
-        return std::unexpected(QObject::tr("存在未完成的下载或已有回收在进行。"));
+        return std::unexpected(QObject::tr("请等下载和存储清理完成后再试。"));
       sharedGate->activeLease = lease;
       return lease;
     };
@@ -305,7 +305,7 @@ HomePage *registerLauncherPages(TabManager &tabManager, AppContext &context, Dow
     if (resourceDownload->selectInstance(dir))
       tabManager.selectTab(resourceDownload);
     else
-      QMessageBox::information(management, QObject::tr("下载模组"), QObject::tr("资源下载页正忙或实例不可用，请稍后重试。"));
+      QMessageBox::information(management, QObject::tr("下载模组"), QObject::tr("「资源下载」正忙或所选实例不可用，请稍后重试。"));
   });
   QObject::connect(management, &InstanceManagementPage::downloadResourcesRequested,
                    resourceDownload, [&tabManager, resourceDownload, management](
@@ -313,7 +313,7 @@ HomePage *registerLauncherPages(TabManager &tabManager, AppContext &context, Dow
     if (resourceDownload->selectResource(dir, kind, world))
       tabManager.selectTab(resourceDownload);
     else
-      QMessageBox::information(management, QObject::tr("下载资源"), QObject::tr("资源下载页正忙或实例不可用，请稍后重试。"));
+      QMessageBox::information(management, QObject::tr("下载资源"), QObject::tr("「资源下载」正忙或所选实例不可用，请稍后重试。"));
   });
   QObject::connect(resourceDownload, &ResourceDownloadPage::resourcesChanged,
                    management, &InstanceManagementPage::refreshResources);
@@ -344,6 +344,7 @@ HomePage *registerLauncherPages(TabManager &tabManager, AppContext &context, Dow
     };
     return zml::agent::instanceTargets(context, std::move(mods), std::move(services));
   });
+  chat->setSessionDirectory(context.launcherProfileDir);
   QObject::connect(chat, &ChatPage::instanceModsChanged, management, &InstanceManagementPage::refreshMods);
   QObject::connect(chat, &ChatPage::instanceModsChanged, resourceDownload, &ResourceDownloadPage::reloadInstances);
   QObject::connect(management, &InstanceManagementPage::rootsRefreshed, chat, &ChatPage::reloadInstances);
@@ -591,7 +592,7 @@ HomePage *registerLauncherPages(TabManager &tabManager, AppContext &context, Dow
   updateBindings.saveStartupCheck = [&context, homeRef](bool baseline, bool enabled)
       -> std::expected<void, QString> {
     if (!homeRef || !homeRef->canModifyGlobalSettings())
-      return std::unexpected(QObject::tr("当前无法保存启动检查偏好。"));
+      return std::unexpected(QObject::tr("暂时无法保存启动时检查更新的设置。"));
     auto saved = context.saveCheckLauncherUpdates(baseline, enabled);
     if (saved)
       homeRef->notifyLauncherSettingsChanged();

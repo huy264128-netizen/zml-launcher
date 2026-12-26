@@ -257,12 +257,14 @@ QString launcherStyle(const QPalette &palette) {
     QComboBox#instanceResourceKind, QComboBox#instanceResourceSort { padding-right: 8px; }
     QToolButton#installedModsOrder, QToolButton#instanceResourceOrder { font-size: 16px; color: @accentText@; }
     QPushButton#downloadMods, QPushButton#importLocalMods, QPushButton#checkModUpdates,
-    QPushButton#instanceResourceDownload, QPushButton#instanceResourceImport {
-      padding: 6px 10px;
+    QPushButton#instanceResourceDownload, QPushButton#instanceResourceImport, QPushButton#instanceResourceBackup,
+    QPushButton#applyInstanceManagement, QPushButton#openInstanceSync, QPushButton#openInstanceAutomation {
+      padding: 6px 7px;
     }
     QPushButton#downloadMods:focus, QPushButton#importLocalMods:focus, QPushButton#checkModUpdates:focus,
-    QPushButton#instanceResourceDownload:focus, QPushButton#instanceResourceImport:focus {
-      padding: 5px 9px;
+    QPushButton#instanceResourceDownload:focus, QPushButton#instanceResourceImport:focus, QPushButton#instanceResourceBackup:focus,
+    QPushButton#applyInstanceManagement:focus, QPushButton#openInstanceSync:focus, QPushButton#openInstanceAutomation:focus {
+      padding: 5px 6px;
     }
     QPushButton#refreshManagementManifests, QPushButton#openModsDirectory, QPushButton#refreshInstalledMods,
     QPushButton#instanceResourceOpen, QPushButton#instanceResourceRefresh {
@@ -342,7 +344,7 @@ QString launcherStyle(const QPalette &palette) {
     /* ---------- 按钮 ---------- */
     QPushButton {
       background: @subtle@; color: palette(button-text); border: 1px solid @line@;
-      padding: 6px 14px; border-radius: 8px; min-width: 2em;
+      padding: 6px 14px; border-radius: 8px;
     }
     QPushButton:enabled:hover { background: @subtleHover@; border-color: @lineStrong@; }
     QPushButton:enabled:pressed { background: @subtlePressed@; }
@@ -643,7 +645,7 @@ QString launcherStyle(const QPalette &palette) {
       padding: @navPadding@;
     }
     QListView#settingsNavigation::item {
-      padding: 8px 12px; border-radius: 8px; color: @secondary@;
+      padding: 8px 7px; border-radius: 8px; color: @secondary@;
     }
     QListView#settingsNavigation::item:hover:!selected {
       background: @subtleHover@; color: @ink@;
@@ -736,10 +738,34 @@ QString launcherStyle(const QPalette &palette) {
     QSplitter::handle:vertical { height: 6px; }
 
     /* ---------- 助手对话与审批卡片 ---------- */
-    QTextEdit#chatMessages {
-      background: transparent; border: none; font-size: 15px; padding: 0 12px;
+    QFrame#chatUserMessage, QFrame#chatAssistantMessage,
+    QFrame#chatNoticeMessage, QFrame#toolHistory {
+      background: @surface@; border: 1px solid @line@; border-radius: 12px;
     }
-    QTextEdit#chatMessages:focus { border: none; }
+    QFrame#chatUserMessage { background: @tint@; border-color: @tintStrong@; }
+    QFrame#chatNoticeMessage { background: @subtle@; }
+    QLabel#chatSpeaker { font-weight: 600; color: @accentText@; }
+    QLabel#toolHistorySummary, QToolButton#copyChatMessage,
+    QToolButton#copyToolResult { color: @secondary@; }
+    QToolButton#approvalCategories { padding: 4px 13px 4px 6px; }
+    QToolButton#chatJumpToLatest {
+      background: @surface@; border: 1px solid @lineStrong@; border-radius: 16px;
+    }
+    QToolButton#chatJumpToLatest:hover, QToolButton#chatJumpToLatest:focus {
+      border-color: @accent@; background: @tint@;
+    }
+    QToolButton#toggleToolHistory:checked { background: transparent; }
+    QToolButton#toggleToolHistory:checked:hover { background: @subtleHover@; }
+    QLabel#toolCallState {
+      color: @secondary@; background: @subtle@; font-weight: 600;
+      padding: 3px 9px; border-radius: 8px;
+    }
+    QLabel#toolCallState[tone="active"] { color: @accentText@; background: @tint@; }
+    QLabel#toolCallState[tone="success"] { color: @ink@; background: @subtleHover@; }
+    QLabel#toolCallState[tone="failure"] { color: @dangerText@; background: @dangerTint@; }
+    QTextEdit#assistantMessageBody, QTextEdit#assistantMessageBody:focus {
+      background: transparent; border: none; font-size: 15px; padding: 0;
+    }
     QFrame#composer {
       background: @surface@; border: 1px solid @line@; border-radius: 18px;
     }

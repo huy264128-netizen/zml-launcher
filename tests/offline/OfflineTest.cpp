@@ -29,6 +29,7 @@
 #include <QFileDialog>
 #include "Gui/LauncherPages.hpp"
 #include "Gui/InstanceManagementPage.hpp"
+#include "Gui/InstanceLifecycleDialog.hpp"
 #include "Gui/InstalledModsModel.hpp"
 #include "Gui/InstalledModsWidget.hpp"
 #include "Gui/ResourceDownloadPage.hpp"
@@ -63,6 +64,7 @@
 #include <QLockFile>
 #include <QPlainTextEdit>
 #include <QPushButton>
+#include <QRegularExpression>
 #include <QScrollArea>
 #include <QScrollBar>
 #include <QSignalSpy>
@@ -170,6 +172,9 @@ public:
 #include "../resources/GuiScenarios.hpp"
 #include "AssistantScenarios.hpp"
 #include "LauncherScenarios.hpp"
+#include "../assistant-sessions/LauncherSessionScenario.hpp"
+#include "../assistant-mods/LauncherModScenario.hpp"
+#include "AssistantIntegrationScenario.hpp"
 
 class OfflineTest : public QObject {
     Q_OBJECT
@@ -340,9 +345,36 @@ private slots:
     void integrationPacks() { launcher_test::Scenario(*context, *minecraft, metadata, javaHome()).packs(); }
     void integrationSources() { launcher_test::Scenario(*context, *minecraft, metadata, javaHome()).sources(); }
     void integrationSettings() { launcher_test::Scenario(*context, *minecraft, metadata, javaHome()).settings(); }
+    void assistantSessions() {
+        launcher_test::Scenario scenario(*context, *minecraft, metadata, javaHome());
+        launcher_test::chatSessions(scenario);
+    }
+    void assistantWorkflow_data() {
+        QTest::addColumn<bool>("english");
+        QTest::newRow("zh") << false;
+#ifdef ZML_OFFLINE_TRANSLATIONS
+        QTest::newRow("en") << true;
+#endif
+    }
+    void assistantWorkflow() {
+        QFETCH(bool, english);
+        LauncherTranslations translations;
+        translations.install(english ? "en" : "zh_CN");
+        launcher_test::Scenario scenario(*context, *minecraft, metadata, javaHome());
+        launcher_test::assistantWorkflow(scenario, english);
+    }
+    void assistantTaskResults() {
+        launcher_test::Scenario scenario(*context, *minecraft, metadata, javaHome());
+        launcher_test::assistantTaskResults(scenario);
+    }
     void assistantInstances() {
         LaunchDownloads downloads;
         AssistantScenarios::lifecycle(*context, downloads, chosen().directory);
+    }
+
+    void assistantMods() {
+        launcher_test::Scenario scenario(*context, *minecraft, metadata, javaHome());
+        launcher_test::assistantMods(scenario);
     }
 
     void assistantRuntime() {
@@ -611,7 +643,9 @@ private slots:
         QTRY_COMPARE_WITH_TIMEOUT(done.count(), 7, 10000);
         QCOMPARE(done.last().first().toInt(), -1);
         QCOMPARE(failed.size(), 1);
-        QVERIFY(failed.first().first().toString().contains("校验失败"));
+        const auto verificationError = failed.first().first().toString();
+        QVERIFY(verificationError.contains("Java 未通过校验"));
+        QVERIFY(verificationError.contains("设置 → Java 运行时"));
         QCOMPARE(downloads.requests.size(), 4);
         // 提供同主版本的新补丁，走首页的自动更新入口。之前的目录仍保留。
         QVERIFY(write(root->filePath("fixture-jre/release"), JavaFixture::files(*target, 1).first().bytes));
@@ -663,11 +697,15 @@ private slots:
         configurePage(page);
         QCOMPARE(page.findChild<QComboBox *>("onlineAccountSelector")->currentIndex(), -1);
         QVERIFY(!page.findChild<QPushButton *>("launchGame")->isEnabled());
+        auto *launchHint = page.findChild<QLabel *>("launchHint");
+        QVERIFY(launchHint && !launchHint->isHidden());
+        QVERIFY(launchHint->text().contains("启动设置") && launchHint->text().contains("选择微软账号"));
         const auto before = read(instance.config);
         QVERIFY(QDir().mkpath(context->dotMinecraftConfig));
         page.findChild<QComboBox *>("onlineAccountSelector")->setCurrentIndex(0);
+        QVERIFY(launchHint->isHidden());
         page.findChild<QPushButton *>("saveLaunchSettings")->click();
-        QVERIFY(page.findChild<QLabel *>("launchSettingsStatus")->text().contains("无法保存"));
+        QVERIFY(page.findChild<QLabel *>("launchSettingsStatus")->text().contains("未能保存启动设置"));
         QCOMPARE(read(instance.config), before);
         QCOMPARE(context->minecraftDirs.first().launchMode, "process");
 
@@ -1259,6 +1297,7 @@ private slots:
         QVERIFY(!widget.moveNodeAction()->isEnabled());
         const auto saved = read(minecraft->instanceNodesConfigPath());
         QVERIFY(!widget.createFolder("base"));
+        QVERIFY(error->text().contains("分组不能与实例同名"));
         QVERIFY(!widget.renameFolder("游戏", "base"));
         QVERIFY(!widget.moveNode("游戏", "子目录"));
         QCOMPARE(changed.count(), 4);
@@ -1469,12 +1508,20 @@ private slots:
         InstanceTreeWidget widget(*minecraft);
         widget.show();
         auto *tree = widget.findChild<QTreeWidget *>("instanceTree");
+        QCOMPARE(tree->topLevelItem(0)->text(0), "所有实例");
+        QCOMPARE(widget.createFolderAction()->text(), "新建分组…");
+        QCOMPARE(widget.renameFolderAction()->text(), "重命名分组…");
+        QCOMPARE(widget.moveNodeAction()->text(), "移至分组…");
+        QCOMPARE(widget.removeEmptyFolderAction()->text(), "删除空分组");
         auto fillDialog = [this](const QString &value) {
             QTimer::singleShot(0, this, [value] {
                 auto *dialog = qobject_cast<QInputDialog *>(QApplication::activeModalWidget());
                 QVERIFY(dialog);
+                const auto targets = dialog->comboBoxItems();
                 dialog->setTextValue(value);
                 dialog->accept();
+                if (value.startsWith("所有实例"))
+                    QCOMPARE(targets, QStringList{value});
             });
         };
         fillDialog("菜单目录");
@@ -1486,10 +1533,10 @@ private slots:
         auto *rootItem = tree->topLevelItem(0);
         for (int i = 0; i < rootItem->childCount(); ++i)
             if (rootItem->child(i)->text(0) == "base") tree->setCurrentItem(rootItem->child(i));
-        fillDialog("/重命名目录");
+        fillDialog("所有实例 / 重命名目录");
         widget.moveNodeAction()->trigger();
         QCOMPARE(minecraft->instanceChildren("重命名目录"), QStringList{"base"});
-        fillDialog("/");
+        fillDialog("所有实例");
         widget.moveNodeAction()->trigger();
         QVERIFY(minecraft->instanceChildren().contains("base"));
     }
@@ -1841,14 +1888,14 @@ private slots:
             QVERIFY(page.grab().save(path));
         }
         showTab("启动诊断");
-        QVERIFY(report->toPlainText().contains("GraalVM 已开启"));
+        QVERIFY(report->toPlainText().contains("已开启 GraalVM"));
         showTab("启动设置");
         save->click();
         const auto config = chosen().config;
         QVERIFY(QJsonDocument::fromJson(read(config)).object()["useGraalVM"].toBool());
         showTab("启动诊断");
         versions->setCurrentIndex(versions->findData("base"));
-        QVERIFY(!report->toPlainText().contains("GraalVM 已开启"));
+        QVERIFY(!report->toPlainText().contains("已开启 GraalVM"));
         showTab("启动设置");
         versions->setCurrentIndex(versions->findData("other"));
         QVERIFY(!option->isChecked());
@@ -2307,6 +2354,7 @@ private slots:
         auto *message = page.findChild<QLabel *>("instanceManagementStatus");
         QSignalSpy changed(&page, &InstanceManagementPage::instancesChanged);
         QVERIFY(mc && forge && neo && name && versionMode && apply);
+        QCOMPARE(versionMode->text(), QStringLiteral("版本绑定实例"));
         auto *scroll = page.findChild<QScrollArea *>("managementSettingsScroll");
         auto *forgeCard = page.findChild<QWidget *>("managementForgeCard");
         auto *neoCard = page.findChild<QWidget *>("managementNeoForgeCard");
@@ -2878,7 +2926,7 @@ private slots:
         controller->start(*minecraft, instance, profile);
         QTRY_COMPARE_WITH_TIMEOUT(controller->phase(), OfflineLaunchController::Phase::Running, 5000);
         QVERIFY(!capture->isEnabled() && threads->topLevelItemCount() == 0);
-        QVERIFY(status->text().contains("JNI"));
+        QVERIFY(status->text().contains("ZML Host"));
         QCOMPARE(heap->text(), QStringLiteral("—"));
         controller->stop();
         QTRY_VERIFY_WITH_TIMEOUT(!controller->isBusy(), 5000);
@@ -2925,6 +2973,8 @@ private slots:
         QCOMPARE(tabs->count(), 5);
         QCOMPARE(stack->count(), tabs->count());
         QVERIFY(!button->isEnabled());
+        auto *instancePath = page.findChild<QLabel *>("gameWorkingDirectory");
+        QVERIFY(instancePath && instancePath->isHidden());
         auto *tree = page.findChild<QTreeWidget *>("instanceTree");
         QVERIFY(tree);
         tree->expandAll();
@@ -2941,6 +2991,26 @@ private slots:
         QCOMPARE(page.findChild<QComboBox *>("versionSelector")->currentData().toString(), "child");
         page.findChild<QComboBox *>("javaSelector")->setEditText(javaHome());
         QVERIFY(button->isEnabled());
+        auto *mode = page.findChild<QComboBox *>("backendSelector");
+        auto *note = page.findChild<QLabel *>("backendNote");
+        auto *graal = page.findChild<QCheckBox *>("useGraalVM");
+        auto *javaHint = page.findChild<QLabel *>("javaAutoHint");
+        QVERIFY(mode && note && graal && javaHint);
+        graal->setChecked(false);
+        QVERIFY(javaHint->isHidden());
+        mode->setCurrentIndex(mode->findData("process"));
+        QVERIFY(note->text().contains("CPU"));
+        mode->setCurrentIndex(mode->findData("jni"));
+        QCOMPARE(mode->currentText(), QStringLiteral("ZML Host"));
+        QVERIFY(note->text().contains("垃圾回收"));
+        graal->setChecked(true);
+        QVERIFY(!javaHint->isHidden() && javaHint->text().contains("GraalVM"));
+        QVERIFY(note->text().contains("GraalVM") && !note->text().contains("垃圾回收"));
+        mode->setCurrentIndex(mode->findData("process"));
+        QVERIFY(note->text().contains("GraalVM"));
+        graal->setChecked(false);
+        QVERIFY(!note->text().contains("GraalVM"));
+        QVERIFY(javaHint->isHidden());
         for (int i = 1; i < sections->count(); ++i) {
             QVERIFY(sections->isTabEnabled(i));
             QTest::mouseClick(sections->tabBar(), Qt::LeftButton, {}, sections->tabBar()->tabRect(i).center());
@@ -2965,6 +3035,7 @@ private slots:
         sections->setCurrentIndex(0);
         tabs->setCurrentIndex(2);
         QVERIFY(page.findChild<QWidget *>("launchSettingsPage")->isVisible());
+        QVERIFY(instancePath->isVisible() && !instancePath->text().isEmpty());
         versions->setCurrentIndex(versions->findData("base"));
         QCOMPARE(name->text(), "base");
         versions->setCurrentIndex(versions->findData("child"));
@@ -2996,6 +3067,7 @@ private slots:
         for (int i = 2; i < sections->count(); ++i) QVERIFY(!sections->isTabEnabled(i));
         QVERIFY(page.instancePanel()->addMinecraftDirectory(QDir(root->filePath("empty-minecraft"))));
         QVERIFY(page.selectedInstanceDirectory().isEmpty());
+        QVERIFY(instancePath->isHidden());
         QVERIFY(!button->isEnabled());
         auto *directories = page.findChild<QComboBox *>("managementMinecraftDirectory");
         const int original = directories->findData(minecraft->dotMinecraftDirectory.absolutePath());
@@ -3038,6 +3110,7 @@ private slots:
         auto *dialog = page.findChild<ServerDialog *>();
         QVERIFY(dialog);
         QVERIFY(!dialog->findChild<QPushButton *>("saveServer")->isEnabled());
+        QVERIFY(dialog->findChild<QLabel *>("emptyServerBookmarks")->isHidden());
         QVERIFY(!dialog->findChild<QPushButton *>("joinServer")->isEnabled());
         QCOMPARE(read(path), "bad");
         auto instance = chosen();
@@ -3062,12 +3135,21 @@ private slots:
         auto *address = dialog->findChild<QLineEdit *>("serverAddress");
         auto *join = dialog->findChild<QPushButton *>("joinServer");
         QVERIFY(join->isEnabled());
+        auto *empty = dialog->findChild<QLabel *>("emptyServerBookmarks");
+        auto *save = dialog->findChild<QPushButton *>("saveServer");
+        QVERIFY(empty && !empty->isHidden() && empty->text().contains("临时加入"));
+        QCOMPARE(save->text(), "添加到收藏");
         name->setText("测试服务器");
         address->setText("test.EXAMPLE:1234");
-        dialog->findChild<QPushButton *>("saveServer")->click();
+        save->click();
+        QVERIFY(empty->isHidden());
+        QCOMPARE(save->text(), "保存更改");
         QCOMPARE(dialog->findChild<QListWidget *>("serverList")->count(), 1);
         QCOMPARE(address->text(), "test.example:1234");
         dialog->findChild<QPushButton *>("newServer")->click();
+        QVERIFY(name->text().isEmpty() && address->text().isEmpty());
+        QCOMPARE(save->text(), "添加到收藏");
+        QCOMPARE(dialog->findChild<QListWidget *>("serverList")->count(), 1);
         name->setText("第二个");
         address->setText("localhost");
         dialog->findChild<QPushButton *>("saveServer")->click();
@@ -3104,6 +3186,30 @@ private slots:
         QVERIFY(!read(chosen().config).contains("test.example"));
         QVERIFY(!QFileInfo::exists(chosen().directory.filePath("servers.dat")));
         QVERIFY(pageDownloads.requests.isEmpty());
+    }
+
+    void instanceLifecycleUi() {
+        namespace lc = zml::lifecycle;
+        const auto game = chosen().directory;
+        QVERIFY(write(game.filePath("saves/Survival/level.dat"), "world"));
+        QVERIFY(lc::createConfigurationVersion(game, "settings"));
+        QVERIFY(lc::createSnapshot(game, "instance"));
+        QVERIFY(lc::createWorldSnapshot(game, "Survival", "world"));
+        InstanceLifecycleDialog dialog(minecraft->dotMinecraftDirectory, game);
+        auto *tabs = dialog.findChild<QTabWidget *>("lifecycleTabs");
+        auto *history = dialog.findChild<QTreeWidget *>("lifecycleHistory");
+        auto *timeline = dialog.findChild<QTreeWidget *>("lifecycleVersions");
+        QVERIFY(tabs && history && timeline);
+        tabs->setCurrentIndex(1);
+        QCOMPARE(tabs->tabText(tabs->currentIndex()), QStringLiteral("实例与世界快照"));
+        QTRY_COMPARE(history->topLevelItemCount(), 2);
+        QCOMPARE(history->findItems("实例快照", Qt::MatchExactly, 1).size(), 1);
+        QCOMPARE(history->findItems("世界快照 · Survival", Qt::MatchExactly, 1).size(), 1);
+        tabs->setCurrentIndex(3);
+        QCOMPARE(tabs->tabText(tabs->currentIndex()), QStringLiteral("配置时间线"));
+        QTRY_COMPARE(timeline->topLevelItemCount(), 1);
+        QCOMPARE(timeline->headerItem()->text(0), QStringLiteral("修订版"));
+        QCOMPARE(timeline->topLevelItem(0)->text(2), QStringLiteral("settings"));
     }
 
     void uiLaunch() {
@@ -3167,7 +3273,7 @@ private slots:
             auto *repair = dialog->findChild<QPushButton *>("repairVersionFiles");
             QVERIFY(report->toPlainText().contains("内存耗尽"));
             QVERIFY(report->toPlainText().contains("模组冲突"));
-            QVERIFY(report->toPlainText().contains("返回码    -1"));
+            QVERIFY(report->toPlainText().contains("上次游戏退出码    -1"));
             QVERIFY(!report->toPlainText().contains("fixture-secret"));
             QVERIFY(!report->toPlainText().contains("mc-jwt-token"));
             QVERIFY(!repair->isEnabled());
@@ -3444,19 +3550,179 @@ private slots:
 
 
 
-    void nativeImageModes() {
+private:
+    void createGraalVM(const QDir &home, int major) {
         // 只检查准备结果，不执行占位工具或镜像。
-        const QDir home(root->filePath("graal"));
 #ifdef Q_OS_WIN
         const auto files = {"bin/java.exe", "bin/native-image.exe", "bin/native-image-agent.dll"};
 #else
         const auto files = {"bin/java", "bin/native-image", "lib/libnative-image-agent.so"};
 #endif
-        QVERIFY(write(home.filePath("release"), "JAVA_VERSION=\"25\"\n"));
+        QVERIFY(write(home.filePath("release"), "JAVA_VERSION=\"" + QByteArray::number(major) + "\"\n"));
         for (const auto *name : files) {
             QVERIFY(write(home.filePath(name), "fixture"));
             QVERIFY(QFile::setPermissions(home.filePath(name), QFile::ReadOwner | QFile::ExeOwner));
         }
+    }
+
+private slots:
+    void nativeImageDependencies() {
+        const auto instance = chosen();
+        const auto original = instance.generateBootArg(*profile.launchAccount(), LaunchTarget::NativeImage);
+        QVERIFY(original);
+        const auto joml = root->filePath("lib 中文/joml-1.10.9.jar");
+        const auto netty = root->filePath("netty-codec-http-4.2.16.Final.jar");
+        const auto log4j = root->filePath("log4j-slf4j2-impl-2.26.0.jar");
+        const auto old = QByteArray::fromHex("cafebabe0000002e") + "annotations";
+        const auto fixed = QByteArray::fromHex("cafebabe00000031") + "annotations";
+        const auto jar = archiveFiles({{"org/joml/package-info.class", old},
+                                       {"org/joml/sampling/package-info.class", old},
+                                       {"org/joml/experimental/package-info.class", fixed},
+                                       {"org/joml/Vector3f.class", old}});
+        QVERIFY(!jar.isEmpty() && write(joml, jar));
+        QVERIFY(write(netty, "fixture") && write(log4j, "fixture"));
+        for (int major : {21, 25}) {
+            const QDir home(root->filePath("graal-" + QString::number(major)));
+            createGraalVM(home, major);
+            auto plan = *original;
+            QStringList paths{clientPath(), netty};
+            if (major == 25) paths << joml << log4j;
+            const auto cp = paths.join(QDir::listSeparator());
+            plan.jvmArguments = {"-cp", cp};
+            const auto image = NativeImagePlan::prepare(plan, LaunchModes::Backend::Process,
+                context->launcherProfileDir, *instance.usingVersion, GraalVMSearch(*context, home.absolutePath()));
+            if (!image) QFAIL(qPrintable(image.error().message));
+            QCOMPARE(plan.jvmArguments.last(), cp);
+            QCOMPARE((*image)->classPath, paths);
+            const auto &stage = (*image)->staging;
+            QVERIFY(write(stage->filePath("metadata/reflect-config.json"), "[]"));
+            const auto args = (*image)->compilerArguments();
+            QVERIFY(args);
+            QCOMPARE(args->contains("--no-fallback"), major == 21);
+            QCOMPARE(args->contains("--exclude-config"), major == 25);
+            if (major == 25) {
+                paths.insert(2, "joml-packages");
+                QCOMPARE(read(stage->filePath("joml-packages/org/joml/package-info.class")), fixed);
+                QCOMPARE(read(stage->filePath("joml-packages/org/joml/sampling/package-info.class")), fixed);
+                QVERIFY(!QFileInfo::exists(stage->filePath("joml-packages/org/joml/experimental/package-info.class")));
+                QVERIFY(!QFileInfo::exists(stage->filePath("joml-packages/org/joml/Vector3f.class")));
+                QCOMPARE(read(joml), jar);
+            }
+            QCOMPARE(read(stage->filePath("classpath.args")), ("-cp\n\"" + paths.join(QDir::listSeparator()) + "\"\n").toUtf8());
+        }
+    }
+
+    void nativeImageNetty_data() {
+        QTest::addColumn<QString>("version");
+        QTest::addColumn<bool>("withLog4j");
+        QTest::addColumn<bool>("exclude");
+        for (const auto *v : {"4.1.118", "4.2.7", "4.2.15", "4.2.16", "4.2.19"}) {
+            QTest::newRow(v) << QString::fromLatin1(v) << true << true;
+            QTest::addRow("%s-no-log4j", v) << QString::fromLatin1(v) << false << false;
+        }
+        QTest::newRow("other-4.1") << QStringLiteral("4.1.119") << true << false;
+        QTest::newRow("other-4.2") << QStringLiteral("4.2.17") << true << false;
+    }
+
+    void nativeImageNetty() {
+        QFETCH(QString, version);
+        QFETCH(bool, withLog4j);
+        QFETCH(bool, exclude);
+        const auto instance = chosen();
+        auto plan = instance.generateBootArg(*profile.launchAccount(), LaunchTarget::NativeImage);
+        QVERIFY(plan);
+        const QDir home(root->filePath("graal-netty"));
+        createGraalVM(home, 25);
+        const auto netty = root->filePath("netty-codec-http-" + version + ".Final.jar");
+        QVERIFY(write(netty, "fixture"));
+        QStringList paths{clientPath(), netty};
+        if (withLog4j) {
+            paths << root->filePath("log4j-slf4j2-impl-2.24.1.jar");
+            QVERIFY(write(paths.last(), "fixture"));
+        }
+        plan->jvmArguments = {"-cp", paths.join(QDir::listSeparator())};
+        const auto image = NativeImagePlan::prepare(*plan, LaunchModes::Backend::Process,
+            context->launcherProfileDir, *instance.usingVersion, GraalVMSearch(*context, home.absolutePath()));
+        if (!image) QFAIL(qPrintable(image.error().message));
+        const auto &args = (*image)->compilerOptions;
+        QCOMPARE(args.count("--exclude-config"), exclude ? 1 : 0);
+        if (!exclude) return;
+        const auto pos = args.indexOf("--exclude-config");
+        const QRegularExpression jar(args.value(pos + 1));
+        QVERIFY(jar.match(netty).hasMatch());
+        QVERIFY(!jar.match("netty-codec-http-4.2.17.Final.jar").hasMatch());
+        QCOMPARE(args.value(pos + 2), R"(META-INF/native-image/io\.netty/netty-codec-http/native-image\.properties)");
+    }
+
+    void nativeImageNeoForge() {
+        const auto instance = chosen();
+        const auto original = instance.generateBootArg(*profile.launchAccount(), LaunchTarget::NativeImage);
+        QVERIFY(original);
+        const QDir home(root->filePath("graal-neo"));
+        createGraalVM(home, 25);
+        const GraalVMSearch search(*context, home.absolutePath());
+        const auto lwjgl = root->filePath("lib 中文/lwjgl-3.4.3-mojang.jar");
+        const auto base = QByteArray::fromHex("cafebabe00000034");
+        const auto jar = archiveFiles({{"org/lwjgl/system/JNI.class", base + "jni"},
+                                       {"org/lwjgl/system/Upcalls.class", base + "upcalls"},
+                                       {"META-INF/versions/25/org/lwjgl/system/JNI.class", base + "ffm"}});
+        QVERIFY(!jar.isEmpty() && write(lwjgl, jar));
+        const auto loader = root->filePath("loader-13.0.0.jar");
+        QVERIFY(write(loader, "fixture"));
+        const QStringList paths{lwjgl, loader, clientPath()};
+        const auto cp = paths.join(QDir::listSeparator());
+        for (bool neoForge : {false, true}) {
+            auto plan = *original;
+            if (neoForge) plan.mainClass = "net/neoforged/fml/startup/Client";
+            plan.jvmArguments = {"--add-opens", "java.base/java.lang.invoke=ALL-UNNAMED",
+                                 "--add-exports=java.base/jdk.internal.misc=ALL-UNNAMED",
+                                 "--add-opens=java.base/java.io=ALL-UNNAMED", "--class-path=" + cp};
+            const auto image = NativeImagePlan::prepare(plan, LaunchModes::Backend::Jni,
+                context->launcherProfileDir, *instance.usingVersion, search);
+            if (!image) QFAIL(qPrintable(image.error().message));
+            const auto &stage = (*image)->staging;
+            QCOMPARE((*image)->classPath, paths);
+            QCOMPARE(plan.jvmArguments.last(), "--class-path=" + cp);
+            QCOMPARE(read(lwjgl), jar);
+            QVERIFY(write(stage->filePath("metadata/reachability-metadata.json"), "{}"));
+            const auto args = (*image)->compilerArguments();
+            QVERIFY(args);
+            QCOMPARE(args->contains("-H:+RuntimeClassLoading"), neoForge);
+            QCOMPARE(args->contains("--add-opens=java.base/java.lang.invoke=ALL-UNNAMED"), neoForge);
+            QCOMPARE(args->contains("--add-exports=java.base/jdk.internal.misc=ALL-UNNAMED"), neoForge);
+            QVERIFY(!args->contains("--add-opens=java.base/java.io=ALL-UNNAMED"));
+            QVERIFY(!args->contains("--add-exports=jdk.naming.dns/com.sun.jndi.dns=java.naming"));
+            QCOMPARE(args->filter("-H:IncludeResourceBundles=joptsimple.ExceptionMessages").size(), neoForge ? 1 : 0);
+            const auto preserved = args->filter("-H:Preserve=").join(',');
+            for (const auto &item : {"java.util", "java.nio.charset", "io.netty.util"})
+                QCOMPARE(preserved.contains("package=" + QString::fromLatin1(item) + ","), neoForge);
+            QCOMPARE(args->filter("-H:ExcludeResources=").size(), neoForge ? 1 : 0);
+            QCOMPARE(read(stage->filePath("classpath.args")).contains("lwjgl-jni"), neoForge);
+            if (neoForge) {
+                QCOMPARE(read(stage->filePath("lwjgl-jni/org/lwjgl/system/JNI.class")), base + "jni");
+                QCOMPARE(read(stage->filePath("lwjgl-jni/org/lwjgl/system/Upcalls.class")), base + "upcalls");
+                const QRegularExpression exclusions(args->filter("-H:ExcludeResources=").first().section('=', 1));
+                for (const auto &marker : {"net/minecraft/DetectedVersion.class", "net/minecraft/client/Minecraft.class",
+                                           "assets/.mcassetsroot", "data/.mcassetsroot"})
+                    QVERIFY(exclusions.match(QString::fromLatin1(marker)).hasMatch());
+                QVERIFY(!exclusions.match("assets/minecraft/textures/gui/title/mojangstudios.png").hasMatch());
+                QVERIFY(write((*image)->program, "image"));
+                QVERIFY(write(stage->filePath("game.h"), "int run_main("));
+                const auto hash = (*image)->verifyBuild();
+                QVERIFY(hash && (*image)->publish(*hash));
+            }
+        }
+        auto plan = *original;
+        plan.mainClass = "net.neoforged.fml.startup.Client";
+        plan.jvmArguments = {"-cp", cp};
+        const auto changed = NativeImagePlan::prepare(plan, LaunchModes::Backend::Jni,
+            context->launcherProfileDir, *instance.usingVersion, search);
+        QVERIFY(changed && (*changed)->firstLaunch());
+    }
+
+    void nativeImageModes() {
+        const QDir home(root->filePath("graal"));
+        createGraalVM(home, 25);
         const auto instance = chosen();
         const GraalVMSearch search(*context, home.absolutePath());
         const auto original = instance.generateBootArg(*profile.launchAccount(), LaunchTarget::NativeImage);
@@ -3485,6 +3751,9 @@ private slots:
                 QVERIFY(cached && !(*cached)->firstLaunch());
                 QCOMPARE((*cached)->program, program);
                 QVERIFY(plan.jvmArguments.filter("native-image-agent").isEmpty());
+                QCOMPARE(plan.jvmArguments.filter("-Djava.class.path="),
+                         QStringList{"-Djava.class.path=" + (*cached)->classPath.join(QDir::listSeparator())});
+                QVERIFY(!plan.jvmArguments.contains("-cp"));
             }
             QVERIFY(write(program, "damaged"));
             {

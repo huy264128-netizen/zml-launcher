@@ -16,7 +16,7 @@ struct InstalledResource {
   QString path;
   bool enabled = true;
   bool directory = false;
-  QString archive; // 地图保留只读安装包，实际世界从不与共享库硬链接。
+  QString archive; // 地图保留只读安装包，实际世界从不与共享资源库硬链接。
   QString libraryEntry;
   std::optional<FileIdentity> identity;
   qint64 size = 0;

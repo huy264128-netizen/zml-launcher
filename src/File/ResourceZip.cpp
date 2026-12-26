@@ -81,8 +81,7 @@ Result<void> visit(const QString &path, const Select &select) {
       file.setFileName(output->path);
       if (!QDir().mkpath(QFileInfo(file).absolutePath()) ||
           !file.open(QIODevice::WriteOnly | QIODevice::NewOnly))
-        return std::unexpected(QCoreApplication::translate("File", "无法创建 ZIP 暂存文件：") +
-                               name);
+        return std::unexpected(QCoreApplication::translate("File", "无法创建临时 ZIP 文件：%1").arg(name));
     } else if (!output->bytes && !output->verify) {
       continue;
     }

@@ -30,7 +30,7 @@ class Instance{
     QString selectedOfflineAccount; // 持久化离线账号 UUID，不保存令牌。
     QString selectedOnlineAccount; // 持久化微软在线账号 UUID，不保存令牌。
     QString selectedAccountType; // 启动时仅使用 online，保留旧配置的读取兼容性。
-    VersionSpec requiredVersion;//对于Version as instance 模式忽略此配置
+    VersionSpec requiredVersion; // 版本绑定实例直接使用绑定版本的元数据。
     [[nodiscard]] QString name() const;
     std::shared_ptr<const Version> usingVersion; // 不引用 QList 内元素，复制/刷新实例不会悬空。
     std::optional<VersionError> versionError;

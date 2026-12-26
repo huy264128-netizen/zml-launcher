@@ -144,7 +144,7 @@ UpdatesSettingsSection::UpdatesSettingsSection(AppContext &app,
   package = textLabel(details, "launcherReleasePackage");
   hash = wrappedText(details, "launcherReleaseHash", "SHA-256");
   target = wrappedText(details, "launcherUpdateTarget", tr("安装位置"));
-  form->addRow(tr("发行包"), package);
+  form->addRow(tr("更新包"), package);
   form->addRow("SHA-256", hash);
   form->addRow(tr("安装位置"), target);
   release->addLayout(form);
@@ -152,13 +152,10 @@ UpdatesSettingsSection::UpdatesSettingsSection(AppContext &app,
       textLabel(details, "launcherNotesTitle", tr("变更说明"), true));
   notes = wrappedText(details, "launcherReleaseNotes", tr("变更说明"));
   release->addWidget(notes);
-  release->addWidget(textLabel(
-      details, "launcherUpdateScope",
-      tr("安装只替换启动器程序。旧版会备份到同一目录，重启后生效。")));
   column->addWidget(details);
 
   auto *actions = new QHBoxLayout;
-  download = button("downloadLauncherUpdate", tr("下载并校验"));
+  download = button("downloadLauncherUpdate", tr("下载并校验更新包"));
   install = button("applyLauncherUpdate", tr("安装更新…"));
   cancel = button("cancelLauncherUpdate", tr("放弃本次更新"));
   actions->addWidget(download);
@@ -172,16 +169,13 @@ UpdatesSettingsSection::UpdatesSettingsSection(AppContext &app,
   line->setObjectName("settingsDivider");
   line->setAttribute(Qt::WA_StyledBackground);
   column->addWidget(line);
-  startup = new QCheckBox(tr("启动时检查稳定版"), this);
+  startup = new QCheckBox(tr("打开启动器时检查更新，发现新版后由我决定是否下载"), this);
   startup->setObjectName("checkLauncherUpdates");
   column->addWidget(startup);
-  column->addWidget(textLabel(this, "launcherStartupHelp",
-                              tr("保存后从下次启动起生效。启动检查只获取发行信"
-                                 "息，下载和安装需分别操作。")));
   preferenceStatus = textLabel(this, "launcherStartupStatus");
   column->addWidget(preferenceStatus);
   auto *preferences = new QHBoxLayout;
-  save = button("saveStartupCheck", tr("保存启动偏好"));
+  save = button("saveStartupCheck", tr("保存更新设置"));
   discard = button("discardStartupCheck", tr("取消更改"));
   preferences->addWidget(save);
   preferences->addWidget(discard);
@@ -300,12 +294,12 @@ void UpdatesSettingsSection::refresh() {
   QString message;
   if (conflict)
     message = tr(
-        "启动检查偏好已在其他位置更改。请取消本页更改，载入最新值后再编辑。");
+        "检查更新的设置已在其他位置更改。点击「取消更改」查看最新设置。");
   else if (saveFailed)
     message =
-        tr("启动偏好未能保存。请检查默认设置和配置目录的写入权限后重试。");
+        tr("无法保存更新设置。请检查启动器配置目录的写入权限后重试。");
   else if (!canSavePreference())
-    message = tr("首次设置尚未完成。请先在“常规”中完成设置，再修改启动检查。");
+    message = tr("请先在「常规」中完成首次设置，再更改启动时检查更新的选项。");
   preferenceStatus->setText(message);
   preferenceStatus->setVisible(!message.isEmpty());
   startup->setEnabled(editable && canSavePreference() && !conflict);
@@ -317,7 +311,7 @@ void UpdatesSettingsSection::refresh() {
     activity += tr(" 取消后可在下载中心查看任务状态。");
   if (confirmationExpired)
     activity =
-        tr("安装位置或发行包已变化，确认已失效。请放弃本次更新并重新检查。");
+        tr("安装位置或更新包已更改，原确认已失效。请点击「放弃本次更新」，然后重新检查更新。");
   display(status, activity.isEmpty() ? tr("尚未检查更新。") : activity);
   status->setVisible(bool(updater));
   check->setVisible(checkable(phase));
@@ -350,7 +344,7 @@ void UpdatesSettingsSection::showRelease() {
   }
   const auto &release = updater->release();
   version->setText(
-      tr("稳定版  %1 → %2")
+      tr("当前版本 %1 → 稳定版 %2")
           .arg(LauncherUpdater::installedVersion(), release.version));
   package->setText(
       tr("%1  ·  %2")
@@ -419,6 +413,8 @@ void UpdatesSettingsSection::confirmInstall() {
                               QMessageBox::Yes | QMessageBox::No, this);
   box->setAttribute(Qt::WA_DeleteOnClose);
   box->setTextFormat(Qt::PlainText);
+  box->button(QMessageBox::Yes)->setText(tr("安装更新"));
+  box->button(QMessageBox::No)->setText(tr("暂不安装"));
   box->setDefaultButton(QMessageBox::No);
   box->setEscapeButton(QMessageBox::No);
   confirmation = box;

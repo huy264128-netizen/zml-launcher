@@ -138,20 +138,20 @@ void InstanceManagementPage::setupAutomation() {
         case au::Stage::Snapshot: show(game, tr("正在生成恢复点…")); break;
         case au::Stage::WaitingForSync: show(game, tr("等待其他同步任务结束…")); break;
         case au::Stage::Checking: show(game, tr("正在核对同步授权…")); break;
-        case au::Stage::Previewing: show(game, tr("正在检查两端差异…")); break;
+        case au::Stage::Previewing: show(game, tr("正在比较本机和云端的文件…")); break;
         case au::Stage::Applying: show(game, tr("正在按已确认的方向同步…")); break;
         }
     });
     connect(policies, &au::InstanceAutomation::previewReady, this,
             [this, show](QUuid id, QDir game, const st::SyncPlan &plan) {
         if (policies->activeJob(game) == id)
-            show(game, tr("检测到 %1 个同步分组，正在检查冲突和授权。").arg(plan.items().size()));
+            show(game, tr("找到 %1 个同步项，正在检查文件冲突和同步权限。").arg(plan.items().size()));
     });
     connect(policies, &au::InstanceAutomation::finished, this, [this, show](const au::Report &report) {
         if (policies->activeJob(report.game).isNull()) {
             auto message = report.message;
             if (report.outcome == au::Outcome::NeedsReview || report.outcome == au::Outcome::Failed)
-                message = tr("请打开“自动化”或“云同步”手动检查。%1").arg(message);
+                message = tr("请在「基本设置」中打开「实例自动化」或「云同步」查看详情。%1").arg(message);
             show(report.game, message);
         }
         if (report.outcome == au::Outcome::Synced) {
@@ -163,7 +163,7 @@ void InstanceManagementPage::setupAutomation() {
     });
     connect(policies, &au::InstanceAutomation::retentionRequested, this,
             [show](const QDir &game, int keep, const QString &snapshot) {
-        show(game, tr("全量快照已超过建议保留的 %1 份，所有快照均已保留。可在“设置 → 存储与备份”查看占用。最新恢复点为 %2")
+        show(game, tr("实例快照已超过建议保留的 %1 份，所有快照均已保留。可在“设置 → 存储与备份”查看占用。最新恢复点为 %2")
                        .arg(keep).arg(QDir::toNativeSeparators(snapshot)));
     });
 }

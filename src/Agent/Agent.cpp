@@ -7,14 +7,40 @@
 #include <QJsonDocument>
 #include <QMetaMethod>
 #include <QNetworkReply>
+#include <QSignalBlocker>
 #include <QtConcurrentRun>
+#include <algorithm>
 
 namespace zml::agent {
 namespace {
-QString toolError(const QString &error) {
-  return QString::fromUtf8(QJsonDocument(QJsonObject{{"error", error}})
-                               .toJson(QJsonDocument::Compact));
+QString jsonText(const QJsonObject &value) {
+  return QString::fromUtf8(QJsonDocument(value).toJson(QJsonDocument::Compact));
 }
+
+bool isControl(const QString &name) {
+  return name == "monitor" || name == "wait" || name == "yield";
+}
+
+void appendControls(QList<ToolDefinition> &tools) {
+  const auto handle = QStringLiteral(
+      R"({"type":"object","properties":{"id":{"type":"string","minLength":1,"maxLength":64}},"required":["id"],"additionalProperties":false})");
+  tools.append(
+      {"monitor",
+       QStringLiteral("用 task_id 查看本轮查询状态，不等待、不领取结果。"),
+       handle});
+  tools.append(
+      {"wait",
+       QStringLiteral("等待并领取指定 task_id 的查询结果。每项只能领取一次。"),
+       handle});
+  tools.append(
+      {"yield",
+       QStringLiteral("按完成顺序一次领取全部就绪结果。没有就绪结果时等待下一项"
+                      "，有待领取结果时先领取再变更。"),
+       QStringLiteral(
+           R"({"type":"object","properties":{},"additionalProperties":false})")});
+}
+
+QString toolError(const QString &error) { return jsonText({{"error", error}}); }
 
 // 不显示响应正文、请求头或带凭据的服务端错误描述。
 QString requestError(int status, QNetworkReply::NetworkError error) {
@@ -48,7 +74,10 @@ Agent::Agent(Model model, QObject *parent)
           [this] { fail(QCoreApplication::translate("Agent", "模型或工具执行超时")); });
 }
 
-Agent::~Agent() { stop(); }
+Agent::~Agent() {
+  const QSignalBlocker blocker(this);
+  stop();
+}
 
 bool Agent::addTool(ToolDefinition definition, Tool handler, ToolGate gate) {
   return addHandler(std::move(definition),
@@ -67,8 +96,27 @@ bool Agent::addReviewedTool(ToolDefinition definition, ReviewTool handler,
                     {{}, std::move(handler), {}, false, std::move(gate)});
 }
 
+bool Agent::addTaskAlias(const QString &name) {
+  auto handler = handlers.value(name);
+  if (!handler.query || handler.asksUser || !handler.original.isEmpty())
+    return false;
+  auto alias = *std::ranges::find(definitions, name, &ToolDefinition::name);
+  alias.name += "_async";
+  if (alias.name.size() > 64)
+    return false;
+  alias.description +=
+      QStringLiteral(" 后台查询，沿用原审批。submitted "
+                     "只表示已提交，须在本轮结束前用 wait 或 yield 领取结果。");
+  handler.original = name;
+  if (!addHandler(std::move(alias), std::move(handler)))
+    return false;
+  taskControls = true;
+  return true;
+}
+
 bool Agent::addHandler(ToolDefinition definition, Handler handler) {
-  if (running || (!handler.read && !handler.prepare && !handler.query) ||
+  if (phase != State::Idle || isControl(definition.name) ||
+      (!handler.read && !handler.prepare && !handler.query) ||
       definition.name.trimmed().isEmpty() ||
       handlers.contains(definition.name) ||
       !QJsonDocument::fromJson(definition.parametersSchema.toUtf8()).isObject())
@@ -79,15 +127,28 @@ bool Agent::addHandler(ToolDefinition definition, Handler handler) {
 }
 
 bool Agent::start(History input, RunOptions opts) {
-  if (running || opts.timeoutMs <= 0 || opts.maxToolRounds < 0 ||
+  if (phase != State::Idle || opts.timeoutMs <= 0 || opts.maxToolRounds < 0 ||
       !opts.context.tools.isEmpty())
     return false;
-  running = true;
+  const auto &messages = input.messages();
+  // 旧历史或状态快照不构成执行请求。提交过变更的用户轮不得直接重放。
+  if (messages.isEmpty() || messages.last().role != Role::User ||
+      messages.last().id == lastApprovedInput)
+    return false;
+  if (opts.sessionId.isNull())
+    opts.sessionId =
+        std::ranges::find(messages, Role::User, &Message::role)->id;
+  inputId = messages.last().id;
+  tasks = TaskResultStore(opts.sessionId);
+  submittedChanges.clear();
+  phase = State::Generating;
   changesStopped = false;
   asked = false;
   current = std::move(input);
   options = std::move(opts);
   options.context.tools = definitions;
+  if (taskControls)
+    appendControls(options.context.tools);
   source = std::stop_source{};
   QTimer::singleShot(0, this, [this, token = source.get_token()] {
     if (!token.stop_requested())
@@ -96,9 +157,20 @@ bool Agent::start(History input, RunOptions opts) {
   return true;
 }
 
-void Agent::stop() {
+void Agent::stop(bool canceled) {
+  if (phase == State::Idle || phase == State::Stopping)
+    return;
+  const bool applying = phase == State::Applying;
+  phase = State::Stopping;
   timer.stop();
   source.request_stop();
+  const auto pending = tasks.close(canceled);
+  for (auto &task : background) {
+    task.stop.request_stop();
+    if (task.owner)
+      task.owner->deleteLater();
+  }
+  background.clear();
   for (const auto &request : std::as_const(pendingQueries))
     if (request)
       request->deleteLater();
@@ -116,16 +188,29 @@ void Agent::stop() {
     reply->deleteLater();
     reply = nullptr;
   }
+  for (const auto &key : pending)
+    emit toolCallChanged(key.messageId, key.callId, key.tool,
+                         canceled ? "canceled" : "interrupted", key.taskId);
+  for (qsizetype i = 0; i < calls.size(); ++i) {
+    if (!outputs.at(i).isNull())
+      continue;
+    const auto status = canceled && !applying ? QStringLiteral("canceled")
+                                              : QStringLiteral("interrupted");
+    outputs[i] = jsonText({{"status", status},
+                           {"completed", false},
+                           {"error", QCoreApplication::translate(
+                                         "Agent", "执行中止，结果未知")}});
+    report(i, status, reviewTask ? reviewTask->taskId : QString{});
+  }
   finishBatch();
-  running = false;
+  phase = State::Idle;
 }
 
 void Agent::finishBatch() {
   // 已提交到历史的调用必须全部配对，包括取消和超时。
   for (qsizetype i = 0; i < calls.size(); ++i) {
-    auto result = outputs.at(i);
-    if (result.isNull())
-      result = toolError(QCoreApplication::translate("Agent", "执行中止，结果未知"));
+    const auto &result = outputs.at(i);
+    Q_ASSERT(!result.isNull());
     const bool paired =
         current.append({Role::Tool, result, {}, calls.at(i).id});
     Q_ASSERT(paired);
@@ -133,21 +218,26 @@ void Agent::finishBatch() {
   calls.clear();
   arguments.clear();
   outputs.clear();
+  reviewTask.reset();
+  batchId = {};
 }
 
 void Agent::cancel() {
-  if (!running)
+  if (phase == State::Idle || phase == State::Stopping)
     return;
-  stop();
+  stop(true);
   emit canceled();
 }
 
 void Agent::fail(const QString &reason) {
+  if (phase == State::Idle || phase == State::Stopping)
+    return;
   stop();
   emit failed(reason);
 }
 
 void Agent::generate() {
+  phase = State::Generating;
   if (options.stillSelected && !options.stillSelected())
     return cancel();
   if (model.protocol == Protocol::ChatGpt && !model.refreshToken.isEmpty() &&
@@ -159,7 +249,7 @@ void Agent::generate() {
               if (authRefresher)
                 authRefresher.data()->deleteLater();
               authRefresher = nullptr;
-              if (!running)
+              if (phase != State::Generating)
                 return;
               model.apiKey = tokens.accessToken;
               if (!tokens.refreshToken.isEmpty())
@@ -177,7 +267,7 @@ void Agent::generate() {
               if (authRefresher)
                 authRefresher.data()->deleteLater();
               authRefresher = nullptr;
-              if (!running)
+              if (phase != State::Generating)
                 return;
               fail(err);
             });
@@ -195,7 +285,10 @@ void Agent::sendGenerateRequest() {
   if (!request) {
     switch (request.error()) {
     case ContextError::TooLarge:
-      return fail(QCoreApplication::translate("Agent", "模型上下文超限"));
+      return fail(QCoreApplication::translate(
+                      "Agent", "对话超过模型可处理的长度（当前窗口为 %1 token）。"
+                               "请缩短消息、新建对话，或调整窗口和输出预留。")
+                      .arg(options.context.window));
     case ContextError::PendingTools:
       return fail(QCoreApplication::translate("Agent", "工具调用尚未完成"));
     case ContextError::UnknownTool:
@@ -206,7 +299,7 @@ void Agent::sendGenerateRequest() {
     return fail(valid.error());
   const bool responses = model.protocol != Protocol::Gemini;
   const bool chatgpt = model.protocol == Protocol::ChatGpt;
-  const bool wireStream = options.stream || chatgpt;
+  const bool wireStream = options.stream || model.capabilities().requiresStream;
   auto url = model.endpoint(wireStream);
   auto body = model.encode(*request);
   if (!body)
@@ -298,10 +391,24 @@ void Agent::accept(Message message) {
   }
   calls = message.calls;
   outputs.resize(calls.size());
+  batchId = current.messages().last().id;
+  phase = State::Authorizing;
+  for (qsizetype i = 0; i < calls.size(); ++i)
+    if (!report(i, "declared"))
+      return;
   if (options.maxToolRounds-- <= 0)
     return fail(QCoreApplication::translate("Agent", "超过工具轮次上限"));
   arguments.resize(calls.size());
   authorizeNext(0);
+}
+
+bool Agent::report(qsizetype index, const QString &status, QString taskId) {
+  // 槽可以同步取消，信号的参数不能引用随后被清空的批次。
+  const auto token = source.get_token();
+  const auto message = batchId;
+  const auto call = calls.at(index);
+  emit toolCallChanged(message, call.id, call.name, status, taskId);
+  return !token.stop_requested();
 }
 
 // 同批请求逐个核对。全部决定之后才开始计时并并行执行，避免多个卡片互相
@@ -313,6 +420,16 @@ void Agent::authorizeNext(qsizetype index) {
     const auto call = calls.at(i);
     auto &out = outputs[i];
     const auto handler = handlers.constFind(call.name);
+    if (taskControls && isControl(call.name)) {
+      const auto doc = call.arguments.size() <= 32768
+                           ? QJsonDocument::fromJson(call.arguments.toUtf8())
+                           : QJsonDocument{};
+      if (doc.isObject())
+        arguments[i] = doc.object();
+      else
+        out = toolError("invalid_arguments");
+      continue;
+    }
     if (handler == handlers.cend()) {
       out = toolError(QCoreApplication::translate("Agent", "工具未注册"));
       continue;
@@ -320,6 +437,11 @@ void Agent::authorizeNext(qsizetype index) {
     if ((handler->prepare || handler->asksUser) && changesStopped) {
       out = toolError(
           QStringLiteral("上一步变更未获批准或未完成，请停止后续变更。"));
+      continue;
+    }
+    if ((handler->prepare || handler->asksUser) && tasks.hasPending()) {
+      out = toolError(
+          QStringLiteral("请先用 wait 或 yield 领取本轮全部后台查询结果。"));
       continue;
     }
     if (handler->prepare && calls.size() != 1) {
@@ -332,7 +454,7 @@ void Agent::authorizeNext(qsizetype index) {
           QStringLiteral("每条用户消息最多补充提问一次，请单独调用。"));
       continue;
     }
-    // 只有这一步实际提交成功，才允许基于新状态继续申请下一步变更。
+    // 只有这一步实际完成，才允许基于新状态继续申请下一步变更。
     if (handler->prepare)
       changesStopped = true;
     if (call.arguments.size() > 32768) {
@@ -345,6 +467,19 @@ void Agent::authorizeNext(qsizetype index) {
       continue;
     }
     const auto args = arguments[i] = parsed.object();
+    if (handler->prepare &&
+        std::ranges::any_of(submittedChanges, [&](qsizetype pos) {
+          const auto &previous = current.messages().at(pos).calls.first();
+          // 调用 ID 只在同一条助手消息里唯一。换 ID 或调整 JSON
+          // 排版也不能重放。
+          return previous.name == call.name &&
+                 QJsonDocument::fromJson(previous.arguments.toUtf8())
+                         .object() == args;
+        })) {
+      out =
+          toolError(QStringLiteral("此变更已提交，不得重试。请核对实例状态。"));
+      continue;
+    }
     try {
       if (!handler->gate || !handler->gate(args))
         continue;
@@ -356,6 +491,10 @@ void Agent::authorizeNext(qsizetype index) {
       out = toolError(QCoreApplication::translate("Agent", "没有可用的用户确认界面，未执行。"));
       continue;
     }
+    const auto original =
+        handler->original.isEmpty() ? call.name : handler->original;
+    if (!report(i, "authorizing"))
+      return;
     auto decide = [self = QPointer<Agent>(this), token = source.get_token(), i,
                    answered = std::make_shared<bool>(false)](bool allowed) {
       if (!self || token.stop_requested() || std::exchange(*answered, true))
@@ -367,7 +506,7 @@ void Agent::authorizeNext(qsizetype index) {
     };
     try {
       auto authorize = options.authorize;
-      authorize(call.name, args, decide);
+      authorize(original, args, decide);
     } catch (...) {
       decide(false);
     }
@@ -377,29 +516,45 @@ void Agent::authorizeNext(qsizetype index) {
 }
 
 void Agent::runBatch() {
+  phase = State::Dispatching;
   QStringList names;
-  remaining = 0;
   for (qsizetype i = 0; i < calls.size(); ++i) {
-    if (!outputs.at(i).isNull())
+    if (!outputs.at(i).isNull()) {
+      const auto value =
+          QJsonDocument::fromJson(outputs.at(i).toUtf8()).object();
+      if (!report(i, TaskResultStore::outcome(value)))
+        return;
       continue;
-    ++remaining;
-    const auto &name = calls.at(i).name;
+    }
+    auto name = calls.at(i).name;
+    if (isControl(name))
+      continue;
+    const auto &original = handlers.constFind(name)->original;
+    if (!original.isEmpty())
+      name = original;
     if (!names.contains(name))
       names.append(name);
   }
-  if (!remaining) {
-    finishBatch();
-    return generate();
-  }
   const auto token = source.get_token();
   timer.start(options.timeoutMs);
-  emit toolsStarted(names);
+  if (!names.isEmpty())
+    emit toolsStarted(names);
   if (token.stop_requested())
     return;
   for (qsizetype i = 0; i < calls.size(); ++i) {
-    if (!outputs.at(i).isNull())
+    if (!outputs.at(i).isNull() || isControl(calls.at(i).name))
       continue;
     const auto handler = handlers.value(calls.at(i).name);
+    if (handler.original.isEmpty() && !report(i, "running"))
+      return;
+    if (options.stillSelected && !options.stillSelected())
+      return cancel();
+    if (!handler.original.isEmpty()) {
+      startTask(i, handler.query);
+      if (token.stop_requested())
+        return;
+      continue;
+    }
     if (handler.query) {
       const auto args = arguments.at(i);
       startQuery(i, args);
@@ -436,6 +591,7 @@ void Agent::runBatch() {
           }
         }));
   }
+  advanceBatch();
 }
 
 void Agent::startQuery(qsizetype index, const QJsonObject &args) {
@@ -456,7 +612,7 @@ void Agent::startQuery(qsizetype index, const QJsonObject &args) {
     guard->deleteLater();
     auto json = QJsonDocument(result).toJson(QJsonDocument::Compact);
     completeTool(index,
-                 json.size() <= 24 * 1024
+                 json.size() <= TaskResultStore::maxResultBytes
                      ? QString::fromUtf8(json)
                      : toolError(QCoreApplication::translate("Agent", "结果过大，请缩小查询范围。")));
   };
@@ -467,12 +623,127 @@ void Agent::startQuery(qsizetype index, const QJsonObject &args) {
   }
 }
 
-void Agent::completeTool(qsizetype index, QString result) {
-  outputs[index] = result.isNull() ? QStringLiteral("") : result;
-  if (--remaining)
+void Agent::startTask(qsizetype index, const AsyncTool &query) {
+  const auto call = calls.at(index);
+  auto key = tasks.begin(batchId, call.id, call.name,
+                         TaskResultStore::Kind::Query, call.localId);
+  if (!key)
+    return completeTool(index, toolError("task_limit_or_invalid_identity"));
+  auto *owner = new QTimer(this);
+  owner->setSingleShot(true);
+  Background task{*key, owner, {}};
+  const auto token = task.stop.get_token();
+  background.insert(key->taskId, task);
+  auto done = [self = QPointer<Agent>(this), key = *key,
+               token](QJsonObject value) {
+    if (self && !token.stop_requested())
+      self->endTask(key, std::move(value));
+  };
+  connect(owner, &QTimer::timeout, this,
+          [done] { done({{"error", "task_timeout"}}); });
+  connect(owner, &QObject::destroyed, this,
+          [done] { done({{"error", "task_owner_gone"}}); });
+  owner->start(options.timeoutMs);
+  QJsonObject receipt{{"status", "submitted"},
+                      {"completed", false},
+                      {"tool", call.name},
+                      {"task_id", key->taskId}};
+  if (!call.localId)
+    receipt["call_id"] = call.id;
+  outputs[index] = jsonText(receipt);
+  if (!report(index, "submitted", key->taskId) || token.stop_requested())
     return;
-  timer.stop();
-  // 按模型声明顺序追加，完成顺序与历史无关。
+  if (options.stillSelected && !options.stillSelected())
+    return cancel();
+  const auto args = arguments.at(index);
+  try {
+    query(owner, args, token, done);
+  } catch (...) {
+    done({{"error", "task_failed"}});
+  }
+}
+
+bool Agent::cancelTask(const QString &taskId) {
+  if (phase == State::Stopping || !background.contains(taskId))
+    return false;
+  const auto key = background.value(taskId).key;
+  endTask(key, {{"status", "canceled"}});
+  return true;
+}
+
+void Agent::endTask(const TaskIdentity &key, QJsonObject value) {
+  if (phase == State::Stopping || !background.contains(key.taskId))
+    return;
+  if (options.stillSelected && !options.stillSelected())
+    return cancel();
+  const auto status = tasks.finish(key, value);
+  if (status.isEmpty())
+    return;
+  const auto token = source.get_token();
+  auto task = background.take(key.taskId);
+  if (task.owner) {
+    task.owner->stop();
+    task.owner->deleteLater();
+  }
+  if (status == "canceled" || status == "failed")
+    task.stop.request_stop();
+  if (token.stop_requested())
+    return;
+  // 先收齐本次事件循环已就绪的结果。旧批次的唤醒不能推进新批次。
+  if (!batchId.isNull())
+    QTimer::singleShot(0, this, [this, token, id = batchId] {
+      if (!token.stop_requested() && batchId == id &&
+          (phase == State::Yielding || phase == State::WaitingTools))
+        advanceBatch();
+    });
+  emit toolCallChanged(key.messageId, key.callId, key.tool, status, key.taskId);
+}
+
+void Agent::completeTool(qsizetype index, QString result) {
+  if (options.stillSelected && !options.stillSelected())
+    return cancel();
+  outputs[index] = result.isNull() ? QStringLiteral("") : result;
+  const auto value = QJsonDocument::fromJson(result.toUtf8()).object();
+  // 进度槽可能同步交付同批另一个结果，内层回调已经推进到下一轮。
+  const auto id = batchId;
+  if (report(index, TaskResultStore::outcome(value)) && id == batchId &&
+      phase != State::Dispatching)
+    advanceBatch();
+}
+
+void Agent::advanceBatch() {
+  if (options.stillSelected && !options.stillSelected())
+    return cancel();
+  const bool justStarted = phase == State::Dispatching;
+  phase = State::Dispatching;
+  // 先建立本批全部任务，再按声明顺序解析控制调用。同步回调也只填已有槽位。
+  bool waiting = false;
+  for (qsizetype i = 0; i < calls.size(); ++i) {
+    const auto name = calls.at(i).name;
+    if (!outputs.at(i).isNull() || !isControl(name))
+      continue;
+    auto value = tasks.resolve(name, arguments.at(i));
+    if (!value) {
+      waiting = true;
+      if (justStarted && !report(i, "waiting"))
+        return;
+      continue;
+    }
+    outputs[i] = jsonText(*value);
+    if (!report(i, TaskResultStore::outcome(*value)))
+      return;
+  }
+  for (qsizetype i = 0; i < calls.size(); ++i) {
+    if (outputs.at(i).isNull() && !isControl(calls.at(i).name)) {
+      phase = State::WaitingTools;
+      return;
+    }
+  }
+  timer.stop(); // 每个后台查询另有自己的截止时间，等待不重置它。
+  if (waiting) {
+    phase = State::Yielding;
+    return;
+  }
   finishBatch();
   generate();
 }
@@ -485,37 +756,74 @@ void Agent::requestReview(ToolReview plan) {
       !isSignalConnected(QMetaMethod::fromSignal(&Agent::reviewRequested)))
     return completeTool(
         0, toolError(QCoreApplication::translate("Agent", "没有可用的用户确认界面，未执行。")));
-  review = plan;
   const auto name = calls.first().name;
   const auto args = arguments.first();
+  reviewTask = tasks.begin(batchId, calls.first().id, name,
+                           TaskResultStore::Kind::Change);
+  if (!reviewTask)
+    return completeTool(0, toolError("invalid_task_identity"));
+  phase = State::WaitingReview;
+  if (!report(0, "review", reviewTask->taskId))
+    return;
+  review = plan;
   emit reviewRequested(plan.title, plan.details, plan.confirm, name, args);
 }
 
+ApprovalReply Agent::reviewReply() {
+  if (!review || !reviewTask)
+    return {};
+  return [self = QPointer<Agent>(this), key = *reviewTask,
+          token = source.get_token()](bool approved) {
+    if (self && !token.stop_requested() && self->reviewTask == key)
+      self->decideReview(approved);
+  };
+}
+
 void Agent::decideReview(bool approved) {
-  if (!running || !review)
+  if (phase != State::WaitingReview || !review || !reviewTask)
     return;
   auto plan = std::move(*review);
   review.reset();
   if (options.stillSelected && !options.stillSelected())
     return cancel();
   const auto token = source.get_token();
-  auto done = [self = QPointer<Agent>(this), token,
-               completed = std::make_shared<bool>(false)](QJsonObject value) {
-    if (!self || token.stop_requested() || std::exchange(*completed, true))
+  const auto key = *reviewTask;
+  auto done = [self = QPointer<Agent>(this), token, key](QJsonObject value) {
+    if (!self || token.stop_requested() || self->reviewTask != key)
       return;
-    self->changesStopped = value["status"] != "applied";
+    if (self->options.stillSelected && !self->options.stillSelected())
+      return self->cancel();
+    const auto status = self->tasks.finish(key, value);
+    if (status.isEmpty())
+      return;
+    self->changesStopped = status != "completed";
+    // 原始回执留给本机界面。模型不能把“请求已接受”当作服务已完成。
+    auto wire = value;
+    if (status == "submitted") {
+      wire["status"] = status;
+      wire["completed"] = false;
+    }
+    self->outputs[0] = jsonText(wire);
     emit self->reviewFinished(value);
-    if (self && !token.stop_requested())
-      self->completeTool(0, QString::fromUtf8(QJsonDocument(value).toJson(
-                                QJsonDocument::Compact)));
+    if (self && !token.stop_requested() && self->report(0, status, key.taskId))
+      self->advanceBatch();
   };
   if (!approved)
     return done({{"status", "declined"}, {"changed", false}});
+  if (!tasks.applying(key))
+    return;
+  phase = State::Applying;
+  if (!report(0, "applying", key.taskId))
+    return;
+  if (options.stillSelected && !options.stillSelected())
+    return cancel();
+  lastApprovedInput = inputId;
+  submittedChanges.append(current.messages().size() - 1);
   timer.start(options.timeoutMs);
   try {
     plan.apply(this, token, done);
   } catch (...) {
-    done({{"status", "failed"}, {"error", QCoreApplication::translate("Agent", "无法提交操作，请检查实例状态。")}});
+    done({{"status", "failed"}, {"error", QCoreApplication::translate("Agent", "无法执行操作。请检查实例是否正在使用或已被移动。")}});
   }
 }
 } // namespace zml::agent

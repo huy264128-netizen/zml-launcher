@@ -9,7 +9,7 @@ using namespace zml::storage;
 namespace {
 QString reviewReason(const SyncPlan &plan, SyncMode mode) {
   if (plan.needsRevisionChoice() || plan.mergesBranches() || plan.heads().size() > 1)
-    return QCoreApplication::translate("Automation", "云端存在并发版本，请手动选择同步版本。");
+    return QCoreApplication::translate("Automation", "云端有多个版本，请在「云同步」中手动选择。");
   if (plan.needsModTrust())
     return QCoreApplication::translate("Automation", "接收模组需要单独确认来源，请手动检查。");
   for (const auto &item : plan.items()) {
@@ -17,7 +17,7 @@ QString reviewReason(const SyncPlan &plan, SyncMode mode) {
       return QCoreApplication::translate("Automation", "发现冲突，请在云同步中核对双方副本。");
     const bool upload = item.action == SyncAction::Upload;
     if ((upload && mode == SyncMode::Download) || (!upload && mode == SyncMode::Upload))
-      return QCoreApplication::translate("Automation", "计划含未授权的传输方向，未执行任何项目。");
+      return QCoreApplication::translate("Automation", "部分文件需要按未授权的方向同步，本次未传输任何文件。");
     // 世界和模组整组发布，不能只检查新增文件。版本清单没有文件数，必须单独判断。
     const auto files = upload ? item.remoteFiles : item.localFiles;
     const bool manifest = item.group == "instance" &&
@@ -55,7 +55,7 @@ bool InstanceAutomation::Private::verify(const Job &job) {
   const auto target = resolve ? resolve(r.game) : std::nullopt;
   const auto confirmed = q->approval(r.game, r.settings.policy.sync);
   if (!confirmed || confirmed->stamp != r.settings.approval || detail::readSettings(profile, r.game) != r.settings) {
-    finish(job, Outcome::NeedsReview, QCoreApplication::translate("Automation", "实例、策略、绑定或账号授权已变化，请重新核对并保存。"));
+    finish(job, Outcome::NeedsReview, QCoreApplication::translate("Automation", "实例、自动化设置、同步绑定或账号授权已更改，请重新核对并保存。"));
     return false;
   }
   const auto &binding = confirmed->binding;

@@ -168,7 +168,7 @@ Result<void> checkTarget(const Target &target) {
   // 选择其他 Java 或调整 JVM 参数不会使预览失效。
   const QString config =
       target.versionAsInstance ? "zml/version.json" : "zml/config.json";
-  // 与启动器扫描规则一致。原生版本实例可以没有 zml/version.json，
+  // 与启动器扫描规则一致。已有的版本绑定实例可以没有 zml/version.json，
   // 但其版本 JSON 或独立实例的配置丢失后，不能继续使用旧的实例快照。
   const QFileInfo identity(game.filePath(
       target.versionAsInstance ? game.dirName() + ".json" : config));
@@ -282,7 +282,7 @@ Result<ModFile> readDescription(const QJsonObject &obj) {
   if (file.size < 0 || (strong.isEmpty() && sha1.isEmpty()) ||
       (!strong.isEmpty() && !usableDigest(strong, 128)) ||
       (!sha1.isEmpty() && !usableDigest(sha1, 40)))
-    return std::unexpected(QCoreApplication::translate("ModUpdate", "文件清单的大小或摘要无效。"));
+    return std::unexpected(QCoreApplication::translate("ModUpdate", "清单中的文件大小或校验值无效。"));
   if (!strong.isEmpty())
     file.hashes.insert("sha512", strong.toLower());
   if (!sha1.isEmpty())
@@ -350,7 +350,7 @@ Result<ModInfo> fetch(const Source &source, const ModRef &ref,
     if (cancelled(source.cancelled))
       return std::unexpected(QCoreApplication::translate("ModUpdate", "已取消检查。"));
     if (cursors.contains(cursor) || cursors.size() >= 1024)
-      return std::unexpected(QCoreApplication::translate("ModUpdate", "版本响应分页异常。"));
+      return std::unexpected(QCoreApplication::translate("ModUpdate", "无法完整读取来源返回的版本列表。"));
     cursors.insert(cursor);
     auto page = source.lookup({ref, filter, cursor});
     if (!page)
@@ -368,7 +368,7 @@ Result<ModInfo> fetch(const Source &source, const ModRef &ref,
       if (release.releaseId.isEmpty() || ids.contains(release.releaseId) ||
           (!ref.releaseId.isEmpty() && release.releaseId != ref.releaseId))
         return std::unexpected(
-            QCoreApplication::translate("ModUpdate", "来源返回了无效或重复的发布 ID。"));
+            QCoreApplication::translate("ModUpdate", "来源返回的版本编号无效或重复。"));
       ids.insert(release.releaseId);
       result.releases.append(std::move(release));
     }
@@ -462,8 +462,7 @@ QString preview(const Plan &plan) {
                      .arg(removals));
   lines.append(files);
   if (size)
-    lines.append(QCoreApplication::translate("ModUpdate", "待获取文件总量 · ") + QLocale().formattedDataSize(size) +
-                 QCoreApplication::translate("ModUpdate", "（命中共享库可减少下载）"));
+    lines.append(QCoreApplication::translate("ModUpdate", "预计最多下载 %1").arg(QLocale().formattedDataSize(size)));
   return lines.join('\n');
 }
 } // namespace ModUpdate

@@ -269,8 +269,7 @@ private:
             record.fileName == file->fileName ||
             (record.fileSize == file->size && fingerprint(disabled, file)))
           return std::unexpected(
-              QCoreApplication::translate("ModUpdate", "前置已禁用，请先确认是否启用：") +
-              record.fileName);
+              QCoreApplication::translate("ModUpdate", "依赖的模组已被禁用，请先确认是否要启用：%1").arg(record.fileName));
       }
     }
     return Node{*best, info->project.name, path, match};

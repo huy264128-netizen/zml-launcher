@@ -1,4 +1,5 @@
 #include "CurseForge_p.hpp"
+#include "SourceModReview_p.hpp"
 #include <QCoreApplication>
 #include <algorithm>
 
@@ -170,9 +171,24 @@ Catalog checkSourceMods(const Target &target, const Source &source,
 SourcePlan planSourceMods(const Catalog &catalog,
                           const QMap<QString, QString> &selection,
                           const Source &source) {
-  if (source.id == "modrinth")
-    return planMods(catalog, selection, source);
+  return reviewSourceMods(catalog, selection, source, {}, catalog.channel, nullptr);
+}
+
+SourcePlan reviewSourceMods(const Catalog &catalog,
+                            const QMap<QString, QString> &selection,
+                            const Source &source, std::optional<ModRef> install,
+                            ModRelease::Channel dependencyChannel,
+                            ModPlanSummary *summary) {
+  if (summary)
+    *summary = {};
   Catalog verified = catalog;
+  if (source.id == "modrinth") {
+    verified.channel = dependencyChannel;
+    const auto plan = planMods(verified, selection, source, install);
+    if (summary)
+      *summary = ModPlanSummary::from(plan);
+    return plan;
+  }
   const auto &target = verified.target;
   auto fail = [&](const QString &reason) {
     auto plan = std::make_shared<Details>();
@@ -194,6 +210,11 @@ SourcePlan planSourceMods(const Catalog &catalog,
   const auto origin = cf::origin(target);
   if (!origin)
     return fail(origin.error());
+  if (install && (!selection.isEmpty() || install->sourceId != cf::id ||
+                  !cf::validId(install->projectId) ||
+                  !cf::validId(install->releaseId) ||
+                  origin->fixedProjects.contains(install->projectId)))
+    return fail(QCoreApplication::translate("ModUpdate", "请选择一个非整合包固定的精确模组发布。"));
   if (catalog.manifest.has_value() != origin->digest.has_value() ||
       (catalog.manifest && catalog.manifest->hashes != origin->digest->hashes))
     return fail(QCoreApplication::translate("ModUpdate", "整合包来源已变化，请重新检查。"));
@@ -295,9 +316,13 @@ SourcePlan planSourceMods(const Catalog &catalog,
 
   cf::Pins seen;
   const auto resolver = modFiles(source, target, nullptr, &seen, locals);
-  const auto result = planMods(verified, selection, resolver);
-  if (!executable(result))
+  verified.channel = dependencyChannel;
+  const auto result = planMods(verified, selection, resolver, install);
+  if (!executable(result)) {
+    if (summary)
+      *summary = ModPlanSummary::from(result);
     return SourcePlanData::wrap(result, {});
+  }
   // 递归解算得到的必需前置也进入确认前的许可复核，忽略未选版本。
   for (auto it = result->changes.cbegin(); it != result->changes.cend(); ++it) {
     if (!it->after)
@@ -325,6 +350,8 @@ SourcePlan planSourceMods(const Catalog &catalog,
     if (!hash.isEmpty() && reused.contains(hash))
       pins->insert(pin.ref.releaseId, pin);
   }
+  if (summary)
+    *summary = ModPlanSummary::from(result);
   return SourcePlanData::wrap(result, std::move(*pins));
 }
 } // namespace ModUpdate

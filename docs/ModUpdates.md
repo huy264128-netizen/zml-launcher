@@ -42,7 +42,7 @@
 | `<实例>/zml/last-mod-update.json` | 最近一次更新的前后摘要、来源记录和备份目录标识 |
 | `<实例>/zml/.mod-update-*/old/` | 最近一次更新替换或移除的原件，供撤销使用 |
 
-[更新计划](../include/ModUpdate/UpdatePlan.hpp)以实例和来源查询接口为输入，预览与[应用](../include/ModUpdate/UpdateOperation.hpp)共用同一份只读计划。执行时持有实例模组操作锁，先在独立目录校验文件，再发布文件和索引。远程 JAR 复用不可变共享库，按实例切换链接，其他实例的旧版本不受影响。失败后已校验的下载可能保留在共享库中供重试复用。查询范围见[隐私说明](Privacy.md)。
+[更新计划](../include/ModUpdate/UpdatePlan.hpp)以实例和来源查询接口为输入，预览与[应用](../include/ModUpdate/UpdateOperation.hpp)共用同一份只读计划。执行时持有实例模组操作锁，先在独立目录校验文件，再发布文件和索引。远程 JAR 复用不可变共享资源库，按实例切换链接，其他实例的旧版本不受影响。失败后已校验的下载可能保留在共享资源库中供重试复用。查询范围见[隐私说明](Privacy.md)。
 
 ## 离线验证
 

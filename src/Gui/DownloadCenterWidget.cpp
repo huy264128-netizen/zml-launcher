@@ -40,7 +40,7 @@ DownloadCenterWidget::DownloadCenterWidget(DownloadManager &downloads,
   font.setPointSize(17);
   title->setFont(font);
   heading->addWidget(title, 1);
-  auto *concurrencyLabel = new QLabel(tr("并发上限"), this);
+  auto *concurrencyLabel = new QLabel(tr("同时下载的文件数"), this);
   concurrency_ = new QSpinBox(this);
   concurrency_->setObjectName("downloadConcurrency");
   concurrency_->setAccessibleName(concurrencyLabel->text());
@@ -48,7 +48,7 @@ DownloadCenterWidget::DownloadCenterWidget(DownloadManager &downloads,
   concurrency_->setValue(downloads.concurrency());
   concurrency_->setKeyboardTracking(false);
   concurrency_->setToolTip(
-      tr("仅本次运行有效。调低上限不会中断正在下载的文件。"));
+      tr("仅本次运行有效，关闭启动器后重置。调低上限不会中断正在下载的文件。"));
   concurrencyLabel->setBuddy(concurrency_);
   concurrencyLabel->setVisible(downloads.concurrency() > 0);
   concurrency_->setVisible(downloads.concurrency() > 0);
@@ -68,8 +68,8 @@ DownloadCenterWidget::DownloadCenterWidget(DownloadManager &downloads,
   sizes_ = new QLabel(this);
   sizes_->setObjectName("downloadTotals");
   sizes_->setWordWrap(true);
-  sizes_->setToolTip(tr("统计本次会话中仍在列表的任务，排除失败和已取消项。"
-                        "保留最近的 %1 条结束记录，优先保留错误。")
+  sizes_->setToolTip(tr("统计本次打开启动器后仍在列表中的下载，不计入失败和已取消的任务。最多保留 %1 "
+                        "条结束记录，优先保留失败记录。")
                          .arg(DownloadManager::historyLimit));
   layout->addWidget(sizes_);
 
@@ -80,8 +80,10 @@ DownloadCenterWidget::DownloadCenterWidget(DownloadManager &downloads,
   resume_->setObjectName("downloadResumeAll");
   cancel_ = new QPushButton(tr("全部取消…"), this);
   cancel_->setObjectName("downloadCancelAll");
-  clear_ = new QPushButton(tr("清除已结束"), this);
-  clear_->setToolTip(tr("只移除已结束的记录，不删除文件。"));
+  for (auto *action : {pause_, resume_, cancel_})
+    action->setToolTip(tr("也会影响被筛选隐藏的下载任务。"));
+  clear_ = new QPushButton(tr("清除已结束的记录"), this);
+  clear_->setToolTip(tr("清除所有已完成、失败和已取消的记录，包括被筛选隐藏的记录。下载的文件会保留。"));
   clear_->setObjectName("downloadClearFinished");
   actions->addWidget(pause_);
   actions->addWidget(resume_);
@@ -100,16 +102,16 @@ DownloadCenterWidget::DownloadCenterWidget(DownloadManager &downloads,
   auto *filters = new QHBoxLayout;
   search_ = new QLineEdit(this);
   search_->setObjectName("downloadSearch");
-  search_->setPlaceholderText(tr("搜索文件名或来源"));
+  search_->setPlaceholderText(tr("搜索文件名或来源网站"));
   search_->setAccessibleName(search_->placeholderText());
   search_->setClearButtonEnabled(true);
   state_ = new QComboBox(this);
   state_->setObjectName("downloadStateFilter");
   state_->setAccessibleName(tr("任务状态"));
   state_->addItem(tr("全部状态"), All);
-  state_->addItem(tr("下载与等待"), Running);
+  state_->addItem(tr("下载中或排队中"), Running);
   state_->addItem(tr("已暂停"), Paused);
-  state_->addItem(tr("失败与待重试"), Errors);
+  state_->addItem(tr("失败或可重试"), Errors);
   state_->addItem(tr("下载完成"), Completed);
   state_->addItem(tr("已取消"), Cancelled);
   category_ = new QComboBox(this);
@@ -156,7 +158,7 @@ DownloadCenterWidget::DownloadCenterWidget(DownloadManager &downloads,
     if (manager_ && !manager_->setConcurrency(value)) {
       const QSignalBlocker blocker(concurrency_);
       concurrency_->setValue(manager_->concurrency());
-      notice_->setText(tr("无法调整并发上限，请稍后重试。"));
+      notice_->setText(tr("无法更改同时下载的文件数，请稍后重试。"));
       notice_->show();
     }
   });
@@ -226,15 +228,15 @@ void DownloadCenterWidget::refresh() {
   cancel_->setEnabled(cancel);
   clear_->setEnabled(stats.finished() != 0);
   concurrency_->setEnabled(manager_ != nullptr);
-  summary_->setText(tr("下载中 %1  ·  等待 %2  ·  暂停 %3  ·  待重试 %4  ·  "
-                       "完成 %5  ·  失败 %6  ·  取消 %7")
-                        .arg(stats.active)
-                        .arg(stats.waiting)
-                        .arg(stats.paused)
-                        .arg(stats.retryable)
-                        .arg(stats.complete)
-                        .arg(stats.failed)
-                        .arg(stats.cancelled));
+  QStringList counts;
+  if (stats.active) counts << tr("下载中 %1").arg(stats.active);
+  if (stats.waiting) counts << tr("排队中 %1").arg(stats.waiting);
+  if (stats.paused) counts << tr("已暂停 %1").arg(stats.paused);
+  if (stats.retryable) counts << tr("可重试 %1").arg(stats.retryable);
+  if (stats.complete) counts << tr("已完成 %1").arg(stats.complete);
+  if (stats.failed) counts << tr("失败 %1").arg(stats.failed);
+  if (stats.cancelled) counts << tr("已取消 %1").arg(stats.cancelled);
+  summary_->setText(counts.join(QStringLiteral("  ·  ")));
   const int progress =
       stats.knownTotal > 0
           ? int(1000.0L * stats.knownReceived / stats.knownTotal)
@@ -254,8 +256,8 @@ void DownloadCenterWidget::refresh() {
           : tr("%1 / %2  ·  %3%")
                 .arg(sizeText(stats.knownReceived), sizeText(stats.knownTotal))
                 .arg(progress_->value() / 10);
-  sizes_->setText(
-      tr("%1  ·  %2/s").arg(totals, sizeText(stats.bytesPerSecond)));
+  sizes_->setText(stats.active ? tr("%1  ·  %2/s").arg(totals, sizeText(stats.bytesPerSecond))
+                               : totals);
   progress_->setAccessibleDescription(sizes_->text());
 }
 
@@ -268,11 +270,13 @@ void DownloadCenterWidget::confirmCancelAll() {
     if (manager_->can(task, Action::Cancel))
       ++count;
   auto *box = new QMessageBox(QMessageBox::Question, tr("取消全部下载"),
-                              tr("确定取消 %1 项未结束的下载？").arg(count),
+                              tr("确定取消这 %1 项下载吗？").arg(count),
                               QMessageBox::Yes | QMessageBox::No, this);
   box->setObjectName("downloadCancelAllConfirmation");
+  box->button(QMessageBox::Yes)->setText(tr("取消全部下载"));
+  box->button(QMessageBox::No)->setText(tr("保留任务"));
   box->setInformativeText(tr(
-      "包括筛选隐藏的任务。关联的安装或更新可能会中止，已完成的文件会保留。"));
+      "包括被筛选隐藏的任务。相关安装或更新可能会中止，已下载完成的文件会保留。"));
   box->setDefaultButton(QMessageBox::No);
   box->setAttribute(Qt::WA_DeleteOnClose);
   connect(box, &QMessageBox::finished, this, [this, tasks](int result) {
@@ -301,5 +305,5 @@ void DownloadCenterWidget::controlAll(Action action,
   notice_->setVisible(rejected != 0);
   if (rejected)
     notice_->setText(
-        tr("%1 个任务未受理操作，请检查状态后重试。").arg(rejected));
+        tr("%1 个任务操作失败，请检查下载状态后重试。").arg(rejected));
 }

@@ -14,14 +14,13 @@ Result<void> writeFile(const QString &path, const QByteArray &bytes) {
   if (!QDir().mkpath(QFileInfo(path).absolutePath()) ||
       !output.open(QIODevice::WriteOnly) ||
       output.write(bytes) != bytes.size() || !output.commit())
-    return std::unexpected(QCoreApplication::translate("ModUpdate", "无法暂存更新记录：") +
-                           output.errorString());
+    return std::unexpected(QCoreApplication::translate("ModUpdate", "无法保存更新记录的临时副本：%1").arg(output.errorString()));
   return {};
 }
 
 Result<void> changed(const QString &path) {
   return std::unexpected(
-      QCoreApplication::translate("ModUpdate", "预览后文件或路径已改变，请重新检查：") + path);
+      QCoreApplication::translate("ModUpdate", "预览后文件或路径已改变，请重新检查：%1").arg(path));
 }
 
 QStringList jars(const QDir &directory) {
@@ -160,7 +159,7 @@ Result<void> Transaction::stage(const QString &path, const Payload &item,
   const auto dest = incoming.filePath(path);
   const auto directory = QFileInfo(dest).dir();
   if (!directory.mkpath("."))
-    return std::unexpected(QCoreApplication::translate("ModUpdate", "无法创建暂存路径：") + path);
+    return std::unexpected(QCoreApplication::translate("ModUpdate", "无法为更新创建临时文件或目录：%1").arg(path));
   if (!item.contents.isEmpty()) {
     if (auto result = writeFile(dest, item.contents); !result)
       return result;
@@ -173,14 +172,14 @@ Result<void> Transaction::stage(const QString &path, const Payload &item,
                        "zml/" + previous.id + "/old/" + path) ||
           !createHardLink(QFileInfo(old).filesystemFilePath(),
                           QFileInfo(dest).filesystemFilePath()))
-        return std::unexpected(QCoreApplication::translate("ModUpdate", "无法暂存原始文件：") + path);
+        return std::unexpected(QCoreApplication::translate("ModUpdate", "无法为更新保留原文件：%1").arg(path));
       if (!item.libraryEntry.isEmpty()) {
         if (!plan->target.library().linkedEntry(dest, item.libraryEntry))
           return changed(path);
         entries.insert(path, item.libraryEntry);
       }
     } else if (!QFile::copy(item.localPath, dest)) {
-      return std::unexpected(QCoreApplication::translate("ModUpdate", "无法暂存整合包覆盖文件：") + path);
+      return std::unexpected(QCoreApplication::translate("ModUpdate", "无法准备整合包中要覆盖本地文件的内容：%1").arg(path));
     }
   } else if (modJar(path)) {
     if (item.file.fileName != QFileInfo(dest).fileName())
@@ -191,7 +190,7 @@ Result<void> Transaction::stage(const QString &path, const Payload &item,
       return std::unexpected(result.error());
     if (result->status == ModLibrary::Status::NeedsDownload) {
       if (!download.isEmpty())
-        return std::unexpected(QCoreApplication::translate("ModUpdate", "下载后找不到文件：") + path);
+        return std::unexpected(QCoreApplication::translate("ModUpdate", "下载后找不到文件：%1").arg(path));
       missing.append(path);
       return {};
     }
@@ -200,7 +199,7 @@ Result<void> Transaction::stage(const QString &path, const Payload &item,
     missing.append(path);
     return {};
   } else if (!QFile::copy(download, dest)) {
-    return std::unexpected(QCoreApplication::translate("ModUpdate", "无法暂存已下载的资源：") + path);
+    return std::unexpected(QCoreApplication::translate("ModUpdate", "无法为更新准备已下载的文件：%1").arg(path));
   }
   const auto checked = fingerprint(dest, &item.file);
   if (!checked)
@@ -227,7 +226,7 @@ Result<void> Transaction::prepareIndex() {
     const QFileInfo file(incoming.filePath(path));
     auto metadata = readModMetadata(file.absoluteFilePath(), true);
     if (!metadata && plan->kind != Details::Kind::Undo)
-      return std::unexpected(QCoreApplication::translate("ModUpdate", "无法读取新模组的 JAR：") + path);
+      return std::unexpected(QCoreApplication::translate("ModUpdate", "无法读取新模组的 JAR：%1").arg(path));
     auto identity = regularFileIdentity(file.filesystemFilePath());
     if (!identity)
       return changed(path);
@@ -254,7 +253,7 @@ Result<void> Transaction::prepareIndex() {
       record.version = payload.version;
     for (const auto &id : record.modIds) {
       if (ids.contains(id) && plan->kind != Details::Kind::Undo)
-        return std::unexpected(QCoreApplication::translate("ModUpdate", "发现重复 Mod ID %1：%2 与 %3")
+        return std::unexpected(QCoreApplication::translate("ModUpdate", "模组 ID %1 重复，请检查 %2 和 %3")
                                    .arg(id, ids.value(id), record.fileName));
       ids.insert(id, record.fileName);
     }
@@ -318,7 +317,7 @@ Result<void> Transaction::move(const QString &path, const QDir &from,
                                           {});
   if (!dest.dir().mkpath(".") ||
       !moveFileNoReplace(src.filesystemFilePath(), dest.filesystemFilePath()))
-    return std::unexpected(QCoreApplication::translate("ModUpdate", "无法移动文件：") + path);
+    return std::unexpected(QCoreApplication::translate("ModUpdate", "无法移动文件：%1").arg(path));
   return {};
 }
 

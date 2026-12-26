@@ -63,7 +63,7 @@ QJsonObject resources(const Folder &folder, const ModLibrary &library,
     target.kind = ResourceKind::World;
   const auto values = InstanceResources(game, library).list(target);
   if (!values)
-    return error(QCoreApplication::translate("Agent", "资源目录不可用，请在首页检查。"));
+    return error(QCoreApplication::translate("Agent", "无法读取资源目录。请在首页选中该实例，打开对应的资源标签检查文件。"));
   QJsonArray items;
   for (const auto &row : values->mid(offset, 16)) {
     if (token.stop_requested())
@@ -190,7 +190,7 @@ QJsonObject history(const QDir &game, const QJsonObject &args,
             {"remove", preview->removed().size()},
             {"bytes", preview->bytes()},
             {"nextStep",
-             QCoreApplication::translate("Agent", "请在确认卡片或首页「复制、备份与存档」中核对具体变更，预览本身不执行恢复。")}};
+             QCoreApplication::translate("Agent", "请在确认卡片或「首页 → 复制、备份与存档」核对将要更改的文件。仅查看预览不会还原文件。")}};
   }
   const auto diff = compareSnapshots(game, a, b);
   if (!diff)
@@ -224,7 +224,7 @@ void attachInventory(InstanceTarget &instance, const ModLibrary &library) {
       return error(QCoreApplication::translate("Agent", "同步配置不可用。"));
     const auto binding = storage::InstanceSync::binding(QDir(folder.path));
     if (!binding)
-      return error(QCoreApplication::translate("Agent", "本地云同步绑定无效，请在首页检查。"));
+      return error(QCoreApplication::translate("Agent", "此实例的云同步设置无效。请在「首页 → 基本设置 → 云同步」重新选择存储账号和目录。"));
     QJsonObject result{{"bound", binding->has_value()},
                        {"remoteChecked", false}};
     if (*binding) {

@@ -13,6 +13,14 @@ public:
 
 private:
   bool dispatch(const QJsonObject &event, QString &delta);
+  bool dispatchChat(const QJsonObject &event, QString &delta);
+  struct FunctionDelta {
+    QString id, name, arguments;
+  };
+  QList<FunctionDelta> chatCalls;
+  QString chatText, chatRefusal;
+  bool chatDone = false;
+  qsizetype chatBytes = 0;
   Protocol protocol;
   QByteArray pending, data;
   QJsonObject completed;

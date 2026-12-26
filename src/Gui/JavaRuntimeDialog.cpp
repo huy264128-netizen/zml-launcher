@@ -16,7 +16,7 @@ JavaRuntimeDialog::JavaRuntimeDialog(AppContext &context, DownloadManager &downl
                                      Mode mode, QWidget *parent)
     : QDialog(parent), installer(context, downloads, this), mode(mode) {
     setObjectName("javaRuntimeDialog");
-    setWindowTitle(mode == Mode::Missing ? tr("此实例缺少兼容的 Java") :
+    setWindowTitle(mode == Mode::Missing ? tr("未找到兼容的 Java") :
                    mode == Mode::Update ? tr("检查 Java 更新") : tr("安装或更新 Java"));
     resize(540, 320);
     auto *layout = new QVBoxLayout(this);
@@ -32,9 +32,9 @@ JavaRuntimeDialog::JavaRuntimeDialog(AppContext &context, DownloadManager &downl
     };
     const auto target = zml::java::targetFor(context, minimum);
     const auto title = mode == Mode::Missing
-        ? tr("需要 Java %1 或更高版本。安装成功后将继续启动，也可以取消后在启动设置中手动选择 Java。").arg(minimum)
-        : mode == Mode::Update ? tr("检查自动匹配的托管 Java。若更新失败，会校验旧安装，通过后继续启动。")
-        : tr("安装最新补丁，或校验并复用当前版本。保留旧安装和手动选择，所有实例可共享。");
+        ? tr("需要 Java %1 或更高版本。安装后会继续启动游戏。").arg(minimum)
+        : mode == Mode::Update ? tr("正在检查 Java 更新…")
+        : tr("安装不会更改实例指定的 Java。");
     label(title);
     auto *form = new QFormLayout;
     versions = new QComboBox(this);
@@ -53,7 +53,7 @@ JavaRuntimeDialog::JavaRuntimeDialog(AppContext &context, DownloadManager &downl
     versions->setEnabled(mode == Mode::Manage && target.has_value());
     form->addRow(tr("Eclipse Temurin JRE"), versions);
     layout->addLayout(form);
-    label(tr("从 Adoptium 获取清单，通过 GitHub 下载，核对大小和 SHA-256。安装会立即保存到 Java 列表，不包含 GraalVM 工具链。"));
+    label(tr("将从 GitHub 下载 Eclipse Temurin（Java 运行环境）。使用 GraalVM 需另行安装。"));
     const auto root = QDir::toNativeSeparators(zml::java::runtimeRoot(context).absolutePath());
     auto *location = label(tr("安装位置  %1").arg(fontMetrics().elidedText(root, Qt::ElideMiddle, 405)));
     location->setToolTip(root);

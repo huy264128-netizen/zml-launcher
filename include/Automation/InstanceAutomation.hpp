@@ -39,7 +39,7 @@ struct Approval {
 struct Checkpoint {
   QString path; // 未启用时为空
   bool reused = false;
-  qsizetype fullCount = 0; // 保存时可读取的全量快照数量，不包括世界和配置版本
+  qsizetype fullCount = 0; // 保存时可读取的实例快照数量，不包括世界和配置修订版
 };
 
 enum class Trigger { BeforeInstall, BeforeUpdate, BeforeDisable, Scheduled, GameExit };

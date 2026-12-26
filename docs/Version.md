@@ -5,7 +5,7 @@ ZML 配置文件分开。返回 `std::expected<void, VersionError>`；解析失�
 只读取本地文件，不下载、不写配置、不执行 Java。
 若 ZML 版本配置存在，也读取其中的 `managed` 标志；该配置损坏时同样返回错误，不覆盖旧状态。
 `canUseForIndependentInstance()` 要求版本已加载且 `managed` 标志为 true，与目录名无关。
-独立 Instance 在关联和启动准备时均检查，普通版本不能被独立实例引用。
+独立实例在关联版本和准备启动时都会检查托管标志，只能复用由启动器管理的托管版本。
 ZML 配置中的 minecraftVersion 和各加载器版本字段会恢复到 VersionSpec；加载器安装后仍保留原版版本身份。
 `resolvedJson()` 导出已解析的启动元数据快照（含完整 downloads、规则和合并后的参数/依赖），用于加载器安装；不下载文件。
 

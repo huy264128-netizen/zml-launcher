@@ -9,7 +9,7 @@ namespace {
 using enum SyncAction;
 
 void useLibrary(Plan &plan, const File &file, SyncProgress &progress) {
-    // 索引只供查找。共享库内容可能已被外部工具修改，逐块复核再计为可复用。
+    // 索引只供查找。共享资源库内容可能已被外部工具修改，逐块复核再计为可复用。
     const auto library = QDir(plan.target.root.filePath(".modlib"));
     for (const auto &path : plan.target.hashes.find(file.hash).libraryFiles) {
         if (QFileInfo(path).dir().absolutePath() != library.absolutePath()) continue;

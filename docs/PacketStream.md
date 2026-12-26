@@ -27,7 +27,7 @@ while (auto packet = rx.popPacket()) {
 }
 ```
 
-调用 `enqueue(quint8 type, body)` 可在正文前加一个类型字节，免去调用方拼接。类型计入负载上限，接收时是包负载的首字节。示例见 [JNI 宿主协议](JniGameRunner.md)。
+调用 `enqueue(quint8 type, body)` 可在正文前加一个类型字节，免去调用方拼接。类型计入负载上限，接收时是包负载的首字节。示例见 [ZML Host 协议](JniGameRunner.md)。
 
 包只能移动，允许比原流存活更久。遍历得到的分段借用包的内存。半包返回 `std::nullopt`，确认 EOF 后若仍有残留字节则为截断包。非法长度抛出 `std::length_error`，应停止接收该流。单包限制不限制积压字节总数，调用方应及时取包并控制写入队列长度。
 

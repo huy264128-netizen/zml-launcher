@@ -102,7 +102,7 @@ void replaceFiles(QTemporaryDir &stage, const QDir &target, const QStringList &r
                   const QStringList &installed, const QString &backup, const Tree &before) {
   const QDir previous(stage.filePath("previous"));
   const QDir next(stage.filePath("next"));
-  require(previous.mkpath("."), QCoreApplication::translate("GameInstance", "无法准备恢复前文件的暂存目录。"));
+  require(previous.mkpath("."), QCoreApplication::translate("GameInstance", "无法创建用来临时保存原文件的目录。"));
   qsizetype saved = 0, applied = 0;
   QStringList created;
   QString failure;
@@ -151,7 +151,7 @@ void replaceFiles(QTemporaryDir &stage, const QDir &target, const QStringList &r
   if (!ok) {
     stage.setAutoRemove(false);
     throw Failure{
-        QCoreApplication::translate("GameInstance", "发布失败且回退受阻。保留了暂存目录 %1 和恢复前快照 %2。").arg(stage.path(), backup)};
+        QCoreApplication::translate("GameInstance", "写入失败，部分原文件未能放回。请保留临时目录 %1 和恢复前的快照 %2。").arg(stage.path(), backup)};
   }
   throw Failure{QCoreApplication::translate("GameInstance", "写入 %1 失败，已放回原文件。恢复前快照位于 %2。").arg(failure, backup)};
 }
@@ -189,7 +189,7 @@ struct PreparedChange {
     description = isWorld                   ? QCoreApplication::translate("GameInstance", "世界 ZIP")
                   : source.kind == "prism"  ? QStringLiteral("Prism / MultiMC ZIP")
                   : source.kind == "backup" ? QCoreApplication::translate("GameInstance", "ZML 备份")
-                                            : QCoreApplication::translate("GameInstance", "ZML 便携导出");
+                                            : QCoreApplication::translate("GameInstance", "ZML 便携包");
   }
 
   void verifySource() const {
@@ -230,7 +230,7 @@ struct PreparedChange {
               QCoreApplication::translate("GameInstance", "目标已在预览后更改，请重新预览。"));
       for (const auto &name : added) {
         checkParents(destination(), name);
-        require(!occupied(QFileInfo(destination().filePath(name))), QCoreApplication::translate("GameInstance", "目标已存在：") + name);
+        require(!occupied(QFileInfo(destination().filePath(name))), QCoreApplication::translate("GameInstance", "目标已存在：%1").arg(name));
       }
     }
   }
@@ -240,22 +240,22 @@ struct PreparedChange {
       before = capture(target, world, false, source.kind);
       if (world.isEmpty() && target.version)
         require(before.versions == source.versions,
-                QCoreApplication::translate("GameInstance", "版本实例不能变更版本或加载器，请改为导入新实例。"));
+                QCoreApplication::translate("GameInstance", "版本绑定实例无法更换 Minecraft 版本或加载器，请改为导入新实例。"));
     }
     for (auto it = source.files.cbegin(); it != source.files.cend(); ++it) {
       const auto old = before.files.constFind(it.key());
       if (old == before.files.cend()) {
         if (!create) {
           require(!before.protectedPaths.contains(it.key()),
-                  QCoreApplication::translate("GameInstance", "目标配置可能含有凭据，为防止覆盖已停止恢复：") + it.key());
+                  QCoreApplication::translate("GameInstance", "目标配置可能含有凭据，为防止覆盖已停止恢复：%1").arg(it.key()));
           checkParents(destination(), it.key());
           require(!occupied(QFileInfo(destination().filePath(it.key()))),
-                  QCoreApplication::translate("GameInstance", "文件与现有目录冲突：") + it.key());
+                  QCoreApplication::translate("GameInstance", "文件与现有目录冲突：%1").arg(it.key()));
           auto prefix = it.key();
           while (!prefix.isEmpty()) {
             const auto alias =
                 before.spellings.value(prefix.normalized(QString::NormalizationForm_C).toCaseFolded());
-            require(alias.isEmpty() || alias == prefix, QCoreApplication::translate("GameInstance", "文件名大小写冲突：") + prefix);
+            require(alias.isEmpty() || alias == prefix, QCoreApplication::translate("GameInstance", "文件名大小写冲突：%1").arg(prefix));
             if (!prefix.contains('/'))
               break;
             prefix = prefix.section('/', 0, -2);
@@ -354,7 +354,7 @@ Result<RestorePreview> previewCopy(const QDir &game, const QString &newName, Res
     plan.create = true;
     plan.origin = Origin::Copy;
     plan.path = game.absolutePath();
-    plan.description = source.version ? QCoreApplication::translate("GameInstance", "复制版本实例的游戏数据（不含自定义客户端）")
+    plan.description = source.version ? QCoreApplication::translate("GameInstance", "复制版本绑定实例的游戏数据（不含自定义客户端）")
                                       : QCoreApplication::translate("GameInstance", "复制独立实例");
     plan.source = capture(source);
     return std::move(plan).prepare();
@@ -387,13 +387,13 @@ Result<RestorePreview> previewRestore(const QDir &game, const QString &path, Res
     if (QFileInfo(path).isDir()) {
       plan.origin = Origin::Snapshot;
       plan.source = readSnapshot(plan.target, plan.path);
-      plan.description = plan.source.kind == versionKind ? QCoreApplication::translate("GameInstance", "配置版本 · ") + plan.source.label
-                                                         : QCoreApplication::translate("GameInstance", "实例全量快照");
-      require(plan.source.world.isEmpty(), QCoreApplication::translate("GameInstance", "请从单个存档入口恢复世界快照。"));
+      plan.description = plan.source.kind == versionKind ? QCoreApplication::translate("GameInstance", "配置修订版 · ") + plan.source.label
+                                                         : QCoreApplication::translate("GameInstance", "实例快照");
+      require(plan.source.world.isEmpty(), QCoreApplication::translate("GameInstance", "请在「实例与世界快照」中选中世界快照，再点击「预览恢复快照」。"));
     } else {
       plan.unpack(false);
       require(plan.source.kind == "backup" && plan.source.instance == plan.target.name(),
-              QCoreApplication::translate("GameInstance", "只能原位恢复同名实例的完整备份。请用“导入实例”创建独立副本。"));
+              QCoreApplication::translate("GameInstance", "只有同名实例的完整备份才能覆盖当前实例。要创建副本，请选择「导入实例 ZIP」。"));
     }
     return std::move(plan).prepare();
   });
@@ -421,7 +421,7 @@ Result<RestorePreview> previewWorldRestore(const QDir &game, const QString &worl
       plan.description = QCoreApplication::translate("GameInstance", "世界文件夹");
       plan.source = scanWorld(QDir(path));
     }
-    // 世界文件夹里即使有 mods/ 或 resourcepacks/ 也不参与共享库去重。
+    // 世界文件夹里即使有 mods/ 或 resourcepacks/ 也不参与共享资源库去重。
     plan.source.world = world;
     return std::move(plan).prepare();
   });

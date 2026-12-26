@@ -105,14 +105,14 @@ ModDependencyView::ModDependencyView(const ModInstallPlan &plan,
                                      const QHash<QString, QPixmap> &icons,
                                      QWidget *parent)
     : QDialog(parent), initial(std::move(choices)) {
-  setWindowTitle(tr("确认模组依赖与变更"));
+  setWindowTitle(tr("确认要安装的模组和前置"));
   setObjectName("modDependencyView");
   setStyleSheet(viewStyle(palette()));
   auto *layout = new QVBoxLayout(this);
   layout->setContentsMargins(24, 21, 24, 18);
   layout->setSpacing(15);
 
-  auto *title = textLabel(tr("下载模组依赖"), this);
+  auto *title = textLabel(tr("选择要安装的模组和前置"), this);
   auto titleFont = title->font();
   titleFont.setBold(true);
   titleFont.setPointSizeF(titleFont.pointSizeF() + 5);
@@ -190,7 +190,7 @@ ModDependencyView::ModDependencyView(const ModInstallPlan &plan,
       version->setToolTip(Qt::convertFromPlainText(version->currentText()));
       summary->setText(version->currentData().toString() == releaseId
                            ? description
-                           : tr("已改选版本，重新检查后显示文件变更。"));
+                           : tr("版本已更改。点击「重新检查依赖」查看哪些文件会变动。"));
     };
     connect(version, &QComboBox::currentIndexChanged, version, updateVersion);
     updateVersion();
@@ -205,7 +205,7 @@ ModDependencyView::ModDependencyView(const ModInstallPlan &plan,
     download->setAccessibleName(tr("选择 %1").arg(title));
     download->setChecked(checked);
     download->setEnabled(!options.required);
-    download->setToolTip(options.required ? tr("本次安装必需")
+    download->setToolTip(options.required ? tr("必须安装此项，无法取消选择")
                                           : tr("可选依赖"));
     connect(download, &QCheckBox::toggled, version, [version](bool selected) {
       version->setEnabled(selected && version->count() > 1);
@@ -252,7 +252,7 @@ ModDependencyView::ModDependencyView(const ModInstallPlan &plan,
     ModProjectOptions options;
     options.optionalKeys.insert(key);
     options.versions.append({{}, tr("自动匹配")});
-    addCard(key, names.value(id, id), tr("可选依赖 · 勾选后检查兼容版本和前置"),
+    addCard(key, names.value(id, id), tr("可选依赖 · 勾选后重新检查，自动匹配版本和必需前置"),
             options, {}, false);
   }
 

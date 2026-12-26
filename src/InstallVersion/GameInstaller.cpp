@@ -1,4 +1,5 @@
 #include "InstallVersion/GameInstaller.hpp"
+#include "GameInstance/LoaderDisplayName.hpp"
 #include "LegacyLoaders_p.hpp"
 #include "Download/DownloadManager.hpp"
 
@@ -60,17 +61,17 @@ public:
       return;
     }
     if (!directory.isValid()) {
-      finish(std::unexpected(QStringLiteral("Cannot create manifest temporary directory")));
+      finish(std::unexpected(QCoreApplication::translate("InstallVersion", "无法创建存放版本列表的临时目录。")));
       return;
     }
     const QPointer<ManifestDownload> guard(this);
     const auto created = manager.downloadFor(DownloadTask::Category::Manifest,
                                {url.toString(QUrl::FullyEncoded)}, directory.path(),
-                               "manifest", source + tr(" 版本清单"));
+                               "manifest", tr("%1 版本列表").arg(zml::loaderDisplayName(source)));
     if (!guard) return;
     task = created;
     if (!task) {
-      finish(std::unexpected(QStringLiteral("DownloadManager did not create a manifest task")));
+      finish(std::unexpected(QCoreApplication::translate("InstallVersion", "无法创建下载版本列表的任务，请检查下载服务。")));
       return;
     }
     elapsed.start();
@@ -112,24 +113,24 @@ private:
     if (!task->isTerminal() && completion && spent >= requestTimeoutMs) {
       auto callback = std::exchange(completion, {});
       manager.cancelTask(task);
-      return callback(std::unexpected(QStringLiteral("Manifest request timed out")));
+      return callback(std::unexpected(QCoreApplication::translate("InstallVersion", "获取版本列表超时，请检查网络连接后重试。")));
     }
     switch (task->state()) {
     case DownloadTask::State::Complete: {
       QFile file(directory.filePath("manifest"));
       if (!file.open(QIODevice::ReadOnly)) {
-        finish(std::unexpected(QStringLiteral("Cannot read downloaded manifest: %1").arg(file.errorString())));
+        finish(std::unexpected(QCoreApplication::translate("InstallVersion", "无法读取下载的版本列表：%1").arg(file.errorString())));
         return;
       }
       if (file.size() > maxManifestBytes) {
         file.close();
-        finish(std::unexpected(QStringLiteral("Manifest exceeds size limit")));
+        finish(std::unexpected(QCoreApplication::translate("InstallVersion", "版本列表超过 16 MiB 的大小限制。")));
         return;
       }
       auto bytes = file.read(maxManifestBytes + 1);
       if (file.error() != QFileDevice::NoError || bytes.size() > maxManifestBytes) {
         file.close();
-        finish(std::unexpected(QStringLiteral("Cannot read manifest or manifest exceeds size limit")));
+        finish(std::unexpected(QCoreApplication::translate("InstallVersion", "无法读取版本列表，或文件超过 16 MiB。")));
         return;
       }
       // 先关闭文件再发信号，槽函数可能同步销毁 DownloadManager。
@@ -139,10 +140,10 @@ private:
     }
     case DownloadTask::State::Failed:
       finish(std::unexpected(task->error().isEmpty()
-                                 ? QStringLiteral("Manifest download failed") : task->error()));
+                                 ? QCoreApplication::translate("InstallVersion", "版本列表下载失败，请检查网络连接和镜像源设置。") : task->error()));
       return;
     case DownloadTask::State::Removed:
-      finish(std::unexpected(QStringLiteral("Manifest download was removed")));
+      finish(std::unexpected(QCoreApplication::translate("InstallVersion", "版本列表的下载任务已被移除，请重新刷新列表。")));
       return;
     default: return;
     }
@@ -153,7 +154,7 @@ Result<QJsonDocument> parseJson(const QByteArray &data) {
   QJsonParseError error;
   auto document = QJsonDocument::fromJson(data, &error);
   if (error.error != QJsonParseError::NoError)
-    return std::unexpected(QStringLiteral("Invalid JSON: %1").arg(error.errorString()));
+    return std::unexpected(QCoreApplication::translate("InstallVersion", "无法解析版本列表中的 JSON 数据：%1").arg(error.errorString()));
   return document;
 }
 
@@ -165,7 +166,7 @@ Result<QStringList> parseMavenVersions(const QByteArray &data, const QString &ex
                                        const QStringList &expectedArtifacts) {
   QXmlStreamReader xml(data);
   if (!xml.readNextStartElement() || xml.name() != u"metadata")
-    return std::unexpected(QStringLiteral("Missing Maven metadata element"));
+    return std::unexpected(QCoreApplication::translate("InstallVersion", "Maven 版本列表中缺少必要的信息。"));
   QString group, artifact;
   QStringList result;
   bool foundVersions = false;
@@ -188,7 +189,7 @@ Result<QStringList> parseMavenVersions(const QByteArray &data, const QString &ex
           }
           const auto version = xml.readElementText().trimmed();
           if (version.isEmpty())
-            return std::unexpected(QStringLiteral("Empty Maven version"));
+            return std::unexpected(QCoreApplication::translate("InstallVersion", "Maven 版本列表中有空的版本号。"));
           result.append(version);
         }
       }
@@ -200,9 +201,9 @@ Result<QStringList> parseMavenVersions(const QByteArray &data, const QString &ex
   while (!xml.atEnd())
     xml.readNext();
   if (xml.hasError())
-    return std::unexpected(QStringLiteral("Invalid Maven XML: %1").arg(xml.errorString()));
+    return std::unexpected(QCoreApplication::translate("InstallVersion", "无法解析 Maven 版本列表：%1").arg(xml.errorString()));
   if (group != expectedGroup || !expectedArtifacts.contains(artifact) || !foundVersions)
-    return std::unexpected(QStringLiteral("Unexpected Maven metadata"));
+    return std::unexpected(QCoreApplication::translate("InstallVersion", "Maven 版本列表格式不符合预期。"));
   result.removeDuplicates();
   return result;
 }
@@ -236,7 +237,7 @@ Result<QPair<QString, QString>> neoForgeVersion(const QString &version) {
   }
   if (const auto match = special.match(version); match.hasMatch())
     return QPair{match.captured(1), version};
-  return std::unexpected(QStringLiteral("Unrecognized NeoForge version prefix: %1").arg(version));
+  return std::unexpected(QCoreApplication::translate("InstallVersion", "无法根据 NeoForge 版本号 %1 判断对应的 Minecraft 版本。").arg(version));
 }
 
 using LoaderVersions = QHash<QString, QStringList>;
@@ -246,7 +247,7 @@ Result<QJsonObject> parseObject(const QByteArray &data) {
   if (!document)
     return std::unexpected(document.error());
   if (!document->isObject())
-    return std::unexpected(QStringLiteral("Expected manifest object"));
+    return std::unexpected(QCoreApplication::translate("InstallVersion", "版本列表格式无效，应为 JSON 对象。"));
   return document->object();
 }
 
@@ -255,7 +256,7 @@ Result<QJsonArray> parseArray(const QByteArray &data) {
   if (!document)
     return std::unexpected(document.error());
   if (!document->isArray())
-    return std::unexpected(QStringLiteral("Expected manifest array"));
+    return std::unexpected(QCoreApplication::translate("InstallVersion", "版本列表格式无效，应为 JSON 数组。"));
   return document->array();
 }
 
@@ -340,14 +341,14 @@ void GameInstaller::fetchVanillaManifest() {
     if (!document)
       return std::unexpected(document.error());
     if (!document->isObject() || !document->object().value("versions").isArray())
-      return std::unexpected(QStringLiteral("Missing vanilla versions array"));
+      return std::unexpected(QCoreApplication::translate("InstallVersion", "下载的文件中缺少 Minecraft 原版版本列表。"));
 
     VanillaLists result;
     QSet<QString> ids;
     static const QRegularExpression sha1Pattern(QStringLiteral("^[0-9a-fA-F]{40}$"));
     const auto versions = document->object().value("versions").toArray();
     if (versions.isEmpty())
-      return std::unexpected(QStringLiteral("Empty vanilla manifest"));
+      return std::unexpected(QCoreApplication::translate("InstallVersion", "Minecraft 原版版本列表为空。"));
     for (const auto &value : versions) {
       const auto entry = value.toObject();
       VanillaVersion version{entry.value("id").toString(), entry.value("type").toString(),
@@ -358,7 +359,7 @@ void GameInstaller::fetchVanillaManifest() {
           !version.url.isValid() || version.url.scheme() != "https" ||
           version.url.host().isEmpty() || !sha1Pattern.match(version.sha1).hasMatch() ||
           !QDateTime::fromString(version.releaseTime, Qt::ISODate).isValid())
-        return std::unexpected(QStringLiteral("Invalid vanilla version entry"));
+        return std::unexpected(QCoreApplication::translate("InstallVersion", "Minecraft 原版版本列表中有无效记录。"));
       ids.insert(version.id);
       if (version.type == "release")
         result.release.append(version);
@@ -369,7 +370,7 @@ void GameInstaller::fetchVanillaManifest() {
       else if (version.type == "old_alpha")
         result.oldAlpha.append(version);
       else
-        return std::unexpected(QStringLiteral("Unknown vanilla version type: %1").arg(version.type));
+        return std::unexpected(QCoreApplication::translate("InstallVersion", "无法识别 Minecraft 版本类型：%1").arg(version.type));
     }
     return result;
   }).then(this, [this](Result<VanillaLists> parsed) {
@@ -401,13 +402,13 @@ void GameInstaller::fetchForgeManifest() {
     LoaderVersions result;
     for (auto it = root->begin(); it != root->end(); ++it) {
       if (it.key().isEmpty() || !it.value().isArray())
-        return std::unexpected(QStringLiteral("Invalid Forge version index"));
+        return std::unexpected(QCoreApplication::translate("InstallVersion", "Forge 版本列表格式无效。"));
       const auto prefix = it.key() + '-';
       QStringList versions;
       for (const auto &value : it.value().toArray()) {
         const auto coordinate = value.toString();
         if (!coordinate.startsWith(prefix) || coordinate.size() == prefix.size())
-          return std::unexpected(QStringLiteral("Invalid Forge version coordinate"));
+          return std::unexpected(QCoreApplication::translate("InstallVersion", "Forge 版本列表中的版本编号无效。"));
         versions.append(coordinate.mid(prefix.size()));
       }
       result.insert(it.key(), std::move(versions));
@@ -484,12 +485,12 @@ void GameInstaller::fetchMetaManifest(ManifestType type) {
     // Quilt 的 game 也包含不再提供 hashed 映射的版本。
     const auto games = root->value(isQuilt ? "game" : "intermediary");
     if (!games.isArray() || !root->value("loader").isArray())
-      return std::unexpected(QStringLiteral("Missing game or loader array"));
+      return std::unexpected(QCoreApplication::translate("InstallVersion", "加载器信息中缺少 Minecraft 或加载器版本列表。"));
     QStringList versions;
     for (const auto &value : root->value("loader").toArray()) {
       const auto version = value.toObject().value("version").toString();
       if (version.isEmpty())
-        return std::unexpected(QStringLiteral("Invalid loader version"));
+        return std::unexpected(QCoreApplication::translate("InstallVersion", "加载器版本号无效。"));
       versions.append(version);
     }
     versions.removeDuplicates();
@@ -497,7 +498,7 @@ void GameInstaller::fetchMetaManifest(ManifestType type) {
     for (const auto &value : games.toArray()) {
       const auto minecraftVersion = value.toObject().value("version").toString();
       if (minecraftVersion.isEmpty())
-        return std::unexpected(QStringLiteral("Invalid game version in loader metadata"));
+        return std::unexpected(QCoreApplication::translate("InstallVersion", "加载器列表中有无效的 Minecraft 版本号。"));
       result.insert(minecraftVersion, versions);
     }
     return result;
@@ -531,7 +532,7 @@ void GameInstaller::fetchOptiFineManifest() {
       const auto type = entry.value("type").toString();
       const auto patch = entry.value("patch").toString();
       if (minecraftVersion.isEmpty() || type.isEmpty() || patch.isEmpty())
-        return std::unexpected(QStringLiteral("Invalid OptiFine version entry"));
+        return std::unexpected(QCoreApplication::translate("InstallVersion", "OptiFine 版本列表中有无效记录。"));
       result[minecraftVersion].append(type + '_' + patch);
     }
     return result;
@@ -561,12 +562,12 @@ void GameInstaller::fetchLiteLoaderManifest() {
     if (!root)
       return std::unexpected(root.error());
     if (!root->value("versions").isObject())
-      return std::unexpected(QStringLiteral("Missing LiteLoader versions object"));
+      return std::unexpected(QCoreApplication::translate("InstallVersion", "下载的文件中缺少 LiteLoader 版本列表。"));
     LoaderVersions result;
     const auto versions = root->value("versions").toObject();
     for (auto entryIt = versions.begin(); entryIt != versions.end(); ++entryIt) {
       if (entryIt.key().isEmpty() || !entryIt.value().isObject())
-        return std::unexpected(QStringLiteral("Invalid LiteLoader Minecraft entry"));
+        return std::unexpected(QCoreApplication::translate("InstallVersion", "LiteLoader 列表中的 Minecraft 版本信息无效。"));
       const auto entry = entryIt.value().toObject();
       bool foundStream = false;
       QStringList buildsForGame;
@@ -575,18 +576,18 @@ void GameInstaller::fetchLiteLoaderManifest() {
           continue;
         const auto stream = entry.value(streamName).toObject();
         if (!stream.value("com.mumfrey:liteloader").isObject())
-          return std::unexpected(QStringLiteral("Missing LiteLoader artifacts"));
+          return std::unexpected(QCoreApplication::translate("InstallVersion", "LiteLoader 缺少安装文件信息。"));
         foundStream = true;
         const auto builds = stream.value("com.mumfrey:liteloader").toObject();
         for (auto it = builds.begin(); it != builds.end(); ++it) {
           const auto version = it.value().toObject().value("version").toString();
           if (version.isEmpty())
-            return std::unexpected(QStringLiteral("Invalid LiteLoader build"));
+            return std::unexpected(QCoreApplication::translate("InstallVersion", "LiteLoader 构建版本无效。"));
           buildsForGame.append(version);
         }
       }
       if (!foundStream)
-        return std::unexpected(QStringLiteral("Missing LiteLoader release/snapshot streams"));
+        return std::unexpected(QCoreApplication::translate("InstallVersion", "LiteLoader 版本列表缺少正式版或快照版信息。"));
       result.insert(entryIt.key(), std::move(buildsForGame));
     }
     return result;
@@ -620,7 +621,7 @@ void GameInstaller::fetchRiftManifest() {
       const auto entry = value.toObject();
       if (!entry.value("draft").isBool() || !entry.value("assets").isArray() ||
           entry.value("tag_name").toString().isEmpty())
-        return std::unexpected(QStringLiteral("Invalid Rift release"));
+        return std::unexpected(QCoreApplication::translate("InstallVersion", "Rift 版本信息无效。"));
       if (entry.value("draft").toBool())
         continue;
       auto version = entry.value("tag_name").toString();

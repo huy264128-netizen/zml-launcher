@@ -332,7 +332,7 @@ std::expected<void, QString> InstanceModIndex::publishRestore(
     const QDir &instance, const InstanceModLock::Ptr &lock,
     bool restoresLocalIndex, const FileStep &publish) {
   if (!lock || !lock->covers(instance))
-    return std::unexpected(QCoreApplication::translate("ModLibrary", "实例恢复锁无效。"));
+    return std::unexpected(QCoreApplication::translate("ModLibrary", "无法确认实例是否正在恢复。请先关闭其他启动器后重试。"));
   const auto shared = State::forInstance(instance, {});
   auto &table = *shared->data;
   QMutexLocker guard(&table.mutex);
@@ -464,7 +464,7 @@ std::expected<void, QString> InstanceModIndex::commitFiles(
     const FileStep &restore) const {
   const auto live = table();
   if (!live || live->staging || !lock || !lock->covers(state->instance))
-    return std::unexpected(QCoreApplication::translate("ModLibrary", "实例更新锁无效。"));
+    return std::unexpected(QCoreApplication::translate("ModLibrary", "无法确认实例是否正在更新。请先关闭其他启动器后重试。"));
   QMutexLocker guard(&live->mutex);
   if (live->items != before || !live->error.isEmpty())
     return std::unexpected(QCoreApplication::translate("ModLibrary", "模组索引已变化，请重新检查。"));

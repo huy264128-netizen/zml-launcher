@@ -95,12 +95,12 @@ void applyPatch(QJsonObject &state, const QJsonArray &patch) {
   QSet<QPair<QString, QString>> seen;
   for (const auto &record : patch) {
     const auto row = record.toArray();
-    require(row.size() >= 3, QCoreApplication::translate("GameInstance", "配置版本中的操作记录不完整。"));
+    require(row.size() >= 3, QCoreApplication::translate("GameInstance", "配置修订版中的操作记录不完整。"));
     const auto action = row.at(0).toString(), section = row.at(1).toString(), key = row.at(2).toString();
     require((action == "+" || action == "-" || action == "~") && sections.contains(section) &&
                 !key.isEmpty() && !seen.contains({section, key}) && row.size() == (action == "-" ? 3 : 4) &&
                 data[section].contains(key) == (action != "+"),
-            QCoreApplication::translate("GameInstance", "配置版本中的增删改记录无效。"));
+            QCoreApplication::translate("GameInstance", "配置修订版中的增删改记录无效。"));
     seen.insert({section, key});
     if (action == "-")
       data[section].remove(key);
@@ -123,7 +123,7 @@ void verifyObject(const QString &path, qint64 bytes, const QByteArray &hash) {
   const QFileInfo file(path);
   require(!link(file) && file.isFile() && file.size() == bytes &&
               hardLinkCount(file.filesystemFilePath()) == 1u && digest(path) == hash,
-          QCoreApplication::translate("GameInstance", "快照内容缺失、存在外部链接或校验失败：") + QString::fromLatin1(hash.left(16)));
+          QCoreApplication::translate("GameInstance", "快照内容缺失、存在外部链接或校验失败：%1").arg(QString::fromLatin1(hash.left(16))));
 }
 
 void saveObjects(const Location &loc, const Tree &tree, const QTemporaryDir &stage) {
@@ -145,7 +145,7 @@ void saveObjects(const Location &loc, const Tree &tree, const QTemporaryDir &sta
       if (!moveFileNoReplace(pending.filesystemFilePath(), file.filesystemFilePath())) {
         // 另一个实例可能同时发布了相同内容。只有校验通过才允许复用。
         verifyObject(path, item.size, item.sha256);
-        require(QFile::remove(tmp), QCoreApplication::translate("GameInstance", "无法清理临时对象。"));
+        require(QFile::remove(tmp), QCoreApplication::translate("GameInstance", "无法删除快照临时文件。"));
       }
     } else {
       verifyObject(path, item.size, item.sha256);
@@ -202,7 +202,7 @@ Record readRecord(const Location &loc, const QString &path) {
                             : parent.isEmpty()) &&
               doc["baseline"].isBool() && (base ? doc["state"].isObject() : doc["patch"].isArray()) &&
               counts.added >= 0 && counts.modified >= 0 && counts.removed >= 0,
-          QCoreApplication::translate("GameInstance", "快照清单校验失败，配置版本链可能已被修改。"));
+          QCoreApplication::translate("GameInstance", "快照清单校验失败，关联的配置修订版可能已被修改。"));
   Snapshot info{folder.absoluteFilePath(),
                 doc["label"].toString(),
                 {},
@@ -222,20 +222,20 @@ Record readRecord(const Location &loc, const QString &path) {
 QJsonObject rebuild(const Location &loc, const Record &end) {
   QList<Record> records{end};
   while (!records.front().info.baseline) {
-    require(records.size() < checkpointInterval, QCoreApplication::translate("GameInstance", "配置版本链过长。"));
+    require(records.size() < checkpointInterval, QCoreApplication::translate("GameInstance", "此修订版依赖的历史记录过多，无法还原。"));
     const auto &parent = records.front().parent;
     records.prepend(readRecord(loc, versionsDir(loc).filePath(parent)));
   }
   auto state = records.front().document["state"].toObject();
   require(state.size() == sections.size() && state["versions"].isObject() && state["runtime"].isObject() &&
               state["files"].isObject(),
-          QCoreApplication::translate("GameInstance", "快照基线无效。"));
+          QCoreApplication::translate("GameInstance", "快照所依赖的完整记录无效。"));
   for (const auto &record : std::as_const(records)) {
     if (!record.info.baseline)
       applyPatch(state, record.document["patch"].toArray());
     require(state["files"].toObject().size() == record.info.files &&
                 hashOf(encode(state)) == record.document["stateHash"].toString(),
-            QCoreApplication::translate("GameInstance", "重建配置版本时内容校验失败。"));
+            QCoreApplication::translate("GameInstance", "重建配置修订版时内容校验失败。"));
   }
   return state;
 }
@@ -276,7 +276,7 @@ Tree readLocalSnapshot(const Location &loc, const QString &path) {
   for (auto it = files.begin(); it != files.end(); ++it) {
     const auto name = it.key();
     require(snapshotPath(name, tree.kind, clientName) && !tree.protectedPaths.contains(name),
-            QCoreApplication::translate("GameInstance", "快照中包含不允许恢复的路径：") + name);
+            QCoreApplication::translate("GameInstance", "快照中包含不允许恢复的路径：%1").arg(name));
     const auto ref = it.value().toObject();
     const auto hash = ref["sha256"].toString();
     Entry item{objectPath(loc, hash), ref["bytes"].toInteger(-1), hash.toLatin1(), ref["mod"].toObject(),
@@ -328,7 +328,7 @@ QString saveSnapshot(const Location &loc, const Tree &tree, const QString &label
       require(!link(dirs.front()) && last > 0 && last < std::numeric_limits<int>::max() &&
                   parent.startsWith(number(last) + '-') && validHash(parent.mid(11)) &&
                   (dirs.size() == 1 || !dirs.at(1).fileName().startsWith(number(last) + '-')),
-              QCoreApplication::translate("GameInstance", "配置版本序号超限或发生冲突。"));
+              QCoreApplication::translate("GameInstance", "配置修订版序号超限或发生冲突。"));
       sequence = last + 1;
       // 损坏的末尾不能作为增量依据，也不能阻止用户恢复更早的可用版本。
       // 保留原记录和父标识，重新以本次完整扫描为基线，不读取任何未校验的旧字段。
@@ -395,7 +395,7 @@ QList<Snapshot> readVersions(const Location &loc) {
     if (current) {
       info = current->info;
       if (!info.baseline && previous != current->parent)
-        info.error = QCoreApplication::translate("GameInstance", "依赖的前一版本缺失或损坏。");
+        info.error = QCoreApplication::translate("GameInstance", "依赖的上一份配置修订版缺失或损坏。");
     } else {
       info.path = it->absoluteFilePath();
       info.sequence = it->fileName().left(10).toInt();
@@ -415,7 +415,7 @@ SnapshotDiff compare(const Location &loc, const QString &from, const QString &to
           QCoreApplication::translate("GameInstance", "请在同一类型的快照之间比较。"));
   SnapshotDiff result;
   result.from = displayName(a);
-  result.to = to.isEmpty() ? QCoreApplication::translate("GameInstance", "当前磁盘") : displayName(b);
+  result.to = to.isEmpty() ? QCoreApplication::translate("GameInstance", "当前文件") : displayName(b);
   result.counts = changesBetween(stateOf(a), stateOf(b), nullptr, &result.entries);
   if (a.world.isEmpty())
     describeTextChanges(a, b, result.entries);

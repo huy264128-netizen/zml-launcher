@@ -34,7 +34,7 @@ QStringList suggestions(const QString &log) {
     if (has("GLFW error") || has("Failed to initialize GLFW") || has("Pixel format not accelerated"))
         advice << QObject::tr("图形初始化异常。检查显卡驱动和 OpenGL 支持，暂时关闭着色器再试。");
     if (has("Invalid session") || has("Failed to verify username"))
-        advice << QObject::tr("服务器未接受登录会话。请在启动设置中刷新微软账号，确认系统时间后重试。");
+        advice << QObject::tr("请在「设置 → 游戏账号」中刷新登录，并检查系统时间。");
     return advice;
 }
 
@@ -43,7 +43,7 @@ QString describeJava(const AppContext &context, const Version &version, const La
     if (!mode) return QObject::tr("请选择有效的运行方式。");
     const int required = std::max(8, version.requiredJavaMajorVersion());
     if (input.useGraalVM)
-        return QObject::tr("GraalVM 已开启。启动时自动校验镜像，仅在构建时需要 GraalVM（Java %1+）及 Native Image 工具链。").arg(required);
+        return QObject::tr("已开启 GraalVM。启动时会检查已编译的游戏。编译时需要 GraalVM（Java %1+）和 Native Image 工具。").arg(required);
     std::optional<jvmInfo> selected;
     if (input.javaHome.isEmpty()) {
         selected = context.findCompatibleJvm(required);
@@ -58,10 +58,10 @@ QString describeJava(const AppContext &context, const Version &version, const La
         if (selected) selected = JvmScanner::selectBest({*selected}, required, context.cpuArch);
     }
     if (!selected)
-        return QObject::tr("未找到可用的 Java %1+（%2）。请在启动设置中点击“安装或更新”，或检查实例指定的路径。")
+        return QObject::tr("未找到 Java %1 或更高版本（%2）。请检查路径，或在「设置 → Java 运行时」中安装。")
             .arg(required).arg(context.cpuArch);
     const auto arch = JvmScanner::readOsArch(selected->path);
-    return QObject::tr("%1 · %2 · 要求 %3+\n%4").arg(selected->version, arch.isEmpty() ? QObject::tr("架构未知") : arch)
+    return QObject::tr("%1 · %2 · 需要 Java %3 或更高版本\n%4").arg(selected->version, arch.isEmpty() ? QObject::tr("架构未知") : arch)
         .arg(required).arg(selected->path.absolutePath());
 }
 }
@@ -71,7 +71,7 @@ LaunchDiagnosticsDialog::LaunchDiagnosticsDialog(const AppContext &context, QWid
     setObjectName("launchDiagnosticsPage");
     auto *layout = new QVBoxLayout(this);
     layout->setContentsMargins(12, 10, 12, 10);
-    auto *hint = new QLabel(tr("本地检查不会上传日志。文件校验按版本清单进行，不检查存档或个人模组。"), this);
+    auto *hint = new QLabel(tr("文件校验只检查游戏客户端、依赖库和资源，跳过存档和个人模组。日志仅在本机分析。"), this);
     hint->setWordWrap(true);
     layout->addWidget(hint);
     report = new QPlainTextEdit(this);
@@ -83,7 +83,7 @@ LaunchDiagnosticsDialog::LaunchDiagnosticsDialog(const AppContext &context, QWid
     check = new QPushButton(tr("校验版本文件"), this);
     check->setObjectName("checkVersionFiles");
     buttons->addWidget(check);
-    repair = new QPushButton(tr("修复依赖…"), this);
+    repair = new QPushButton(tr("修复游戏文件…"), this);
     repair->setObjectName("repairVersionFiles");
     repair->setEnabled(false);
     buttons->addWidget(repair);
@@ -95,9 +95,13 @@ LaunchDiagnosticsDialog::LaunchDiagnosticsDialog(const AppContext &context, QWid
     connect(check, &QPushButton::clicked, this, &LaunchDiagnosticsDialog::inspect);
     connect(repair, &QPushButton::clicked, this, [this] {
         if (!version) return;
-        if (QMessageBox::question(this, tr("确认修复"),
-            tr("将按本地版本清单下载并替换缺失或校验不符的客户端、共享依赖和资源。请确认版本来源可信，并已备份手动修改的文件。继续吗？"),
-            QMessageBox::Yes | QMessageBox::No, QMessageBox::No) == QMessageBox::Yes) {
+        QMessageBox question(QMessageBox::Question, tr("确认修复"),
+            tr("将按本地版本清单重新下载缺失或损坏的游戏文件，包括其他实例可能共用的依赖库和资源。手动修改过的文件可能被覆盖。请确认版本来源可信并已备份。继续修复吗？"),
+            QMessageBox::Yes | QMessageBox::No, this);
+        question.button(QMessageBox::Yes)->setText(tr("下载并修复"));
+        question.button(QMessageBox::No)->setText(tr("取消"));
+        question.setDefaultButton(QMessageBox::No);
+        if (question.exec() == QMessageBox::Yes) {
             emit repairRequested(version);
         }
     });
@@ -124,8 +128,8 @@ void LaunchDiagnosticsDialog::setReport(const Instance *instance, const Input &i
             lines << tr("游戏    %1 · %2").arg(version->spec.minecraftVersion, version->id())
                   << tr("Java    %1").arg(describeJava(context, *version, input));
         } else if (instance->versionError)
-            lines << tr("版本读取失败，请检查 JSON 及父版本。\n%1").arg(instance->versionError->path);
-        else lines << tr("尚未关联版本。请在首页「基本设置」中安装，或在启动游戏时自动安装。");
+            lines << tr("无法读取游戏版本。请检查下方的版本文件及其依赖的基础版本。\n%1").arg(instance->versionError->path);
+        else lines << tr("尚未安装游戏版本，启动时会自动安装。");
         try {
             lines << tr("JVM 参数    %1 个自定义参数组").arg(instance->getJvmArgs().toArgs().size());
         } catch (const std::invalid_argument &) {
@@ -133,11 +137,11 @@ void LaunchDiagnosticsDialog::setReport(const Instance *instance, const Input &i
         }
     }
     lines << tr("运行方式    %1").arg(input.modeLabel) << tr("微软账号    %1").arg(input.accountState);
-    if (input.exitCode) lines << tr("上次启动返回码    %1").arg(*input.exitCode);
+    if (input.exitCode) lines << tr("上次游戏退出码    %1").arg(*input.exitCode);
     const auto advice = suggestions(input.recentLog);
-    if (!advice.isEmpty()) lines << "" << tr("根据本次实例的最近日志，建议排查") << advice;
+    if (!advice.isEmpty()) lines << "" << tr("根据最近的日志，建议检查以下问题") << advice;
     else if (input.exitCode && *input.exitCode != 0)
-        lines << "" << tr("未匹配到已知原因。请检查首页错误路径和游戏日志中的首条异常。");
+        lines << "" << tr("未找到明确原因。请查看首页的错误提示和「游戏日志」中的第一条异常。");
     if (input.busy) lines << "" << tr("请等当前任务结束后再校验文件。");
     summary = lines.join('\n');
     report->setPlainText(summary);
@@ -164,7 +168,7 @@ void LaunchDiagnosticsDialog::inspect() {
             lines << tr("已检查 %1 个文件，其中 %2 个缺失或校验失败。").arg(result->total).arg(result->invalid)
                   << result->examples;
             if (result->invalid > result->examples.size()) lines << tr("仅列出前 %1 项。").arg(result->examples.size());
-            if (result->assetIndexMissing) lines << tr("资源索引不可用，修复时将先获取索引再检查资源。");
+            if (result->assetIndexMissing) lines << tr("资源索引不可用。修复时会先下载索引，再检查游戏资源。");
             if (result->unavailable)
                 lines << tr("其中 %1 个文件没有可用的下载地址，请恢复本地文件或重新安装加载器。").arg(result->unavailable);
             else repair->setEnabled(true);

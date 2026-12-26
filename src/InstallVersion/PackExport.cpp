@@ -116,7 +116,7 @@ pe::Result<void> writeZip(QFile &output, const Contents &contents, std::stop_tok
     if (archive_write_header(zip, header.get()) != ARCHIVE_OK ||
         archive_write_data(zip, bytes.constData(), bytes.size()) != bytes.size() ||
         archive_write_finish_entry(zip) != ARCHIVE_OK)
-      return std::unexpected(QCoreApplication::translate("InstallVersion", "无法写入条目：") + it.key());
+      return std::unexpected(QCoreApplication::translate("InstallVersion", "无法写入条目：%1").arg(it.key()));
   }
   if (archive_write_close(zip) != ARCHIVE_OK || !output.flush())
     return std::unexpected(QCoreApplication::translate("InstallVersion", "无法完成 ZIP 归档，请确认磁盘空间。"));
@@ -146,7 +146,7 @@ pe::Result<void> PackExport::write(const Selection &selection, const QString &ab
   if (cancel.stop_requested())
     return pe::cancelled();
   if (!unresolved().isEmpty() && !selection.allowIncomplete)
-    return std::unexpected(QCoreApplication::translate("InstallVersion", "有未解析项目，请先处理或明确确认导出不完整包。"));
+    return std::unexpected(QCoreApplication::translate("InstallVersion", "部分文件无法自动打包。请先处理，或确认导出不完整的整合包。"));
   const auto index = manifest(selection.name, selection.versionId);
   if (!index)
     return std::unexpected(index.error());
@@ -205,7 +205,7 @@ pe::Result<void> PackExport::write(const Selection &selection, const QString &ab
     return pe::cancelled();
   // 同目录原子发布，目标即使在最后一次检查后出现也不会被覆盖。
   if (!moveFileNoReplace(staged.filesystemFilePath(), target.filesystemFilePath()))
-    return std::unexpected(QCoreApplication::translate("InstallVersion", "无法发布整合包，请确认目标未被占用并检查目录权限。"));
+    return std::unexpected(QCoreApplication::translate("InstallVersion", "无法保存整合包，请检查文件是否被占用，以及是否有目录写入权限。"));
   temp.setAutoRemove(false);
   return {};
 }

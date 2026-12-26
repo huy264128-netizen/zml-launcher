@@ -1,4 +1,5 @@
 #pragma once
+#include "Agent/DiagnosticRun.hpp"
 #include "Agent/ToolSpec.hpp"
 #include "Download/DownloadTask.hpp"
 #include "ModLibrary/InstanceMods.hpp"
@@ -20,7 +21,10 @@ enum class InstanceApproval {
   Restore,
   Run,
   Mods,
-  InstallMods
+  InstallMods,
+  CurseForgeOnline,
+  ModImpact,
+  UndoMods
 };
 [[nodiscard]] std::optional<InstanceApproval>
 queryApproval(const QString &tool, const QJsonObject &args);
@@ -42,10 +46,13 @@ struct InstanceTarget {
   // 仅在已确认的文件写入期间持有。生产目录与启动、同步和快照共用跨进程锁。
   using ReserveFiles = std::function<std::shared_ptr<const void>()>;
   ReserveFiles reserveFiles;
+  DiagnosticRunSource diagnosticRun; // 仅在 GUI 线程取得诊断快照。
   [[nodiscard]] bool sameInstance(const InstanceTarget &other) const {
     return directory == other.directory && identity == other.identity;
   }
   [[nodiscard]] bool current() const;
+  QStringList modSources{"modrinth"};
+  QList<ToolSpec> modExtensions;
 };
 using InstanceSource = std::function<QList<InstanceTarget>()>;
 struct ModServices {

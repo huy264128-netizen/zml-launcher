@@ -46,7 +46,7 @@ QString summary(const Change &item) {
     QStringList lines;
     if (item.deleted.isValid()) {
         lines << QObject::tr("%1 · %2 · 条目 %3")
-                     .arg(item.versionAsInstance ? QObject::tr("普通版本") : QObject::tr("独立实例"),
+                     .arg(item.versionAsInstance ? QObject::tr("版本绑定实例") : QObject::tr("独立实例"),
                           item.deleted.toLocalTime().toString("yyyy-MM-dd HH:mm:ss"), item.trashId.left(8));
     }
     switch (item.operation) {
@@ -60,21 +60,21 @@ QString summary(const Change &item) {
         break;
     case Operation::Trash:
         lines << QObject::tr("将「%1」移入此游戏目录的实例回收站").arg(item.name)
-              << path << QObject::tr("保留存档、模组和设置。右键根目录可恢复或永久删除。");
+              << path << QObject::tr("存档、模组和设置都会保留。右键「所有实例」可打开回收站，恢复或永久删除实例。");
         break;
     case Operation::Restore:
         lines << QObject::tr("将「%1」恢复到").arg(item.name) << next
-              << (item.parent.isEmpty() ? QObject::tr("放回根目录") : QObject::tr("放回分组「%1」").arg(item.parent));
+              << (item.parent.isEmpty() ? QObject::tr("放回「所有实例」顶层") : QObject::tr("放回分组「%1」").arg(item.parent));
         break;
     case Operation::Purge:
         lines << QObject::tr("永久删除回收站中的「%1」").arg(item.name)
               << QDir::toNativeSeparators(QDir(item.root).filePath("zml/instance-trash/" + item.trashId))
-              << QObject::tr("包括存档、模组、配置和本实例的历史记录，共 %1 个文件，逻辑大小 %2。")
+              << QObject::tr("包括存档、模组、配置和历史记录，共 %1 个文件（%2）。")
                      .arg(item.files).arg(QLocale().formattedDataSize(item.bytes))
-              << QObject::tr("删除后无法撤销。共享内容对象和托管版本保留。");
+              << QObject::tr("删除后无法恢复。共享文件和游戏版本会保留。");
         return lines.join("\n\n");
     }
-    if (item.hadHistory) lines << QObject::tr("配置版本、全量快照和世界快照一并保留。");
+    if (item.hadHistory) lines << QObject::tr("配置修订版和快照会保留。");
     lines << (item.selectedInstance.isEmpty() ? QObject::tr("操作后没有选中的实例。")
                                                : QObject::tr("操作后选中「%1」。").arg(item.selectedInstance));
     return lines.join("\n\n");
@@ -241,7 +241,7 @@ private:
             confirm->setText(caption(preview->change().operation));
         } else if (bin()) {
             details->setText(entries.isEmpty() && !busy ? tr("此游戏目录的回收站为空。")
-                : tr("选择一个条目恢复，或预览要永久删除的内容。"));
+                : tr("选择要恢复的实例，或预览永久删除会移除的文件。"));
         } else {
             details->setText(QDir::toNativeSeparators(game.absolutePath()));
         }
@@ -287,11 +287,11 @@ private:
             for (const auto &item : std::as_const(entries)) {
                 auto *row = new QTreeWidgetItem(list, {
                     item.error.isEmpty() ? item.name : item.id,
-                    !item.error.isEmpty() ? QString{} : item.versionAsInstance ? tr("普通版本") : tr("独立实例"),
-                    !item.error.isEmpty() ? QString{} : item.parent.isEmpty() ? tr("根目录") : item.parent,
+                    !item.error.isEmpty() ? QString{} : item.versionAsInstance ? tr("版本绑定实例") : tr("独立实例"),
+                    !item.error.isEmpty() ? QString{} : item.parent.isEmpty() ? tr("未分组") : item.parent,
                     item.deleted.toLocalTime().toString("yyyy-MM-dd HH:mm:ss"),
                     item.id.left(8),
-                    !item.error.isEmpty() ? tr("需检查") : item.purging ? tr("删除中断") : tr("可恢复")});
+                    !item.error.isEmpty() ? tr("无法确认能否恢复") : item.purging ? tr("删除中断") : tr("可恢复")});
                 row->setToolTip(0, item.id);
                 row->setToolTip(2, item.parent);
                 row->setToolTip(4, item.id);
@@ -312,7 +312,7 @@ private:
     void prepare(Operation action) {
         if (busy || preview) return;
         const auto id = current() ? current()->id : QString{};
-        background(tr("正在核对实例、分组与引用…"),
+        background(tr("正在检查实例、分组和相关版本文件…"),
                    [action, game = game, root = root, id, value = name->text()](Cancel stop) {
             if (action == Operation::Rename) return previewRename(game, value, stop);
             if (action == Operation::Trash) return previewTrash(game, stop);
@@ -342,7 +342,7 @@ private:
             const auto allowed = moving(game.absolutePath());
             if (!allowed) return failure(allowed.error());
         }
-        background(deleting ? tr("正在永久删除，完成前请勿关闭启动器…") : tr("正在保存，失败时将回退…"),
+        background(deleting ? tr("正在永久删除，完成前请勿关闭启动器…") : tr("正在保存更改…"),
                    [plan = *preview, deleting, value = typed->text()](Cancel stop) {
             return zml::instances::apply(plan, deleting ? Confirmation::DeletePermanently : Confirmation::Proceed,
                                          value, stop);
@@ -382,7 +382,7 @@ private:
 
 void InstanceTreeWidget::enableInstanceOperations(MoveGuard guard) {
     if (renameInstance) return;
-    tree->setAccessibleDescription(tr("双击或按回车选择实例。右键管理分组、重命名或移入回收站。右键根目录可恢复实例。"));
+    tree->setAccessibleDescription(tr("双击或按回车选择实例。右键管理分组、重命名实例或移入回收站。右键「所有实例」可打开回收站。"));
     const auto action = [this, guard](const QString &text, const QString &id, Operation operation) {
         auto *item = new QAction(text, this);
         item->setObjectName(id);
@@ -401,7 +401,7 @@ void InstanceTreeWidget::enableInstanceOperations(MoveGuard guard) {
                         source = *identity;
                     break;
                 }
-                if (!source) return showError(tr("实例路径已更换或不可用，请重新扫描。"));
+                if (!source) return showError(tr("实例路径已更改或无法访问，请重新加载游戏目录。"));
             }
             auto *dialog = new OperationsDialog(operation, minecraft.dotMinecraftDirectory, game, source, this);
             dialog->failed = [this](const QString &message) { showError(message); };

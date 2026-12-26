@@ -1,4 +1,5 @@
 #include "Gui/InstanceManagementPage.hpp"
+#include "GameInstance/LoaderDisplayName.hpp"
 #include "Gui/InstanceSyncDialog.hpp"
 #include "Automation/InstanceAutomation.hpp"
 #include <QTimer>
@@ -34,10 +35,16 @@
 #include <QSet>
 #include <QShowEvent>
 #include <QSignalBlocker>
+#include <QTextDocument>
 #include <QVBoxLayout>
 #include <algorithm>
 
 namespace {
+void updateDirectoryToolTip(QComboBox *directories) {
+    const auto path = QDir::toNativeSeparators(directories->currentText());
+    directories->setToolTip(path.isEmpty() ? QString{} : Qt::convertFromPlainText(path));
+}
+
 using Table = QHash<QString, QStringList>;
 constexpr std::array<QString VersionSpec::*, 8> fields{
     &VersionSpec::forgeVersion, &VersionSpec::neoforgeVersion, &VersionSpec::fabricVersion,
@@ -91,16 +98,22 @@ InstanceManagementPage::InstanceManagementPage(AppContext &context, GameInstalle
     directories->setObjectName("managementMinecraftDirectory");
     directories->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
     directories->setMinimumContentsLength(16);
-    auto *newDirectory = new QPushButton(tr("新建目录"), directoryControls);
+    auto *newDirectory = new QPushButton(tr("新建目录…"), directoryControls);
     newDirectory->setObjectName("createMinecraftDirectory");
     directories->setEditable(true);
     directories->setInsertPolicy(QComboBox::NoInsert);
     directories->setCompleter(nullptr);
     directories->lineEdit()->setObjectName("gameDirectory");
     directories->lineEdit()->setAccessibleName(tr("游戏目录"));
+    directories->lineEdit()->setPlaceholderText(tr("输入或选择游戏目录"));
+    connect(directories, &QComboBox::currentTextChanged, this, [this] {
+        updateDirectoryToolTip(directories);
+    });
     directoryLayout->addWidget(directories);
     auto *browse = new QPushButton(tr("浏览…"), directoryControls);
-    auto *load = new QPushButton(tr("加载"), directoryControls);
+    auto *load = new QPushButton(tr("加载目录"), directoryControls);
+    browse->setToolTip(tr("选择已有的游戏目录并加载其中的实例。"));
+    load->setToolTip(tr("按上方路径重新读取实例和游戏版本。输入路径后也可以按回车。"));
     load->setObjectName("loadGameDirectory");
     row->addWidget(browse);
     row->addWidget(load);
@@ -132,6 +145,7 @@ InstanceManagementPage::InstanceManagementPage(AppContext &context, GameInstalle
     lifecycleButton->setObjectName("manageInstanceLifecycle");
     leftLayout->addWidget(lifecycleButton);
     migrationButton = new QPushButton(tr("跨版本迁移…"), navigation);
+    migrationButton->setToolTip(tr("预览迁移到新版整合包后的文件变化。确认后创建新实例，原实例会保留。"));
     migrationButton->setObjectName("packMigration");
     leftLayout->addWidget(migrationButton);
     automationStatus = new QLabel(navigation);
@@ -152,6 +166,8 @@ InstanceManagementPage::InstanceManagementPage(AppContext &context, GameInstalle
 
     auto *right = new QWidget(this);
     right->setObjectName("homeContent");
+    // 窄窗口由主窗口滚动，避免压掉启动设置和模组工具栏的按钮文字。
+    right->setMinimumWidth(452);
     auto *rightLayout = new QVBoxLayout(right);
     rightLayout->setContentsMargins(0, 0, 0, 0);
     heading = new QLabel(tr("新建实例"), right);
@@ -223,7 +239,7 @@ InstanceManagementPage::InstanceManagementPage(AppContext &context, GameInstalle
     connect(directories, &QComboBox::currentIndexChanged, this, &InstanceManagementPage::loadDirectory);
     connect(newDirectory, &QPushButton::clicked, this, [this] {
         bool ok = false;
-        const auto path = QInputDialog::getText(this, tr("新建 .minecraft 目录"), tr("目录路径"), QLineEdit::Normal,
+        const auto path = QInputDialog::getText(this, tr("新建游戏目录"), tr("游戏目录的完整路径"), QLineEdit::Normal,
                                                defaultMinecraftDirectory().absolutePath(), &ok);
         if (ok && !path.trimmed().isEmpty()) addMinecraftDirectory(QDir(path.trimmed()));
     });
@@ -233,7 +249,7 @@ InstanceManagementPage::InstanceManagementPage(AppContext &context, GameInstalle
     connect(minecraftVersion, &QComboBox::currentIndexChanged, this, [this] { refreshLoaders(true); });
     connect(&installer, &GameInstaller::ready, this, [this] { refreshVersions(); });
     connect(&installer, &GameInstaller::manifestFetchFailed, this, [this](const QString &type, const QString &error) {
-        if (!busy) fail(tr("%1 清单获取失败：%2").arg(type, error));
+        if (!busy) fail(tr("无法获取 %1 版本列表。%2").arg(zml::loaderDisplayName(type), error));
     });
     connect(&installer, &GameInstaller::installationProgress, this, [this](const QString &version, qint64 done, qint64 total) {
         if (busy) status->setText(tr("正在安装 %1：%2 / %3 个文件").arg(version).arg(done).arg(total));
@@ -251,14 +267,14 @@ void InstanceManagementPage::setupSettings() {
     settingsLayout->addWidget(heading);
     settingsLayout->setSpacing(8);
     auto *buttons = new QHBoxLayout;
-    refresh = new QPushButton(tr("刷新版本清单"), settings);
+    refresh = new QPushButton(tr("刷新版本列表"), settings);
     refresh->setObjectName("refreshManagementManifests");
     apply = new QPushButton(tr("创建并安装"), settings);
     apply->setObjectName("applyInstanceManagement");
     syncButton = new QPushButton(tr("云同步…"), settings);
     syncButton->setObjectName("openInstanceSync");
     connect(syncButton, &QPushButton::clicked, this, &InstanceManagementPage::openInstanceSync);
-    automationButton = new QPushButton(tr("自动化…"), settings);
+    automationButton = new QPushButton(tr("实例自动化…"), settings);
     automationButton->setObjectName("openInstanceAutomation");
     connect(automationButton, &QPushButton::clicked, this, &InstanceManagementPage::openAutomation);
     InstalledCards::iconButton(refresh, LauncherIcon::Refresh);
@@ -281,19 +297,18 @@ void InstanceManagementPage::setupSettings() {
     instanceName->setObjectName("managementInstanceName");
     instanceName->setPlaceholderText(tr("输入实例名称"));
     auto *nameCard = form->addField(instanceName);
-    asVersion = new QCheckBox(tr("作为版本"), nameCard);
+    asVersion = new QCheckBox(tr("版本绑定实例"), nameCard);
     asVersion->setObjectName("managementAsVersion");
-    asVersion->setToolTip(tr("作为版本（保存到 versions，而不是 instances）"));
-    nameCard->row->addWidget(asVersion);
-    nameCard->setSummary("instances/");
-    connect(asVersion, &QCheckBox::toggled, nameCard, [nameCard](bool checked) {
-        nameCard->setSummary(checked ? "versions/" : "instances/");
+    asVersion->setToolTip(tr("勾选后保存在 versions 文件夹，创建后无法更换游戏版本或加载器。默认创建可更换版本的独立实例。"));
+    connect(asVersion, &QCheckBox::toggled, this, [nameCard](bool checked) {
+        nameCard->setSummary(checked ? tr("游戏版本和加载器固定") : QString{});
     });
+    nameCard->row->addWidget(asVersion);
 
     minecraftVersion = new QComboBox(form);
-    minecraftVersion->setAccessibleName(tr("Minecraft"));
+    minecraftVersion->setAccessibleName(tr("Minecraft 版本"));
     minecraftVersion->setObjectName("managementMinecraftVersion");
-    form->addField(minecraftVersion, QStringLiteral("Minecraft"))->setSummary(tr("游戏版本"));
+    form->addField(minecraftVersion, QStringLiteral("Minecraft"));
     auto *title = new QLabel(tr("模组加载器"), form);
     title->setObjectName("instanceLoaderTitle");
     loaderHint = new QLabel(form);
@@ -398,6 +413,7 @@ void InstanceManagementPage::reloadDirectories(const QString &selected) {
     if (!selected.isEmpty() && !seen.contains(selected))
         directories->addItem(QDir::toNativeSeparators(selected), selected);
     directories->setCurrentIndex(directories->findData(selected));
+    updateDirectoryToolTip(directories);
 }
 void InstanceManagementPage::selectDirectory(const QString &path) {
     if (busy) {
@@ -418,7 +434,11 @@ bool InstanceManagementPage::addMinecraftDirectory(const QDir &directory) {
         loadDirectory();
         emit instancesChanged(root.dotMinecraftDirectory.absolutePath());
         return true;
-    } catch (const std::exception &error) { fail(QString::fromUtf8(error.what())); return false; }
+    } catch (const std::exception &) {
+        fail(tr("无法创建或打开游戏目录。请检查路径和写入权限。\n%1")
+                 .arg(QDir::toNativeSeparators(directory.absolutePath())));
+        return false;
+    }
 }
 void InstanceManagementPage::loadDirectory() {
     if (busy) return;
@@ -506,7 +526,7 @@ void InstanceManagementPage::resetNewInstance() {
     apply->setText(tr("创建并安装"));
     refreshLoaders(true);
     setBusy(false);
-    status->setText(minecraft ? tr("填写名称和版本后创建。独立实例保存在 instances，共享依赖保存在托管版本库。") : tr("请先选择或新建 .minecraft 目录。"));
+    status->setText(minecraft ? tr("原版无需加载器。更换 Minecraft 版本后，请重新选择加载器。") : tr("请先在左侧选择或新建游戏目录。"));
     emit selectedInstanceChanged({});
 }
 void InstanceManagementPage::editInstance(const QString &name) {
@@ -532,8 +552,8 @@ void InstanceManagementPage::editInstance(const QString &name) {
         refreshLoaders(false);
         setBusy(false);
         status->setText(instance.versionAsInstance
-            ? tr("已安装的版本仅展示版本和加载器信息，保留其原始 JSON、JAR 及自定义修改。")
-            : tr("修改 Minecraft 版本后会清除旧加载器选择，保存时安装新的共享依赖。"));
+            ? tr("这是版本绑定实例。要更换游戏版本或加载器，请新建独立实例。")
+            : QString{});
         emit selectedInstanceChanged(instance.directory.path());
         return;
     }
@@ -541,6 +561,7 @@ void InstanceManagementPage::editInstance(const QString &name) {
 void InstanceManagementPage::refreshVersions() {
     const auto selected = minecraftVersion->currentData().toString();
     QSignalBlocker block(minecraftVersion);
+    minecraftVersion->setPlaceholderText({});
     minecraftVersion->clear();
     QSet<QString> seen;
     auto append = [&](const QString &id) { if (!id.isEmpty() && !seen.contains(id)) { seen.insert(id); minecraftVersion->addItem(id, id); } };
@@ -550,6 +571,7 @@ void InstanceManagementPage::refreshVersions() {
     append(editingSpec.minecraftVersion);
     const auto index = minecraftVersion->findData(selected);
     if (index >= 0) minecraftVersion->setCurrentIndex(index);
+    if (!minecraftVersion->count()) minecraftVersion->setPlaceholderText(tr("请刷新版本列表"));
     refreshLoaders(false);
 }
 void InstanceManagementPage::refreshLoaders(bool reset) {
@@ -573,7 +595,7 @@ void InstanceManagementPage::refreshLoaders(bool reset) {
 }
 void InstanceManagementPage::updateSettingCards() {
     const bool readOnly = !creating && asVersion->isChecked();
-    loaderHint->setText(readOnly ? tr("只读") : tr("最多选择一项"));
+    loaderHint->setText(readOnly ? tr("只读") : tr("最多选一个，原版可不选"));
     minecraftVersion->setToolTip(minecraftVersion->currentText());
     for (size_t i = 0; i < loaders.size(); ++i) {
         auto *combo = loaders[i];
@@ -582,7 +604,8 @@ void InstanceManagementPage::updateSettingCards() {
         QString summary;
         if (selected) summary = tr("已选择");
         else if (readOnly) summary = tr("未使用");
-        else if (count > 0) summary = tr("可选版本：%1").arg(count);
+        else if (minecraftVersion->currentIndex() < 0) summary = tr("请先选择游戏版本");
+        else if (count > 0) summary = tr("%1 个可选版本").arg(count);
         else summary = tr("暂无可用版本");
         form->cards[i]->setSummary(summary, selected);
         combo->setToolTip(selected ? combo->currentText() : QString{});
@@ -591,7 +614,7 @@ void InstanceManagementPage::updateSettingCards() {
 }
 void InstanceManagementPage::resetOptiFineInstaller() {
     installer.optifineInstaller.clear();
-    chooseOptiFine->setText(tr("选择可信安装包…"));
+    chooseOptiFine->setText(tr("选择 OptiFine 安装包…"));
     chooseOptiFine->setAccessibleDescription({});
     chooseOptiFine->setToolTip({});
 }
@@ -742,13 +765,13 @@ void InstanceManagementPage::importModpack(const QString &path, const QString &r
             QDialog dialog(this);
             dialog.setWindowTitle(tr("导入整合包"));
             auto *layout = new QVBoxLayout(&dialog);
-            auto *info = new QLabel(tr("%1 · Minecraft %2\n请仅导入可信来源。游戏将加载包内模组和脚本。")
+            auto *info = new QLabel(tr("%1 · Minecraft %2\n游戏会运行包内的模组和脚本。请只导入来源可信的整合包。")
                                         .arg(job->taskName(), job->pack->spec.minecraftVersion), &dialog);
             info->setTextFormat(Qt::PlainText);
             layout->addWidget(info);
             if (job->isCurseForge() && path.endsWith(".json", Qt::CaseInsensitive))
-                layout->addWidget(new QLabel(tr("仅导入清单列出的文件。如需包含覆盖文件，请打开完整 ZIP。"), &dialog));
-            auto *optional = new QCheckBox(tr("包含 %1 个可选文件").arg(job->optionalCount()), &dialog);
+                layout->addWidget(new QLabel(tr("只导入清单中列出的文件。要同时导入随包提供的配置等文件，请选择完整的 ZIP 包。"), &dialog));
+            auto *optional = new QCheckBox(tr("同时安装 %1 个可选文件").arg(job->optionalCount()), &dialog);
             if (job->optionalCount()) layout->addWidget(optional);
             else if (!job->isCurseForge())
                 layout->addWidget(new QLabel(tr("包含客户端可选文件，跳过服务端专用文件。"), &dialog));
@@ -757,6 +780,8 @@ void InstanceManagementPage::importModpack(const QString &path, const QString &r
             input->setObjectName("importPackInstanceName");
             layout->addWidget(input);
             auto *buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dialog);
+            buttons->button(QDialogButtonBox::Ok)->setText(tr("导入整合包"));
+            buttons->button(QDialogButtonBox::Cancel)->setText(tr("取消"));
             layout->addWidget(buttons);
             connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
             connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
@@ -769,9 +794,9 @@ void InstanceManagementPage::importModpack(const QString &path, const QString &r
                 configureCurseForge(this);
         }
         if (!availableName(name)) { setBusy(false); fail(tr("实例名称无效或已被使用。")); return; }
-        if (installer.isInstalling()) { setBusy(false); fail(tr("安装器忙，请稍后重试。")); return; }
+        if (installer.isInstalling()) { setBusy(false); fail(tr("其他安装任务正在进行，请稍后重试。")); return; }
         if (!job->isCurseForge()) { downloadPack(job, name); return; }
-        status->setText(tr("正在核对 CurseForge 文件、作者分发权限和共享库…"));
+        status->setText(tr("正在检查 CurseForge 文件和下载权限…"));
         (void)QtConcurrent::run([job, library = minecraft->modLibrary(), includeOptional] {
             return job->prepare(library, includeOptional);
         }).then(this, [this, job, name](std::expected<void, QString> ready) {
@@ -782,7 +807,7 @@ void InstanceManagementPage::importModpack(const QString &path, const QString &r
 }
 
 void InstanceManagementPage::downloadPack(const std::shared_ptr<PackImport> &job, const QString &name) {
-    if (installer.isInstalling()) { setBusy(false); fail(tr("安装器忙，请稍后重试。")); return; }
+    if (installer.isInstalling()) { setBusy(false); fail(tr("其他安装任务正在进行，请稍后重试。")); return; }
     auto *receiver = new QObject(this);
     connect(&installer, &GameInstaller::installationFailed, receiver,
             [this, receiver, job](const QString &id, const QString &error) {
@@ -803,7 +828,7 @@ void InstanceManagementPage::downloadPack(const std::shared_ptr<PackImport> &job
             installAndStore(name, job->pack->spec, false, true, job->pack);
         };
         if (!job->isCurseForge()) { publish({}); return; }
-        status->setText(tr("正在校验并链接 CurseForge 文件…"));
+        status->setText(tr("正在安装 CurseForge 文件…"));
         (void)QtConcurrent::run([job, library = minecraft->modLibrary()] {
             return job->linkFiles(library);
         }).then(this, std::move(publish));
@@ -818,7 +843,7 @@ void InstanceManagementPage::applyChanges() {
     const auto spec = selectedSpec();
     if (!safeName(name) || spec.minecraftVersion.isEmpty()) { fail(tr("请填写有效名称并选择 Minecraft 版本。")); return; }
     if (creating && !availableName(name)) {
-        fail(tr("名称已被实例、目录或集合使用。")); return;
+        fail(tr("名称已被实例、版本或分组使用，请换个名称。")); return;
     }
     installAndStore(name, spec, asVersion->isChecked(), creating);
 }
@@ -840,7 +865,7 @@ void InstanceManagementPage::commitInstance(const QString &name, const VersionSp
             if (!policy) { setBusy(false); return fail(policy.error()); }
             if (policy->beforeUpdate) {
                 setBusy(true);
-                status->setText(tr("正在为版本变更保存配置恢复点…"));
+                status->setText(tr("正在为版本变更创建配置修订版…"));
                 (void)QtConcurrent::run([protect = policies->changeGuards().update, game, held] {
                     return protect(game, held, {});
                 }).then(this, [this, name, spec, versionMode, dependency, pack, held](std::expected<void, QString> result) {
@@ -877,7 +902,7 @@ void InstanceManagementPage::commitInstance(const QString &name, const VersionSp
         for (const auto &instance : std::as_const(minecraft->instances)) {
             if (instance.name() != name) continue;
             setBusy(true);
-            status->setText(tr("正在记录 CurseForge 模组来源…"));
+            status->setText(tr("正在保存模组信息…"));
             for (const auto &record : std::as_const(pack->verifiedMods))
                 for (const auto &release : record.releases)
                     instance.mods.rememberRelease(record.project.ref, release);
@@ -893,7 +918,7 @@ void InstanceManagementPage::installAndStore(const QString &name, const VersionS
     for (const auto &version : std::as_const(minecraft->versions))
         if (version.canUseForIndependentInstance() && sameSpec(spec, version.spec)) { commitInstance(name, spec, versionMode, create, version, pack); return; }
     setBusy(true);
-    status->setText(tr("正在查找适用的托管版本…"));
+    status->setText(tr("正在检查本机是否已安装所选版本…"));
     auto *job = new ManagedInstall(installer, *minecraft, spec, this);
     connect(job, &ManagedInstall::installing, status, &QLabel::setText);
     connect(job, &ManagedInstall::failed, this, [this](const QString &error, const QString &path) {

@@ -104,20 +104,20 @@ void checkJars(const VersionSpec &target, const QMap<QString, QString> &jars,
     checkCancel(cancel);
     const auto metadata = readModMetadata(it.value(), true);
     if (!metadata) {
-      blockers << QCoreApplication::translate("PackMigration", "无法读取模组 JAR：") + it.key();
+      blockers << QCoreApplication::translate("PackMigration", "无法读取模组 JAR：%1").arg(it.key());
       continue;
     }
     auto family = metadata->loader;
     if (family == "legacy_forge")
       family = "forge";
     if (family.isEmpty())
-      warnings << QCoreApplication::translate("PackMigration", "未识别模组加载器：") + it.key();
+      warnings << QCoreApplication::translate("PackMigration", "未识别模组加载器：%1").arg(it.key());
     else if (family != wanted)
       blockers << QCoreApplication::translate("PackMigration", "%1 声明 %2，与目标 %3 不符。")
                       .arg(it.key(), family, wanted);
     for (const auto &id : metadata->modIds) {
       if (versions.contains(id))
-        blockers << QCoreApplication::translate("PackMigration", "重复的 Mod ID：") + id;
+        blockers << QCoreApplication::translate("PackMigration", "重复的模组 ID：%1").arg(id);
       // 多 ID JAR 只为首项提供可靠的版本号。
       versions.insert(id, id == metadata->modIds.first() ? metadata->version
                                                          : QString{});
@@ -133,7 +133,7 @@ void checkJars(const VersionSpec &target, const QMap<QString, QString> &jars,
       const auto &id = relation.id;
       if (!versions.contains(id)) {
         if (required && loaders.contains(id))
-          blockers << it.key() + QCoreApplication::translate("PackMigration", " 要求其他加载器：") + id;
+          blockers << it.key() + QCoreApplication::translate("PackMigration", " 要求其他加载器：%1").arg(id);
         else if (required)
           ++uncertain;
         continue;

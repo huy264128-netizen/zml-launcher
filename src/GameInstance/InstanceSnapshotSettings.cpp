@@ -26,11 +26,11 @@ bool privateTextFile(const QString &name, const Entry &entry) {
   if (!name.contains(textFile))
     return false;
   QFile file(entry.source);
-  require(file.open(QIODevice::ReadOnly), QCoreApplication::translate("GameInstance", "无法检查配置文件：") + name);
+  require(file.open(QIODevice::ReadOnly), QCoreApplication::translate("GameInstance", "无法检查配置文件：%1").arg(name));
   QByteArray tail;
   while (!file.atEnd()) {
     auto block = file.read(64 * 1024);
-    require(!block.isEmpty() && file.error() == QFile::NoError, QCoreApplication::translate("GameInstance", "读取配置失败：") + name);
+    require(!block.isEmpty() && file.error() == QFile::NoError, QCoreApplication::translate("GameInstance", "读取配置失败：%1").arg(name));
     block.prepend(tail);
     if (sensitive(QString::fromUtf8(block)))
       return true;

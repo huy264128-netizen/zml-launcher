@@ -32,7 +32,7 @@ Result<QString> makeKey(const ModRef &ref, const ModFile &file) {
   static const QRegularExpression source(
       QStringLiteral(R"(\A[a-zA-Z0-9_.-]+\z)"));
   if (!source.match(ref.sourceId).hasMatch() || !validFileName(file.fileName))
-    return std::unexpected(QStringLiteral("Invalid mod source or file name."));
+    return std::unexpected(QCoreApplication::translate("ModLibrary", "模组来源或文件名无效。"));
   const QUrl url = file.urls.value(0);
   // 用户导入的资源 ZIP 以内容定位，不构造下载地址，也不把原始路径写入键。
   static const QRegularExpression sha256(QStringLiteral(R"(\A[0-9a-f]{64}\z)"));
@@ -41,7 +41,7 @@ Result<QString> makeKey(const ModRef &ref, const ModFile &file) {
                         sha256.match(ref.releaseId).hasMatch() &&
                         ref.releaseId == file.hashes.value("sha256");
   if (!localZip && (!url.isValid() || url.host().isEmpty()))
-    return std::unexpected(QStringLiteral("Missing primary mod download URL."));
+    return std::unexpected(QCoreApplication::translate("ModLibrary", "未提供模组主文件的下载链接。"));
 
   // 以首个地址为主地址。有发布 ID 时忽略会过期的查询签名。
   // 没有发布 ID 时，查询参数可能是区分两个下载文件的唯一线索。
@@ -60,9 +60,9 @@ Result<QString> makeKey(const ModRef &ref, const ModFile &file) {
   const QString key =
       ref.sourceId + "--" + QString::fromLatin1(digest) + "--" + file.fileName;
   if (key.toUtf8().size() > 255)
-    return std::unexpected(QStringLiteral("Mod library file name too long."));
+    return std::unexpected(QCoreApplication::translate("ModLibrary", "共享资源库中的模组文件名过长。"));
   if (originalName(key) != file.fileName)
-    return std::unexpected(QStringLiteral("Ambiguous mod library file name."));
+    return std::unexpected(QCoreApplication::translate("ModLibrary", "无法根据文件名确定共享资源库中的模组。"));
   return key;
 }
 
@@ -70,11 +70,11 @@ Result<void> lockLibrary(const QDir &library, QLockFile &lock) {
   const QFileInfo info(library.path());
   if (info.isSymLink() || info.isJunction() || !library.mkpath("."))
     return std::unexpected(
-        QStringLiteral("Invalid mod library: %1").arg(library.path()));
+        QCoreApplication::translate("ModLibrary", "共享资源库位置无效：%1").arg(library.path()));
   lock.setStaleLockTime(0);
   if (!lock.tryLock(30000))
     return std::unexpected(
-        QStringLiteral("Cannot lock mod library: %1").arg(library.path()));
+        QCoreApplication::translate("ModLibrary", "无法锁定共享资源库，可能有其他任务正在使用：%1").arg(library.path()));
   return {};
 }
 
@@ -84,7 +84,7 @@ Result<void> linkFile(const QString &source, const QString &destination) {
                      QFileInfo(destination).filesystemFilePath());
   if (!result)
     return std::unexpected(
-        QStringLiteral("Cannot link %1: %2")
+        QCoreApplication::translate("ModLibrary", "无法为 %1 创建硬链接：%2")
             .arg(destination,
                  QString::fromStdString(result.error().message())));
   return {};
@@ -94,7 +94,7 @@ Result<std::uintmax_t> references(const QString &path) {
   const auto count = hardLinkCount(QFileInfo(path).filesystemFilePath());
   if (!count || *count == 0)
     return std::unexpected(
-        QStringLiteral("Cannot read link count: %1").arg(path));
+        QCoreApplication::translate("ModLibrary", "无法读取文件的硬链接数：%1").arg(path));
   return *count - 1;
 }
 
@@ -106,7 +106,7 @@ Result<bool> removeUnused(const QString &path) {
     return false;
   if (!QFile::remove(path))
     return std::unexpected(
-        QStringLiteral("Cannot remove unused mod: %1").arg(path));
+        QCoreApplication::translate("ModLibrary", "无法移除已不再使用的模组文件：%1").arg(path));
   return true;
 }
 
@@ -122,12 +122,12 @@ Result<ModHashIndex::Hashes> ModLibrary::checkFile(const QString &path,
   if (!info.isFile() || info.isSymLink() || info.isJunction() ||
       info.size() <= 0 || (file.size >= 0 && info.size() != file.size))
     return std::unexpected(
-        QStringLiteral("Invalid mod file or size: %1").arg(path));
+        QCoreApplication::translate("ModLibrary", "模组文件无效或大小不符：%1").arg(path));
 
   const auto hashes = ModHashIndex::hashFile(path);
   if (!hashes)
     return std::unexpected(
-        QStringLiteral("Cannot hash %1: %2").arg(path, hashes.error()));
+        QCoreApplication::translate("ModLibrary", "无法计算 %1 的文件校验值：%2").arg(path, hashes.error()));
   bool checked = false;
   for (auto it = file.hashes.cbegin(); it != file.hashes.cend(); ++it) {
     const auto digest = hashes->constFind(it.key().toLower());
@@ -135,11 +135,11 @@ Result<ModHashIndex::Hashes> ModLibrary::checkFile(const QString &path,
       continue;
     if (*digest != it.value().toLower())
       return std::unexpected(
-          QStringLiteral("Mod file verification failed: %1").arg(path));
+          QCoreApplication::translate("ModLibrary", "模组文件未通过校验：%1").arg(path));
     checked = true;
   }
   if (!checked && !file.hashes.isEmpty())
-    return std::unexpected(QStringLiteral("Unsupported mod digest algorithm."));
+    return std::unexpected(QCoreApplication::translate("ModLibrary", "不支持此模组文件使用的校验方式。"));
   return hashes;
 }
 
@@ -154,7 +154,7 @@ ModLibrary::install(const ModRef &ref, const ModFile &file,
   if (auto locked = lockLibrary(library, lock); !locked)
     return std::unexpected(locked.error());
   if (!validTarget(targetDirectory, library))
-    return std::unexpected(QStringLiteral("Invalid mod target directory."));
+    return std::unexpected(QCoreApplication::translate("ModLibrary", "模组的目标文件夹无效。"));
 
   const QString stored = library.filePath(*key);
   const QString target = targetDirectory.absoluteFilePath(file.fileName);
@@ -162,7 +162,7 @@ ModLibrary::install(const ModRef &ref, const ModFile &file,
   const QFileInfo entry(stored);
   if (entry.isSymLink() || entry.isJunction())
     return std::unexpected(
-        QStringLiteral("Invalid mod library entry: %1").arg(stored));
+        QCoreApplication::translate("ModLibrary", "共享资源库中的模组记录无效：%1").arg(stored));
   const bool cached = entry.exists();
   const bool occupied =
       existing.exists() || existing.isSymLink() || existing.isJunction();
@@ -173,7 +173,7 @@ ModLibrary::install(const ModRef &ref, const ModFile &file,
       if (reuseByHash && !file.hashes.isEmpty() && checkFile(target, file))
         return InstallResult{{}, Status::AlreadyPresent, file.fileName};
       return std::unexpected(
-          QStringLiteral("Mod target already occupied: %1").arg(target));
+          QCoreApplication::translate("ModLibrary", "模组目标位置已存在同名文件：%1").arg(target));
     }
   }
   if (!occupied && reuseByHash && !file.hashes.isEmpty()) {
@@ -195,7 +195,7 @@ ModLibrary::install(const ModRef &ref, const ModFile &file,
           if (originalName(candidate.fileName()) == file.fileName) {
             if (!targetDirectory.mkpath("."))
               return std::unexpected(
-                  QStringLiteral("Cannot create mod target directory."));
+                  QCoreApplication::translate("ModLibrary", "无法创建模组文件夹。"));
             if (auto linked = linkFile(path, target); !linked)
               return std::unexpected(linked.error());
             index.record(path, target, *checked);
@@ -213,7 +213,7 @@ ModLibrary::install(const ModRef &ref, const ModFile &file,
     return InstallResult{*key, Status::NeedsDownload};
   if (!targetDirectory.mkpath("."))
     return std::unexpected(
-        QStringLiteral("Cannot create mod target directory."));
+        QCoreApplication::translate("ModLibrary", "无法创建模组文件夹。"));
 
   ModHashIndex::Hashes hashes;
   if (cached) {
@@ -232,7 +232,7 @@ ModLibrary::install(const ModRef &ref, const ModFile &file,
     const QString staged = stage.filePath("payload");
     if (!stage.isValid() || !input.isFile() || input.isSymLink() ||
         !QFile::copy(inputPath, staged))
-      return std::unexpected(QStringLiteral("Cannot stage downloaded mod."));
+      return std::unexpected(QCoreApplication::translate("ModLibrary", "无法临时保存下载的模组文件。"));
     auto check = checkFile(staged, file);
     if (!check)
       return std::unexpected(check.error());
@@ -263,17 +263,17 @@ ModLibrary::uninstall(const QString &entryName,
     return std::unexpected(locked.error());
   if (name.isEmpty() || !validTarget(targetDirectory, library))
     return std::unexpected(
-        QStringLiteral("Invalid mod entry or target directory."));
+        QCoreApplication::translate("ModLibrary", "模组记录或目标文件夹无效。"));
   const QString stored = library.filePath(entryName);
   const QString target = targetDirectory.absoluteFilePath(name);
   const auto same = isSameFile(QFileInfo(stored).filesystemFilePath(),
                                QFileInfo(target).filesystemFilePath());
   if (!same || !*same)
     return std::unexpected(
-        QStringLiteral("Mod target is not linked to this entry: %1")
+        QCoreApplication::translate("ModLibrary", "此模组文件未链接到对应的共享资源：%1")
             .arg(target));
   if (!QFile::remove(target))
-    return std::unexpected(QStringLiteral("Cannot unlink mod: %1").arg(target));
+    return std::unexpected(QCoreApplication::translate("ModLibrary", "无法移除本实例的模组链接：%1").arg(target));
   index.forget(target);
   if (auto cleanup = removeUnused(stored); !cleanup)
     return std::unexpected(cleanup.error());
@@ -290,7 +290,7 @@ Result<QString> ModLibrary::linkedEntry(const QString &path,
       target.isSymLink() || target.isJunction() || storage.isSymLink() ||
       storage.isJunction())
     return std::unexpected(
-        QCoreApplication::translate("ModLibrary", "模组或共享库路径不可用：%1").arg(path));
+        QCoreApplication::translate("ModLibrary", "模组或共享资源库路径不可用：%1").arg(path));
   const auto matches = [&](const QString &key) {
     return originalName(key) == target.fileName() &&
            isSameFile(target.filesystemFilePath(),
@@ -301,7 +301,7 @@ Result<QString> ModLibrary::linkedEntry(const QString &path,
     if (matches(claimed))
       return claimed;
     return std::unexpected(
-        QCoreApplication::translate("ModLibrary", "共享库链接已改变，已停止操作：%1").arg(path));
+        QCoreApplication::translate("ModLibrary", "共享资源库链接已改变，已停止操作：%1").arg(path));
   }
 
   const auto count = hardLinkCount(target.filesystemFilePath());
@@ -355,7 +355,7 @@ Result<void> ModLibrary::moveMod(const QString &fileName, const QDir &from,
 std::expected<std::uintmax_t, QString>
 ModLibrary::referenceCount(const QString &entryName) const {
   if (originalName(entryName).isEmpty())
-    return std::unexpected(QStringLiteral("Invalid mod entry name."));
+    return std::unexpected(QCoreApplication::translate("ModLibrary", "模组文件名无效。"));
   QLockFile lock(library.filePath(".lock"));
   if (auto locked = lockLibrary(library, lock); !locked)
     return std::unexpected(locked.error());

@@ -30,8 +30,7 @@ Result<QDir> checked(const QDir &game, const QString &path) {
   for (const auto &part : path.split('/')) {
     const QFileInfo child(current, part);
     if (link(child) || (child.exists() && !child.isDir()))
-      return std::unexpected(QCoreApplication::translate("ModLibrary", "资源目录不能是链接或普通文件：") +
-                             part);
+      return std::unexpected(QCoreApplication::translate("ModLibrary", "资源目录不能是链接或普通文件：%1").arg(part));
     current = QDir(child.absoluteFilePath());
   }
   return current;
@@ -99,8 +98,7 @@ Result<QDir> archives(const QDir &game, const QString &world) {
 Result<void> move(const QString &path, const QDir &to) {
   const auto destination = to.filePath(QFileInfo(path).fileName());
   if (occupied(destination) || !to.mkpath("."))
-    return std::unexpected(QCoreApplication::translate("ModLibrary", "目标已存在或无法创建目录：") +
-                           destination);
+    return std::unexpected(QCoreApplication::translate("ModLibrary", "目标已存在或无法创建目录：%1").arg(destination));
   if (QFileInfo(path).isDir()) {
     if (!QDir().rename(path, destination))
       return std::unexpected(
@@ -126,11 +124,11 @@ worldArchive(const QDir &game, const ModLibrary &library, const QString &name) {
   const auto entries = folder->entryInfoList(
       {"*.zip"}, QDir::Files | QDir::NoSymLinks | QDir::Hidden);
   if (entries.size() != 1 || link(entries.first()))
-    return std::unexpected(QCoreApplication::translate("ModLibrary", "地图安装包缓存不存在或不唯一。"));
+    return std::unexpected(QCoreApplication::translate("ModLibrary", "缺少地图安装包缓存，或找到多个同名缓存。"));
   const auto &zip = entries.first();
   auto entry = library.linkedEntry(zip.absoluteFilePath());
   if (!entry || entry->isEmpty())
-    return std::unexpected(QCoreApplication::translate("ModLibrary", "地图安装包已不再关联共享库。"));
+    return std::unexpected(QCoreApplication::translate("ModLibrary", "地图安装包已不再关联共享资源库。"));
   InstalledResource item;
   item.target.kind = ResourceKind::World;
   item.name = name;
@@ -159,7 +157,7 @@ Result<InstalledResource> describe(const QDir &game, const ModLibrary &library,
   if (!item.directory) {
     if (!info.isFile() || !item.name.endsWith(".zip", Qt::CaseInsensitive) ||
         target.kind == ResourceKind::World)
-      return std::unexpected(QCoreApplication::translate("ModLibrary", "不是可管理的资源 ZIP。"));
+      return std::unexpected(QCoreApplication::translate("ModLibrary", "无法识别此资源 ZIP，无法在此管理。"));
     item.identity = fileIdentity(info);
     item.size = info.size();
     auto entry = library.linkedEntry(item.path);
@@ -371,7 +369,7 @@ InstanceResources::install(const ResourceTarget &target, const ModRef &ref,
        !file.hashes.contains("sha512")) ||
       (ref.sourceId != "local" && file.urls.isEmpty()))
     return std::unexpected(
-        QCoreApplication::translate("ModLibrary", "资源需为来源允许分发且提供大小和哈希的 ZIP。"));
+        QCoreApplication::translate("ModLibrary", "只能安装来源允许分发且提供文件大小和校验值的 ZIP。"));
   const auto enabled = directory(game, target);
   if (!enabled)
     return std::unexpected(enabled.error());
@@ -386,8 +384,7 @@ InstanceResources::install(const ResourceTarget &target, const ModRef &ref,
   if (!ResourceZip::validName(name))
     return std::unexpected(QCoreApplication::translate("ModLibrary", "资源名称无效。"));
   if (occupied(enabled->filePath(name)) || occupied(disabled->filePath(name)))
-    return std::unexpected(QCoreApplication::translate("ModLibrary", "已有同名资源或禁用项，未覆盖：") +
-                           name);
+    return std::unexpected(QCoreApplication::translate("ModLibrary", "已有同名资源或禁用项，未覆盖：%1").arg(name));
 
   QTemporaryDir staging(game.filePath(".zml-resource-XXXXXX"));
   if (!staging.isValid())
@@ -404,7 +401,7 @@ InstanceResources::install(const ResourceTarget &target, const ModRef &ref,
   if (hit->status == ModLibrary::Status::NeedsDownload)
     return ResourceInstall{{}, true};
   if (hit->entryName.isEmpty())
-    return std::unexpected(QCoreApplication::translate("ModLibrary", "无法确认资源的共享库链接。"));
+    return std::unexpected(QCoreApplication::translate("ModLibrary", "无法确认该资源是否与共享资源库共用文件。"));
   auto rollback =
       qScopeGuard([&] { (void)library.uninstall(hit->entryName, linked); });
   const QString zip = linked.filePath(file.fileName);
@@ -426,7 +423,7 @@ InstanceResources::install(const ResourceTarget &target, const ModRef &ref,
     if (!enabled->mkpath(".") || occupied(enabled->filePath(name)) ||
         !QDir().rename(content->absolutePath(), enabled->filePath(name)))
       return std::unexpected(
-          QCoreApplication::translate("ModLibrary", "无法发布地图，目标存档可能已存在。"));
+          QCoreApplication::translate("ModLibrary", "无法保存地图，可能已存在同名存档。"));
   } else if (auto published = move(zip, *enabled); !published) {
     return std::unexpected(published.error());
   }
@@ -500,7 +497,7 @@ Result<void> InstanceResources::change(const InstalledResource &item,
   }
   if (item.directory)
     return std::unexpected(
-        QCoreApplication::translate("ModLibrary", "不递归删除资源文件夹或存档，可改为禁用。"));
+        QCoreApplication::translate("ModLibrary", "这里无法删除整个资源文件夹或世界存档。可先禁用，让游戏不再加载它。"));
   if (!item.libraryEntry.isEmpty())
     return library.uninstall(item.libraryEntry, *from);
   if (!QFile::remove(item.path))

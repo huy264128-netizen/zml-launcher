@@ -152,7 +152,7 @@ public:
                 fail(QCoreApplication::translate("CloudStorage", "无法确认文件来源或存档存在硬链接：%1").arg(relative));
             const auto linked = ModLibrary(target.root, target.hashes).linkedEntry(path);
             if (!linked || linked->isEmpty())
-                fail(QCoreApplication::translate("CloudStorage", "文件链接不属于当前共享库：%1").arg(relative));
+                fail(QCoreApplication::translate("CloudStorage", "文件链接不属于当前共享资源库：%1").arg(relative));
         }
         if (++files > maxObjects || info.size() < 0 || info.size() > maxContent - total ||
             (info.size() == 0 && (key == "mods" || relative.endsWith("/level.dat") || *count > 1)))
@@ -271,7 +271,7 @@ void publishNew(const QString &path, const QByteArray &bytes) {
     const auto from = QFileInfo(file.fileName()).filesystemFilePath();
     file.close();
     if (!moveFileNoReplace(from, QFileInfo(path).filesystemFilePath()))
-        fail(QCoreApplication::translate("CloudStorage", "无法发布新文件，目标可能已存在。请重新预览。"));
+        fail(QCoreApplication::translate("CloudStorage", "无法保存新文件，目标位置可能已有同名文件。请重新预览。"));
     file.setAutoRemove(false);
 }
 
@@ -373,13 +373,13 @@ Local scan(const SyncTarget &target, const SyncBinding &binding, SyncProgress &p
     const auto parts = target.root.relativeFilePath(target.game.absolutePath()).split('/');
     if (parts.size() != 2 || (parts.first() != "instances" && parts.first() != "versions") ||
         !safeName(parts.last()))
-        fail(QCoreApplication::translate("CloudStorage", "请选择真实的独立实例或版本实例。"));
+        fail(QCoreApplication::translate("CloudStorage", "请选择独立实例或版本绑定实例。"));
     Scanner scanner(target, progress);
     const auto mark = [&](const QString &path) {
         checkFile(path);
         const QFileInfo info(path);
         const auto identity = regularFileIdentity(info.filesystemFilePath());
-        if (!identity) fail(QCoreApplication::translate("CloudStorage", "无法确认实例配置文件身份。"));
+        if (!identity) fail(QCoreApplication::translate("CloudStorage", "无法确认实例的配置文件是否已被替换，请重新预览。"));
         scanner.result.markers.append(InstanceStamp{*identity, info.size(), info.lastModified()});
     };
     if (parts.first() == "versions") {

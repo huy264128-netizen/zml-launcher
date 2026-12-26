@@ -1,4 +1,8 @@
+#include "Gui/ChatSessionList.hpp"
 #include "Gui/ChatPage.hpp"
+#include "AssistantToolFeed_p.hpp"
+#include "Gui/AssistantApprovalMenu.hpp"
+#include "Gui/AssistantTranscript.hpp"
 #include <QAbstractItemView>
 #include <QComboBox>
 #include <QInputMethodEvent>
@@ -9,9 +13,7 @@
 #include <QMap>
 #include <QPlainTextEdit>
 #include <QPushButton>
-#include <QScrollBar>
 #include <QSignalBlocker>
-#include <QTextEdit>
 #include <QVBoxLayout>
 #include <QtConcurrentRun>
 #include <algorithm>
@@ -28,22 +30,32 @@ struct ApprovalOption {
 QList<ApprovalOption> approvalOptions(const InstanceTarget &target) {
   using enum InstanceApproval;
   return {
-      {Logs, QObject::tr("读取过滤后的报错片段")},
+      {Logs, QObject::tr("读取过滤后的报错片段和崩溃摘要")},
       {ReadFiles, QObject::tr("浏览、搜索和读取文本文件")},
-      {Runtime, QObject::tr("读取 JNI 指标和线程快照"),
+      {Runtime, QObject::tr("查看 ZML Host 运行数据和线程快照"),
        bool(target.jniMetrics || target.jniThreads)},
       {Online, QObject::tr("联网查询 Modrinth 和模组依赖"),
        bool(target.catalog)},
-      {WriteFiles, QObject::tr("新建、编辑、复制、移动和撤销文件操作")},
+      {CurseForgeOnline, QObject::tr("联网查询 CurseForge 和模组依赖"),
+       target.catalog && target.modSources.contains("curseforge")},
+      {WriteFiles, QObject::tr("新建、编辑、复制或移动文件，以及撤销上次文件操作")},
       {DeleteFile, QObject::tr("删除文本文件（不进回收站）")},
-      {Instances, QObject::tr("保存配置、创建快照和复制实例"),
+      {Instances, QObject::tr("保存配置修订版、创建实例快照和复制实例"),
        bool(target.changeInstance)},
       {Restore, QObject::tr("恢复实例（可能覆盖存档）"),
        bool(target.changeInstance)},
       {Run, QObject::tr("启动或停止游戏"), bool(target.controlRun)},
       {Mods, QObject::tr("启用、禁用和卸载模组"), bool(target.changeMod)},
       {InstallMods, QObject::tr("安装和更新模组及前置"),
-       bool(target.changeMod && target.catalog && target.canDownloadMods)}};
+       bool(target.changeMod && target.catalog && target.canDownloadMods)},
+      {ModImpact, QObject::tr("读取模组清单，检查依赖和撤销记录"),
+       std::ranges::any_of(target.modExtensions, [](const ToolSpec &tool) {
+         return tool.name == "mod_impact";
+       })},
+      {UndoMods, QObject::tr("撤销上一次模组安装或更新"),
+       std::ranges::any_of(target.modExtensions, [](const ToolSpec &tool) {
+         return tool.name == "undo_mod_update";
+       })}};
 }
 
 QString queryParameters(const QJsonObject &args) {
@@ -51,13 +63,20 @@ QString queryParameters(const QJsonObject &args) {
       {"path", QObject::tr("相对路径")},
       {"query", QObject::tr("关键词")},
       {"projectId", QObject::tr("项目 ID")},
-      {"releaseId", QObject::tr("发布 ID")},
-      {"cursor", QObject::tr("分页游标")},
+      {"releaseId", QObject::tr("版本 ID")},
+      {"source", QObject::tr("来源")},
+      {"selection", QObject::tr("选定项目和版本")},
+      {"channel", QObject::tr("发布渠道")},
+      {"modId", QObject::tr("模组 ID")},
+      {"minecraft", QObject::tr("Minecraft 版本")},
+      {"loader", QObject::tr("加载器")},
+      {"loaderVersion", QObject::tr("加载器版本")},
+      {"cursor", QObject::tr("下一页标识")},
       {"offset", QObject::tr("起始位置")},
       {"seconds", QObject::tr("采样秒数")},
-      {"context", QObject::tr("相邻行数")},
+      {"context", QObject::tr("报错前后各读取的行数")},
       {"state", QObject::tr("线程状态")},
-      {"depth", QObject::tr("栈帧数")},
+      {"depth", QObject::tr("调用栈层数")},
       {"action", QObject::tr("操作")}};
   QStringList rows;
   for (auto it = args.begin(); it != args.end(); ++it) {
@@ -94,25 +113,51 @@ ChatPage::ChatPage(AssistantSettings &settings, QWidget *parent)
   scope->setTextFormat(Qt::PlainText);
   approvalPicker = new QComboBox(body);
   approvalPicker->setObjectName("approvalMode");
-  approvalPicker->setAccessibleName(tr("默认审批模式"));
-  approvalPicker->addItem(tr("逐次询问"), int(ApprovalMode::AskEachTime));
-  approvalPicker->addItem(tr("全部自动批准"),
+  approvalPicker->setAccessibleName(tr("本次对话的操作确认方式"));
+  approvalPicker->addItem(tr("每次操作前询问"), int(ApprovalMode::AskEachTime));
+  approvalPicker->addItem(tr("自动批准所有操作"),
                           int(ApprovalMode::AutoApproveAll));
   clear = new QPushButton(tr("新对话"), body);
   clear->setObjectName("newConversation");
   toolbar->addWidget(scope, 1);
+  approvalMenu = new AssistantApprovalMenu(body);
+  toolbar->addWidget(approvalMenu);
   toolbar->addWidget(approvalPicker);
+  connect(approvalMenu, &AssistantApprovalMenu::revokeRequested, this,
+          [this](int id) {
+            const int index = picker->currentIndex() - 1;
+            if (index < 0 || index >= targets.size())
+              return;
+            const auto choices = approvalOptions(targets.at(index));
+            QSet<Approval> enabled;
+            for (const auto &entry : choices)
+              if (entry.supported &&
+                  (approvalMode == ApprovalMode::AutoApproveAll ||
+                   automatic.contains(entry.category)))
+                enabled.insert(entry.category);
+            if (!enabled.remove(Approval(id)))
+              return;
+            // 单项撤销不影响其余已批准的可用类别，也不自动授权将来新增的类别。
+            automatic = std::move(enabled);
+            approvalMode = ApprovalMode::AskEachTime;
+            const QSignalBlocker blocker(approvalPicker);
+            approvalPicker->setCurrentIndex(
+                approvalPicker->findData(int(approvalMode)));
+            updateApprovals();
+            updateControls();
+          });
   toolbar->addWidget(clear);
+  sessionButton = new QPushButton(tr("会话"), body);
+  sessionButton->setObjectName("chatSessions");
+  sessionButton->setAccessibleName(tr("查看本地会话与保留设置"));
+  toolbar->insertWidget(toolbar->count() - 1, sessionButton);
   column->addLayout(toolbar);
   column->addStretch();
   welcome = new QLabel(tr("今天想聊点什么？"), body);
   welcome->setObjectName("chatWelcome");
   welcome->setAlignment(Qt::AlignCenter);
   column->addWidget(welcome);
-  messages = new QTextEdit(body);
-  messages->setObjectName("chatMessages");
-  messages->setReadOnly(true);
-  messages->setFrameStyle(QFrame::NoFrame);
+  messages = new AssistantTranscript(body);
   column->addWidget(messages, 1);
   notice = new QLabel(body);
   notice->setTextFormat(Qt::PlainText);
@@ -133,7 +178,7 @@ ChatPage::ChatPage(AssistantSettings &settings, QWidget *parent)
   results->addWidget(receipt, 1);
   undoEdit = new QPushButton(tr("撤销上次文件操作…"), body);
   undoEdit->setObjectName("undoConfigEdit");
-  undoEdit->setToolTip(tr("在本机核对并撤销，无需请求模型服务"));
+  undoEdit->setToolTip(tr("在本机核对并撤销上次文件操作。无需联系模型服务，成功后会开始新对话。"));
   results->addWidget(undoEdit);
   column->addLayout(results);
   composer = new QFrame(body);
@@ -149,7 +194,7 @@ ChatPage::ChatPage(AssistantSettings &settings, QWidget *parent)
   auto *row = new QHBoxLayout;
   picker = new QComboBox(composer);
   picker->setObjectName("chatInstance");
-  picker->setAccessibleName(tr("助手实例"));
+  picker->setAccessibleName(tr("助手可操作的实例"));
   picker->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
   picker->setMinimumContentsLength(7);
   picker->setMaximumWidth(240);
@@ -174,10 +219,27 @@ ChatPage::ChatPage(AssistantSettings &settings, QWidget *parent)
           &ChatPage::updateModel);
   connect(&settings, &AssistantSettings::modelChanged, this, [this] {
     // 全局设置也可在生成期间切换服务，不能让旧回复回填到新会话。
+    if (savedView && this->settings.state() == AssistantSettings::State::Loading)
+      return restoreSession();
+    // 只保留当前编辑器中尚未发送的手写草稿。旧记录中的草稿留在原会话。
+    const auto unsent = portableDraft ? input->toPlainText() : QString{};
+    draftSaver.stop();
     discardReply();
     newConversation();
+    if (!unsent.isEmpty()) {
+      const QSignalBlocker blocker(input);
+      input->setPlainText(unsent);
+      portableDraft = ChatSessions::canKeepDraft(unsent, this->settings.current().model);
+      if (portableDraft && !readOnlySession)
+        draftSaver.start();
+      updateControls();
+    }
   });
-  connect(clear, &QPushButton::clicked, this, &ChatPage::newConversation);
+  draftSaver.setSingleShot(true);
+  draftSaver.setInterval(650);
+  connect(&draftSaver, &QTimer::timeout, this, &ChatPage::saveDraft);
+  connect(sessionButton, &QPushButton::clicked, this, &ChatPage::showSessions);
+  connect(clear, &QPushButton::clicked, this, [this] { newConversation(true); });
   connect(approvalPicker, &QComboBox::currentIndexChanged, this, [this] {
     if (active || undoing)
       return;
@@ -189,6 +251,10 @@ ChatPage::ChatPage(AssistantSettings &settings, QWidget *parent)
   });
   connect(undoEdit, &QPushButton::clicked, this, &ChatPage::undoLastEdit);
   connect(input, &QPlainTextEdit::textChanged, this, [this] {
+    portableDraft = !savedView && !readOnlySession &&
+        ChatSessions::canKeepDraft(input->toPlainText(), this->settings.current().model);
+    if (!readOnlySession)
+      draftSaver.start();
     exampleDraft = false;
     suggestedTool.clear();
     updateControls();
@@ -206,11 +272,20 @@ ChatPage::ChatPage(AssistantSettings &settings, QWidget *parent)
   updateModel();
 }
 
-ChatPage::~ChatPage() { discardReply(); }
+ChatPage::~ChatPage() {
+  if (draftSaver.isActive())
+    saveDraft();
+  discardReply();
+}
 
 void ChatPage::showEvent(QShowEvent *event) {
   QWidget::showEvent(event);
   reloadInstances();
+  if (sessionDirectory) {
+    const auto profile = std::exchange(sessionDirectory, std::nullopt);
+    if (checkSession(sessions.open(*profile)))
+      restoreSession();
+  }
   settings.ensureLoaded();
 }
 
@@ -234,7 +309,7 @@ void ChatPage::reloadInstances() {
       });
   int index = match == next.end() ? 0 : int(match - next.begin()) + 1;
   const bool canAutoSelect = oldIndex < 0 && !manualPlainChat && !active &&
-                             !undoing && messages->document()->isEmpty() &&
+                             !undoing && messages->isEmpty() &&
                              !next.isEmpty();
   if (canAutoSelect) {
     index = 1;
@@ -259,7 +334,7 @@ void ChatPage::reloadInstances() {
   const QSignalBlocker blocker(picker);
   picker->clear();
   picker->addItem(targets.isEmpty() ? tr("暂无实例 · 普通聊天")
-                                    : tr("不关联实例"),
+                                    : tr("普通聊天（不关联实例）"),
                   QString{});
   QHash<QString, int> counts;
   for (const auto &target : std::as_const(targets))
@@ -285,13 +360,132 @@ void ChatPage::reloadInstances() {
 
 void ChatPage::selectTarget() {
   manualPlainChat = picker->currentIndex() <= 0;
+  // 允许先写普通问题，再手动选择实例。已绑定会话与恢复出的草稿不跨实例。
+  const auto *prior = sessions.selected();
+  const auto unsent = portableDraft && prior && prior->scope.instanceKey.isEmpty()
+                          ? input->toPlainText()
+                          : QString{};
+  newConversation();
+  if (!unsent.isEmpty() && !readOnlySession)
+    input->setPlainText(unsent);
+}
+
+const InstanceTarget *ChatPage::sessionTarget() const {
+  const int index = picker->currentIndex() - 1;
+  return index >= 0 && index < targets.size() ? &targets.at(index) : nullptr;
+}
+
+bool ChatPage::checkSession(const ChatSessions::Result &result) {
+  if (!result) {
+    sessionButton->setText(tr("会话 ⚠"));
+    sessionButton->setToolTip(result.error());
+    notice->setText(result.error());
+    notice->show();
+  } else if (sessions.hasProfile()) {
+    sessionButton->setText(tr("会话"));
+    sessionButton->setToolTip({});
+  }
+  return result.has_value();
+}
+
+void ChatPage::setSessionDirectory(const QDir &profile) {
+  sessionDirectory = profile;
+}
+
+bool ChatPage::saveDraft() {
+  draftSaver.stop();
+  if (readOnlySession || !sessions.selected())
+    return true;
+  const auto draft = input->toPlainText();
+  if (!checkSession(sessions.setDraft(sessions.selectedId(), draft,
+                                      ChatModelRef::from(settings))))
+    return false;
+  if (!draft.isEmpty() && sessions.selected() &&
+      sessions.selected()->draft.isEmpty() && !active && !undoing) {
+    notice->setText(tr("草稿可能包含敏感信息或过长，未加入本地记录。"));
+    notice->show();
+  }
+  return true;
+}
+
+void ChatPage::showSessions() {
+  if (active || undoing)
+    return;
+  if (draftSaver.isActive())
+    saveDraft();
+  auto *dialog = new ChatSessionList(sessions, ChatModelRef::from(settings), this);
+  dialog->setAttribute(Qt::WA_DeleteOnClose);
+  connect(dialog, &QDialog::accepted, this, &ChatPage::restoreSession);
+  dialog->open();
+}
+
+void ChatPage::restoreSession() {
+  draftSaver.stop();
+  if (!sessions.selected())
+    return newConversation();
+  const auto saved = *sessions.selected();
+  const auto model = ChatModelRef::from(settings);
+  int index = 0;
+  if (!saved.scope.instanceKey.isEmpty())
+    for (int i = 0; i < targets.size(); ++i) {
+      const auto &target = targets.at(i);
+      if (target.identity && saved.scope.matchesInstance(&target)) {
+        index = i + 1;
+        break;
+      }
+    }
+  const QSignalBlocker blocked(picker);
+  picker->setCurrentIndex(index);
+  manualPlainChat = !index;
+  savedView = true;
+  readOnlySession = !saved.scope.matches(model, sessionTarget());
+  resetConversation();
+  {
+    const QSignalBlocker blocker(input);
+    input->setPlainText(readOnlySession ? QString{} : saved.draft);
+  }
+  // 旧消息只进入本机视图。reset 已清空 History、审批、提问卡及撤销状态。
+  if (!saved.turns.isEmpty()) {
+    column->setStretch(1, 0);
+    column->setStretch(column->count() - 1, 0);
+    suggestions->hide();
+    welcome->hide();
+    ChatSessionList::render(*messages, saved);
+    messages->show();
+  }
+  notice->setText(readOnlySession
+      ? tr("实例或模型已变化。此会话仅供本机查看，请新建对话。")
+      : tr("以上记录仅供本机查看。下一条消息将从空上下文开始。"));
+  notice->show();
+  updateControls();
+}
+
+void ChatPage::newConversation(bool keepOnFailure) {
+  // 主动新建失败时保留原输入与对话。实例或模型变化时则必须重置上下文。
+  if (keepOnFailure || draftSaver.isActive()) {
+    if (!saveDraft() && keepOnFailure)
+      return;
+  }
+  const auto created = sessions.create(ChatModelRef::from(settings), sessionTarget());
+  if (!created && keepOnFailure) {
+    checkSession(created);
+    return;
+  }
+  savedView = readOnlySession = false;
+  {
+    const QSignalBlocker blocker(input);
+    input->clear();
+  }
+  resetConversation();
+  readOnlySession = !checkSession(created);
+  updateControls();
+}
+
+void ChatPage::resetConversation() {
+  portableDraft = false;
   discardReply();
   undoPath.clear();
   edits = createFileEdits();
-  newConversation();
-}
-
-void ChatPage::newConversation() {
   approvalMode = ApprovalMode::AskEachTime;
   {
     const QSignalBlocker blocker(approvalPicker);
@@ -349,7 +543,6 @@ void ChatPage::buildTools() {
 void ChatPage::reset() {
   history = {};
   question.clear();
-  partial.clear();
   receipt->hide();
   messages->clear();
   messages->hide();
@@ -360,10 +553,8 @@ void ChatPage::reset() {
   welcome->setText(tools.isEmpty() ? tr("今天想聊点什么？")
                                    : tr("想对这个实例做些什么？"));
   notice->setText(tools.isEmpty()
-                      ? tr("普通聊天不读取实例。选择实例后可检查版本、Java、模"
-                           "组和最近日志。")
-                      : tr("查询结果会发送给所选模型。读取敏感信息、联网或修改实例前，"
-                           "默认会逐次询问。可在右上角更改审批模式。"));
+                      ? tr("普通聊天不会读取游戏文件。选择实例后，可请助手检查日志或管理模组。")
+                      : tr("助手的查询结果会发送给所选模型服务。请勿输入账号密码等隐私信息。"));
   notice->show();
   updateControls();
   input->setFocus();
@@ -372,41 +563,45 @@ void ChatPage::reset() {
 void ChatPage::updateControls() {
   // 快捷提问可以互相切换，但不能覆盖用户正在编辑的草稿。
   const bool idle = !active && !undoing;
-  suggestions->setEnabled(idle &&
+  sessionButton->setEnabled(idle);
+  input->setReadOnly(readOnlySession);
+  suggestions->setEnabled(idle && !readOnlySession &&
                           (input->toPlainText().isEmpty() || exampleDraft));
-  approvalPicker->setEnabled(idle);
+  approvalPicker->setEnabled(idle && !readOnlySession);
   undoEdit->setVisible(!undoPath.isEmpty() && picker->currentIndex() > 0);
   undoEdit->setEnabled(idle);
-  clear->setEnabled(idle && (!messages->document()->isEmpty() ||
+  clear->setEnabled(idle && (!messages->isEmpty() ||
                              approvalMode != ApprovalMode::AskEachTime ||
-                             !automatic.isEmpty()));
+                             !automatic.isEmpty() || savedView || readOnlySession ||
+                             !input->toPlainText().isEmpty()));
   choose->setEnabled(idle && !settings.busy());
   picker->setEnabled(idle && !targets.isEmpty());
   picker->setToolTip(
       picker->currentIndex() > 0
           ? picker->currentData().toString()
-          : tr("选择实例以启用诊断和管理工具，敏感操作默认先询问"));
+          : tr("选择要检查或管理的实例"));
   const bool draft = !input->toPlainText().trimmed().isEmpty();
   submit->setText(active                            ? tr("停止")
-                  : draft && !settings.configured() ? tr("先配置模型")
+                  : draft && !settings.configured() ? tr("配置模型…")
                                                     : tr("发送"));
-  submit->setEnabled(active || (idle && !settings.busy() && draft));
+  submit->setEnabled(active || (idle && !readOnlySession &&
+                                 !settings.busy() && draft));
 }
 
 void ChatPage::updateModel() {
   input->setPlaceholderText(settings.configured()
                                 ? tr("输入消息…")
-                                : tr("可以先写下问题，再选择模型。"));
+                                : tr("先选择模型，再发送消息…"));
   if (settings.configured()) {
     const auto &model = settings.current().model;
     auto label =
         choose->fontMetrics().elidedText(model.name, Qt::ElideRight, 240);
     choose->setText(label.replace('&', "&&") + "  ▾");
     choose->setToolTip(model.baseUrl.toString() + (settings.temporary()
-                                                       ? tr(" · 仅本次使用")
+                                                       ? tr(" · 仅在关闭启动器前有效")
                                                        : QString{}));
   } else if (settings.busy()) {
-    choose->setText(tr("读取模型…"));
+    choose->setText(tr("正在读取模型设置…"));
     choose->setToolTip({});
   } else {
     const auto error = settings.loadError();
@@ -435,6 +630,7 @@ bool ChatPage::selectionValid() const {
 }
 
 void ChatPage::discardReply() {
+  sessions.interrupt();
   dismissCard();
   if (undoing) {
     undoing->request_stop();
@@ -453,6 +649,7 @@ void ChatPage::updateApprovals() {
   const int index = picker->currentIndex() - 1;
   if (index < 0) {
     scope->clear();
+    approvalMenu->setCategories({});
     return;
   }
   for (const auto &entry : approvalOptions(targets.at(index))) {
@@ -460,15 +657,21 @@ void ChatPage::updateApprovals() {
       automatic.remove(entry.category);
   }
   const bool autoAll = approvalMode == ApprovalMode::AutoApproveAll;
+  QList<AssistantApprovalMenu::Category> categories;
+  for (const auto &entry : approvalOptions(targets.at(index)))
+    if (entry.supported)
+      categories.append({int(entry.category), entry.label,
+                         autoAll || automatic.contains(entry.category)});
+  approvalMenu->setCategories(categories);
   scope->setText(autoAll               ? tr("实例助手 · 全部自动批准")
-                 : automatic.isEmpty() ? tr("实例助手 · 敏感操作逐次询问")
+                 : automatic.isEmpty() ? tr("实例助手")
                                        : tr("实例助手 · %1 类操作自动批准")
                                              .arg(automatic.size()));
   approvalPicker->setToolTip(
       autoAll
-          ? tr("本次对话中所有敏感读取、联网和变更自动批准，不再显示确认卡片。"
-               "请只为可信实例和模型开启。")
-          : tr("敏感读取、联网和变更默认逐次询问，切换后可全部自动批准。"));
+          ? tr("本次对话会自动批准涉及隐私的读取、联网查询和修改操作，不再逐项确认。"
+               "请只在信任该实例和模型时开启。")
+          : tr("默认会在读取敏感信息、联网或修改实例前询问。批准时可选择本次对话内不再询问同类操作。"));
 }
 
 void ChatPage::approveQuery(const QString &name, const QJsonObject &args,
@@ -481,43 +684,56 @@ void ChatPage::approveQuery(const QString &name, const QJsonObject &args,
   QString details;
   switch (*approval) {
   case Approval::Logs:
-    details = tr("读取 latest.log "
-                 "末尾经过过滤的报错片段和相邻诊断行。自动过滤可能遗漏隐私。");
+    if (name == "diagnose_crash") {
+      details = tr("读取本实例的 latest.log、crash-reports、launcher_log.txt 和 "
+                   "hs_err_pid 报告的限长内容，结合退出状态、当前 Java、依赖、相关模组和"
+                   "本轮已批准的 JVM 指标。只发送过滤后的结构化摘要，不发送日志原文。");
+      break;
+    }
+    details = tr("读取游戏日志 latest.log 末尾的报错片段和相邻行。"
+                 "自动过滤不一定能移除所有隐私信息。");
     break;
   case Approval::ReadFiles:
     if (name == "list_config")
       details = tr("列出当前实例的配置、游戏选项和文档路径。");
     else if (name == "search_files")
       details = tr(
-          "在允许的配置和文档中搜索文件名与正文，返回路径、摘要和命中位置。");
+          "在允许读取的配置文件和文档中搜索文件名与正文，返回路径、摘要和匹配位置。");
     else
       details =
-          tr("发送文件的相对路径、内容摘要和本页文本。自动过滤可能遗漏隐私。");
+          tr("读取文件的相对路径、内容摘要和本次请求的文本。自动过滤不一定能移除所有隐私信息。");
+    break;
+  case Approval::ModImpact:
+    details = tr("只在本机核对当前实例的模组清单、依赖或撤销记录。返回模组 ID、"
+                 "版本、依赖关系和影响摘要，不发送文件路径或原文。");
     break;
   case Approval::Runtime:
     details = name == "jni_threads"
                   ? tr("读取线程状态、过滤后的线程名和 Java "
                        "调用栈。抓取快照时游戏可能短暂停顿。")
-                  : tr("采样 JVM 内存、垃圾回收、线程和类的统计数据。");
+                  : tr("采集 Java 内存、垃圾回收、线程和已加载类的统计信息。");
     break;
   case Approval::Online:
-    details =
-        tr("向 Modrinth "
-           "来源发送游戏版本、加载器及查询条件，查询兼容模组或前置依赖。");
+  case Approval::CurseForgeOnline:
+    details = tr("查询兼容模组和所需前置时，将通过所选 %1 来源发送游戏版本、加载器及查询条件。")
+                  .arg(args["source"] == "curseforge" ? "CurseForge" : "Modrinth");
+    if (name == "manage_mod" || name == "mod_updates")
+      details += tr("检查会发送本实例相关的同源项目及版本 ID。");
     if (name == "manage_mod")
-      details += tr("本次只审批联网准备计划。安装与更新单独审批。");
+      details += tr("此次只批准查询。安装或更新模组需要单独批准。");
     break;
   default:
     return respond(false);
   }
-  details += tr("\n结果将发给 %1 上的模型。")
+  details += tr("\n查询结果将发送至模型服务 %1。")
                  .arg(settings.current().model.baseUrl.host());
   if (!args.isEmpty())
     details.prepend(queryParameters(args) + "\n\n");
-  const bool online = *approval == Approval::Online;
-  showReview(online ? tr("允许联网查询 Modrinth？")
+  const bool online = *approval == Approval::Online || *approval == Approval::CurseForgeOnline;
+  showReview(online ? tr("允许联网查询 %1？")
+                          .arg(args["source"] == "curseforge" ? "CurseForge" : "Modrinth")
                     : tr("请确认 · %1").arg(tool->title),
-             details, online ? tr("允许联网") : tr("允许读取"),
+             details, online ? tr("允许联网查询") : tr("允许读取"),
              std::move(respond), approval);
 }
 
@@ -526,15 +742,16 @@ void ChatPage::confirm(const QString &title, const QString &details,
                        const QJsonObject &args) {
   showReview(
       title, details, button,
-      [this, agent = QPointer<Agent>(active)](bool approved) {
-        if (!agent || agent != active)
+      [this, agent = QPointer<Agent>(active),
+       reply = active->reviewReply()](bool approved) {
+        if (!agent || agent != active || !reply)
           return;
         if (approved) {
           question.clear();
           notice->setText(tr("正在执行已批准的操作…"));
           notice->show();
         }
-        agent->decideReview(approved);
+        reply(approved);
       },
       changeApproval(name, args));
 }
@@ -550,7 +767,7 @@ void ChatPage::showReview(const QString &title, const QString &details,
   const auto &target = targets.at(picker->currentIndex() - 1);
   const auto hint =
       undoing ? tr("在本机撤销，成功后开始新对话。")
-              : tr("请核对实例和操作详情。本次批准仅对当前请求有效。");
+              : tr("批准只对本次请求有效。");
   showCard(
       {title, target.name, target.directory, details, hint, button, {}},
       [respond = std::move(respond)](bool accepted, const QString &) {
@@ -570,7 +787,7 @@ void ChatPage::showQuestion(const QJsonObject &args, ToolCompletion done) {
             targets.at(picker->currentIndex() - 1).name,
             {},
             prompt,
-            tr("回答将发给所选模型，不会授权操作。请勿填写私密信息。"),
+            tr("回答会发给所选模型，操作仍需另行批准。请勿填写隐私信息。"),
             tr("发送回答"),
             choices},
            [this, prompt, done = std::move(done)](bool accepted,
@@ -580,12 +797,10 @@ void ChatPage::showQuestion(const QJsonObject &args, ToolCompletion done) {
                  active->cancel();
                return;
              }
-             append(prompt);
-             append(tr("你\n"), true);
-             append(accepted ? answer : tr("已跳过"));
-             append(tr("助手\n"), true);
-             replyStart = messages->document()->characterCount() - 1;
-             partial.clear();
+             messages->appendMessage(AssistantTranscript::Speaker::Assistant,
+                                     prompt, AssistantTranscript::Format::Plain);
+             messages->appendMessage(AssistantTranscript::Speaker::User,
+                                     accepted ? answer : tr("已跳过"));
              done(accepted
                       ? QJsonObject{{"status", "answered"}, {"answer", answer}}
                       : QJsonObject{{"status", "skipped"}});
@@ -599,7 +814,7 @@ void ChatPage::showCard(AssistantCard::Content content,
     for (const auto &entry :
          approvalOptions(targets.at(picker->currentIndex() - 1)))
       if (entry.category == *approval && entry.supported)
-        content.remember = tr("本次对话自动批准 · %1").arg(entry.label);
+        content.remember = tr("本次对话内自动批准以下操作\n%1").arg(entry.label);
   }
   auto *request = new AssistantCard(content, column->parentWidget());
   card = request;
@@ -688,18 +903,18 @@ void ChatPage::showResult(const QJsonObject &outcome) {
     if (outcome["kind"] == "run") {
       receipt->setText(action == "start"
                            ? tr("已提交启动请求，可在首页查看进度。")
-                           : tr("已请求停止此会话，可在首页核对退出状态。"));
+                           : tr("已请求停止游戏。可在「首页 → 启动与运行」查看退出状态。"));
     } else if (outcome["kind"] == "instance") {
       if (action == "restore") {
         undoPath.clear();
         edits = createFileEdits();
-        receipt->setText(tr("已恢复实例，恢复前的状态保存在实例历史中。"));
+        receipt->setText(tr("已恢复实例。可在「首页 → 复制、备份与存档」查看恢复前的快照或配置修订版。"));
       } else if (action == "copy")
         receipt->setText(
             tr("已复制为独立实例 · %1").arg(outcome["newName"].toString()));
       else
-        receipt->setText(action == "configuration" ? tr("已保存配置版本。")
-                                                   : tr("已创建全量快照。"));
+        receipt->setText(action == "configuration" ? tr("已创建配置修订版。")
+                                                   : tr("已创建实例快照。"));
     } else if (path.isEmpty()) {
       const auto id =
           outcome["modId"].toString(outcome["projectId"].toString());
@@ -708,7 +923,14 @@ void ChatPage::showResult(const QJsonObject &outcome) {
                          : action == "uninstall" ? tr("已卸载")
                          : action == "update"    ? tr("已更新")
                                                  : tr("已安装");
-      receipt->setText(label + " · " + id);
+      if (action == "undo_update")
+        receipt->setText(tr("已撤销上一次模组安装或更新。"));
+      else if (action == "repair_dependencies")
+        receipt->setText(tr("已补装缺失的必需前置。"));
+      else if (action == "update" && outcome["selected"].toInt() > 1)
+        receipt->setText(tr("已更新 %1 个模组及所需前置。").arg(outcome["selected"].toInt()));
+      else
+        receipt->setText(label + " · " + id);
       emit instanceModsChanged(picker->currentData().toString());
     } else {
       undoPath = outcome["canUndo"].toBool() ? path : QString{};
@@ -727,23 +949,6 @@ void ChatPage::showResult(const QJsonObject &outcome) {
   updateControls();
 }
 
-void ChatPage::append(const QString &text, bool heading) {
-  auto *bar = messages->verticalScrollBar();
-  const bool follow = bar->value() >= bar->maximum() - 4;
-  QTextCursor cursor(messages->document());
-  cursor.movePosition(QTextCursor::End);
-  QTextCharFormat format;
-  if (heading) {
-    if (cursor.position())
-      cursor.insertText("\n\n");
-    format.setFontWeight(QFont::DemiBold);
-    format.setForeground(palette().color(QPalette::Highlight));
-  }
-  cursor.insertText(text, format);
-  if (follow)
-    bar->setValue(bar->maximum());
-}
-
 void ChatPage::send() {
   if (active || undoing || settings.busy())
     return;
@@ -751,23 +956,50 @@ void ChatPage::send() {
     return configure();
   const auto previous = picker->currentData();
   reloadInstances();
-  if (previous != picker->currentData())
+  if (previous != picker->currentData() || readOnlySession || !sessions.selected())
     return;
+  if (!sessions.selected()->scope.matches(ChatModelRef::from(settings), sessionTarget()))
+    return restoreSession();
   auto next = history;
   question = input->toPlainText().trimmed();
   if (question.isEmpty() || !next.append({Role::User, question}))
     return;
-  partial.clear();
   active = new Agent(settings.current().model, this);
+  auto feed = std::make_shared<AssistantToolFeed>(*messages,
+                                                  history.messages().size());
+  for (const auto &tool : std::as_const(tools))
+    feed->titles.insert(tool.name, tool.title);
+  const auto sync = [this, feed, agent = QPointer<Agent>(active)] {
+    if (agent && agent == active)
+      feed->sync(agent->history());
+  };
+  connect(active, &Agent::toolCallChanged, this,
+          [this, feed, sync](const QUuid &message, const QString &call,
+                             const QString &name, const QString &status,
+                             const QString &task) {
+            sync();
+            feed->progress(message, call, name, status, task);
+            if (status == "declared" || status == "running")
+              notice->hide();
+          });
+  // Agent 在报告终态后才整批写入结果。排队读取必须复核所属轮次。
+  connect(active, &Agent::toolCallChanged, this, sync, Qt::QueuedConnection);
+  connect(active, &Agent::finished, this, sync);
+  connect(active, &Agent::failed, this, sync);
+  connect(active, &Agent::canceled, this, sync);
   connect(active, &Agent::reviewFinished, this, &ChatPage::showResult);
   auto options = settings.current().options();
+  options.sessionId = sessions.selectedId();
   if (picker->currentIndex() > 0) {
     options.context.foreground = instanceInstructions();
-    options.context.window = 65536;
     options.stillSelected = [this] { return selectionValid(); };
-    options.authorize = [this](const QString &name, const QJsonObject &args,
-                               ApprovalReply respond) {
-      approveQuery(name, args, std::move(respond));
+    options.authorize = [this, feed](const QString &name,
+                                     const QJsonObject &args,
+                                     ApprovalReply respond) {
+      approveQuery(name, args, [feed, respond = std::move(respond)](bool ok) {
+        feed->decided(ok);
+        respond(ok);
+      });
     };
     options.context.requiredTool = suggestedTool;
     const auto ask = questionTool(
@@ -802,12 +1034,20 @@ void ChatPage::send() {
             }
           });
     for (auto tool : std::as_const(tools)) {
-      if (canRestore && (tool.run || tool.prepare)) {
+      if (canRestore && (tool.run || tool.prepare || tool.name == "diagnose_crash" ||
+                         tool.name == "jni_metrics")) {
         bindings->insert(tool.name, tool);
         if (tool.run)
           tool.run = [bindings, name = tool.name](const auto &args,
                                                   auto token) {
             return bindings->value(name).invoke(args, token);
+          };
+        else if (tool.query)
+          tool.query = [bindings, name = tool.name](QObject *owner,
+                                                   const QJsonObject &args,
+                                                   std::stop_token token,
+                                                   ToolCompletion done) {
+            bindings->value(name).invokeAsync(owner, args, token, std::move(done));
           };
         else
           tool.prepare = [bindings, name = tool.name](const auto &args,
@@ -815,41 +1055,40 @@ void ChatPage::send() {
             return bindings->value(name).preview(args, token);
           };
       }
-      if (!tool.install(*active)) {
+      if (!tool.install(*active) ||
+          (tool.name == "jni_metrics" && !active->addTaskAlias(tool.name))) {
         endReply(tr("无法加载实例工具，请重试。"));
         return;
       }
     }
   }
+  if (!checkSession(sessions.begin(sessions.selectedId(), next.messages().last(),
+                                   ChatModelRef::from(settings)))) {
+    discardReply();
+    updateControls();
+    return;
+  }
+  draftSaver.stop();
+  savedView = false;
   connect(active, &Agent::reviewRequested, this, &ChatPage::confirm);
-  connect(active, &Agent::toolsStarted, this, [this](const QStringList &names) {
-    QStringList titles;
-    for (const auto &tool : std::as_const(tools))
-      if (names.contains(tool.name))
-        titles.append(tool.title);
-    notice->setText(tr("正在查询 · %1").arg(titles.join(", ")));
-    notice->show();
-  });
   connect(active, &Agent::textDelta, this, [this](const QString &delta) {
     notice->hide();
-    partial += delta;
-    append(delta);
+    messages->appendDelta(delta);
   });
   connect(active, &Agent::finished, this, [this](const QString &text) {
-    if (text != partial) {
-      QTextCursor cursor(messages->document());
-      cursor.movePosition(QTextCursor::End);
-      cursor.setPosition(replyStart, QTextCursor::KeepAnchor);
-      cursor.removeSelectedText();
-      append(text);
-    }
+    messages->finishMessage(text);
     history = active->history();
+    const auto recorded = sessions.finish(sessions.selectedId(), history,
+                                          ChatModelRef::from(settings));
     endReply({});
+    checkSession(recorded);
   });
-  connect(active, &Agent::failed, this, &ChatPage::endReply);
-  connect(active, &Agent::canceled, this, [this] { endReply(tr("已停止")); });
+  connect(active, &Agent::failed, this,
+          [this](const QString &reason) { endReply(reason); });
+  connect(active, &Agent::canceled, this,
+          [this] { endReply(tr("已停止"), true); });
   if (!active->start(std::move(next), std::move(options))) {
-    endReply(tr("无法启动模型请求"));
+    endReply(tr("无法发送请求，请检查模型设置和网络连接"));
     return;
   }
   column->setStretch(1, 0);
@@ -857,31 +1096,29 @@ void ChatPage::send() {
   suggestions->hide();
   welcome->hide();
   messages->show();
-  append(tr("你\n"), true);
-  append(question);
-  append(tr("助手\n"), true);
-  replyStart = messages->document()->characterCount() - 1;
-  messages->verticalScrollBar()->setValue(
-      messages->verticalScrollBar()->maximum());
+  messages->appendMessage(AssistantTranscript::Speaker::User, question);
+  messages->scrollToLatest();
   notice->setText(tr("等待模型回复…"));
   notice->show();
   input->clear();
   updateControls();
 }
 
-void ChatPage::endReply(const QString &error) {
+void ChatPage::endReply(const QString &error, bool canceled) {
   active->deleteLater();
+  sessions.interrupt();
   active = nullptr;
   dismissCard();
   notice->hide();
   if (!error.isEmpty()) {
-    append(tr("\n[%1，本轮未加入上下文]").arg(error));
+    messages->interruptReply(tr("%1。本轮未加入上下文，下次提问时模型看不到这轮对话。").arg(error), canceled);
+    welcome->hide();
+    messages->show();
     if (input->toPlainText().isEmpty())
       input->setPlainText(question);
   }
   reloadInstances();
   question.clear();
-  partial.clear();
   input->setFocus();
 }
 

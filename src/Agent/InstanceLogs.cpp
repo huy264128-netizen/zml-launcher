@@ -1,12 +1,23 @@
-#include "InstanceTools_p.hpp"
+#include "InstanceLogs_p.hpp"
 #include <QCoreApplication>
+#include <QDateTime>
 #include <QFile>
 #include <QJsonArray>
 #include <QRegularExpression>
+#include <QScopeGuard>
+#include <algorithm>
+#ifdef Q_OS_WIN
+#include <cstring>
+#include <io.h>
+#include <windows.h>
+#else
+#include <fcntl.h>
+#include <sys/stat.h>
+#include <unistd.h>
+#endif
 
 namespace zml::agent::detail {
 namespace {
-constexpr qint64 limit = 512 * 1024;
 const QStringList signalsOfFailure{"ERROR",
                                    "FATAL",
                                    "OutOfMemoryError",
@@ -22,7 +33,121 @@ const QStringList signalsOfFailure{"ERROR",
                                    "ModResolutionException",
                                    "Caused by:"};
 
-QString excerpt(QString line) {
+// 读取之前核对已打开的描述符，避免仅复核路径却读到被替换的文件。
+bool sameHandle(QFile &file, const FileIdentity &id) {
+#ifdef Q_OS_WIN
+  const auto handle = reinterpret_cast<HANDLE>(_get_osfhandle(file.handle()));
+  BY_HANDLE_FILE_INFORMATION info{};
+  FILE_ID_INFO identity{};
+  return ::GetFileType(handle) == FILE_TYPE_DISK &&
+         ::GetFileInformationByHandle(handle, &info) &&
+         !(info.dwFileAttributes &
+           (FILE_ATTRIBUTE_REPARSE_POINT | FILE_ATTRIBUTE_DIRECTORY)) &&
+         info.nNumberOfLinks == 1 &&
+         ::GetFileInformationByHandleEx(handle, FileIdInfo, &identity,
+                                        sizeof(identity)) &&
+         identity.VolumeSerialNumber == id[0] &&
+         std::memcmp(identity.FileId.Identifier, &id[1],
+                     sizeof(identity.FileId.Identifier)) == 0;
+#else
+  struct stat info{};
+  return ::fstat(file.handle(), &info) == 0 && S_ISREG(info.st_mode) &&
+         info.st_nlink == 1 && info.st_dev == id[0] && info.st_ino == id[1];
+#endif
+}
+
+bool openLog(QFile &file, const Folder &game, const QString &relative) {
+#ifdef Q_OS_WIN
+  file.setFileName(QDir(game.path).filePath(relative));
+  return file.open(QIODevice::ReadOnly);
+#else
+  constexpr auto flags = O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC;
+  int parent = ::open(QFile::encodeName(game.path).constData(), flags);
+  if (parent < 0)
+    return false;
+  const auto close = qScopeGuard([&] { ::close(parent); });
+  struct stat info{};
+  if (!game.id || ::fstat(parent, &info) || info.st_dev != game.id->at(0) ||
+      info.st_ino != game.id->at(1))
+    return false;
+  const auto slash = relative.indexOf('/');
+  if (slash >= 0) {
+    const auto dir = QFile::encodeName(relative.left(slash));
+    const auto next = ::openat(parent, dir.constData(), flags);
+    if (next < 0)
+      return false;
+    ::close(parent);
+    parent = next;
+  }
+  const auto name = QFile::encodeName(relative.mid(slash + 1));
+  const auto fd = ::openat(parent, name.constData(),
+                           O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK);
+  if (fd < 0)
+    return false;
+  if (file.open(fd, QIODevice::ReadOnly, QFileDevice::AutoCloseHandle))
+    return true;
+  ::close(fd);
+  return false;
+#endif
+}
+} // namespace
+
+bool validLogName(LogKind kind, const QString &relative) {
+  static const QRegularExpression crash(
+      R"(\Acrash-reports/crash-(\d{4}-\d\d-\d\d_\d\d\.\d\d\.\d\d)-(?:client|server)\.txt\z)");
+  static const QRegularExpression hotspot(
+      R"(\Ahs_err_pid[1-9][0-9]{0,9}\.log\z)");
+  switch (kind) {
+  case LogKind::Latest:
+    return relative == "logs/latest.log";
+  case LogKind::Launcher:
+    return relative == "launcher_log.txt";
+  case LogKind::Crash: {
+    const auto match = crash.match(relative);
+    return match.hasMatch() &&
+           QDateTime::fromString(match.captured(1), "yyyy-MM-dd_HH.mm.ss")
+               .isValid();
+  }
+  case LogKind::HotSpot:
+    return hotspot.match(relative).hasMatch();
+  }
+  return false;
+}
+
+std::optional<LogWindow> readLogWindow(const Folder &game, LogKind kind,
+                                       const QString &relative) {
+  if (!validLogName(kind, relative) || !game.allows(relative))
+    return {};
+  const QFileInfo info(QDir(game.path), relative);
+  const auto path = info.filesystemFilePath();
+  const auto id = regularFileIdentity(path);
+  const auto size = info.size();
+  const auto modified = info.lastModified();
+  QFile file;
+  if (!id || !info.isFile() || size < 0 || !modified.isValid() ||
+      hardLinkCount(path) != 1 || !openLog(file, game, relative) ||
+      !sameHandle(file, *id) || !game.allows(relative))
+    return {};
+  const bool tail = kind == LogKind::Latest || kind == LogKind::Launcher;
+  const qint64 limit = (kind == LogKind::Latest  ? 512
+                        : kind == LogKind::Crash ? 192
+                                                 : 64) *
+                       1024;
+  const auto length = std::min(size, limit);
+  if (tail && size > limit && !file.seek(size - limit))
+    return {};
+  auto bytes = file.read(length);
+  const QFileInfo after(info.absoluteFilePath());
+  if (file.error() != QFileDevice::NoError || bytes.size() != length ||
+      !sameHandle(file, *id) || !game.allows(relative) ||
+      regularFileIdentity(path) != id || hardLinkCount(path) != 1 ||
+      after.size() != size || after.lastModified() != modified)
+    return {};
+  return LogWindow{std::move(bytes), *id, modified.toMSecsSinceEpoch(),
+                   size > limit};
+}
+
+QString logExcerpt(QString line) {
   if (line.size() > 1536)
     return {};
   // 原版与 Forge 的时间戳包含两个冒号。只剥离行首的时间戳，再检查 IPv6，
@@ -49,24 +174,15 @@ QString excerpt(QString line) {
   return line.simplified().left(220);
 }
 
+namespace {
 QJsonObject inspect(const Folder &game, const QJsonObject &args, bool lines,
                     std::stop_token token) {
-  const QString relative = "logs/latest.log";
-  const QFileInfo info(QDir(game.path), relative);
-  const auto filePath = info.filesystemFilePath();
-  if (!game.allows(relative) || !info.isFile() || hardLinkCount(filePath) != 1)
-    return error(QCoreApplication::translate("Agent", "没有可读取的普通 latest.log 文件。"));
-  const auto id = regularFileIdentity(filePath);
-  QFile file(info.absoluteFilePath());
-  const auto size = info.size();
-  if (!id || !file.open(QIODevice::ReadOnly) ||
-      !file.seek(std::max<qint64>(0, size - limit)))
-    return error(QCoreApplication::translate("Agent", "无法读取最近日志。"));
-  auto bytes = file.read(limit);
-  if (file.error() != QFileDevice::NoError || !game.allows(relative) ||
-      regularFileIdentity(filePath) != id || hardLinkCount(filePath) != 1)
-    return error(QCoreApplication::translate("Agent", "日志已变化，请重新检查。"));
-  QJsonObject out{{"bytesChecked", bytes.size()}, {"truncated", size > limit}};
+  auto window = readLogWindow(game, LogKind::Latest, "logs/latest.log");
+  if (!window)
+    return error(QCoreApplication::translate("Agent", "无法读取游戏日志 latest.log，或日志文件已经变化。"));
+  auto &bytes = window->bytes;
+  QJsonObject out{{"bytesChecked", bytes.size()},
+                  {"truncated", window->truncated}};
   if (!lines) {
     QJsonObject counts;
     for (const auto &pattern : signalsOfFailure) {
@@ -77,7 +193,7 @@ QJsonObject inspect(const Folder &game, const QJsonObject &args, bool lines,
     out["occurrences"] = counts;
     return out;
   }
-  if (size > limit) {
+  if (window->truncated) {
     const auto start = bytes.indexOf('\n');
     bytes = start < 0 ? QByteArray{} : bytes.mid(start + 1);
   }
@@ -96,7 +212,7 @@ QJsonObject inspect(const Folder &game, const QJsonObject &args, bool lines,
       return error(QCoreApplication::translate("Agent", "日志查询已停止。"));
     if (raw[n].size() > 1536 || !raw[n].contains(root))
       continue;
-    const auto message = excerpt(raw[n]);
+    const auto message = logExcerpt(raw[n]);
     if (message.isEmpty() || !message.contains(filter, Qt::CaseInsensitive))
       continue;
     if (matches++ < offset)
@@ -111,7 +227,7 @@ QJsonObject inspect(const Folder &game, const QJsonObject &args, bool lines,
       if (i == n || raw[i].size() > 1536 ||
           (!raw[i].contains(contextLine) && !raw[i].contains(root)))
         continue;
-      const auto text = excerpt(raw[i]);
+      const auto text = logExcerpt(raw[i]);
       if (!text.isEmpty())
         context.append(QJsonObject{{"relativeLine", i - n}, {"text", text}});
     }

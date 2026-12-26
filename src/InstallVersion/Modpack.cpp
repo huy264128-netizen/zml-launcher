@@ -36,7 +36,7 @@ std::expected<void, QString> parseIndex(Modpack &pack, const QJsonObject &index)
         else if (it.key() == "quilt-loader") pack.spec.quiltVersion = value;
         else if (it.key() == "forge") pack.spec.forgeVersion = value;
         else if (it.key() == "neoforge") pack.spec.neoforgeVersion = value;
-        else return std::unexpected(QCoreApplication::translate("InstallVersion", "不支持的整合包依赖：") + it.key());
+        else return std::unexpected(QCoreApplication::translate("InstallVersion", "不支持的整合包依赖：%1").arg(it.key()));
     }
     if (pack.spec.minecraftVersion.isEmpty() || deps.size() > 2)
         return std::unexpected(QCoreApplication::translate("InstallVersion", "缺少 Minecraft 版本或加载器冲突。"));
@@ -55,7 +55,7 @@ std::expected<void, QString> parseIndex(Modpack &pack, const QJsonObject &index)
         static const QRegularExpression digest(R"(\A[a-fA-F0-9]{40}\z)");
         if ((client != "required" && client != "optional") || !safePath(path) ||
             paths.contains(path.toCaseFolded()) || file.size < 0 || !digest.match(file.sha1).hasMatch())
-            return std::unexpected(QCoreApplication::translate("InstallVersion", "整合包文件信息无效或路径重复：") + path);
+            return std::unexpected(QCoreApplication::translate("InstallVersion", "整合包文件信息无效或路径重复：%1").arg(path));
         paths.insert(path.toCaseFolded());
         file.path = pack.game.filePath(path);
         static const QSet<QString> hosts{"cdn.modrinth.com", "github.com", "raw.githubusercontent.com", "gitlab.com"};
@@ -67,17 +67,17 @@ std::expected<void, QString> parseIndex(Modpack &pack, const QJsonObject &index)
                 break;
             }
         }
-        if (file.url.isEmpty()) return std::unexpected(QCoreApplication::translate("InstallVersion", "缺少受支持的下载地址：") + path);
+        if (file.url.isEmpty()) return std::unexpected(QCoreApplication::translate("InstallVersion", "缺少受支持的下载地址：%1").arg(path));
         // 包内覆盖文件优先于清单下载。
         if (!QFileInfo::exists(file.path)) {
             const auto sha512 = item["hashes"].toObject()["sha512"].toString().toLower();
             static const QRegularExpression strongDigest(R"(\A[a-f0-9]{128}\z)");
             if (!sha512.isEmpty() && !strongDigest.match(sha512).hasMatch())
-                return std::unexpected(QCoreApplication::translate("InstallVersion", "整合包文件 SHA-512 无效：") + path);
+                return std::unexpected(QCoreApplication::translate("InstallVersion", "整合包文件 SHA-512 无效：%1").arg(path));
             baseline.insert(path, QJsonObject{{"size", file.size}, {"sha1", file.sha1.toLower()}, {"sha512", sha512}});
             pack.files.append(file);
         }
-        else if (!QFileInfo(file.path).isFile()) return std::unexpected(QCoreApplication::translate("InstallVersion", "整合包路径冲突：") + path);
+        else if (!QFileInfo(file.path).isFile()) return std::unexpected(QCoreApplication::translate("InstallVersion", "整合包路径冲突：%1").arg(path));
     }
     pack.updateManifest.insert("files", baseline);
     pack.updateManifest.insert("name", pack.name);
@@ -134,7 +134,7 @@ std::expected<std::shared_ptr<Modpack>, QString> Modpack::unpack(const QString &
             if (client) clientPaths.insert(relative);
             output.setFileName(pack->game.filePath(relative));
             if (!QDir().mkpath(QFileInfo(output).absolutePath()) || !output.open(QIODevice::WriteOnly))
-                return std::unexpected(QCoreApplication::translate("InstallVersion", "无法解压：") + relative);
+                return std::unexpected(QCoreApplication::translate("InstallVersion", "无法解压文件：%1").arg(relative));
         }
         char buffer[65536];
         for (;;) {

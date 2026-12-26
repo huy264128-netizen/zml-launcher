@@ -21,7 +21,7 @@ QString StorageAccount::credentialScope() const {
 
 std::expected<void, QString> StorageAccount::validate(bool requireCredentials) const {
     if (uuid.isNull() || name.trimmed().isEmpty() || name.contains('\n') || name.contains('\r'))
-        return std::unexpected(QCoreApplication::translate("CloudStorage", "请填写有效的存储账号名称和标识。"));
+        return std::unexpected(QCoreApplication::translate("CloudStorage", "请填写有效的存储账号名称。若仍无法保存，请重新添加账号。"));
     const bool local = provider == Provider::Local;
     const bool dav = provider == Provider::WebDav;
     const bool s3 = provider == Provider::S3;
@@ -40,7 +40,7 @@ std::expected<void, QString> StorageAccount::validate(bool requireCredentials) c
         if (!url.isValid() || url.scheme() != "https" || url.host().isEmpty() ||
             url.authority().contains('@') || url.hasQuery() || url.hasFragment() ||
             url.adjusted(QUrl::NormalizePathSegments).path() != url.path())
-            return std::unexpected(QCoreApplication::translate("CloudStorage", "请填写 HTTPS 地址，不含账号、密码、查询或片段。"));
+            return std::unexpected(QCoreApplication::translate("CloudStorage", "请输入 HTTPS 地址，去掉其中的账号、密码、问号后的参数和 # 后的内容。"));
     }
     if (dav && (username.contains(':') || username.trimmed().isEmpty() ||
                 (requireCredentials && password.isEmpty())))

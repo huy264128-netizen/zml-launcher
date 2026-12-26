@@ -86,9 +86,9 @@ GeneralSettingsSection::GeneralSettingsSection(AppContext &context,
       context(context), services(std::move(services)) {
   setObjectName("generalSettingsSection");
   auto *form = new QVBoxLayout(this);
-  form->setContentsMargins(2, 4, 6, 4);
+  form->setContentsMargins(2, 0, 6, 0);
   form->setSpacing(3);
-  welcome = label(tr("确认游戏目录即可完成设置。稍后设置将放弃本页改动，下次启动再提示。"), this);
+  welcome = label(tr("选择存放实例的游戏目录。「稍后设置」会放弃更改，下次启动时再提醒。"), this);
   form->addWidget(welcome);
 
   directory = new QComboBox(this);
@@ -100,7 +100,7 @@ GeneralSettingsSection::GeneralSettingsSection(AppContext &context,
       QComboBox::AdjustToMinimumContentsLengthWithIcon);
   directory->setMinimumContentsLength(10);
   directory->lineEdit()->setPlaceholderText(
-      tr("选择已登记的目录或输入完整路径"));
+      tr("选择已有目录或输入完整路径"));
   directory->lineEdit()->setClearButtonEnabled(true);
   auto *paths = new QHBoxLayout;
   paths->addWidget(label(tr("默认游戏目录"), this, directory));
@@ -133,6 +133,8 @@ GeneralSettingsSection::GeneralSettingsSection(AppContext &context,
   launchMode = new QComboBox(this);
   launchMode->setObjectName("defaultLaunchMode");
   populateLaunchModes(launchMode);
+  launchMode->setItemData(launchMode->findData("process"), tr("适合日常游玩，可查看 CPU 和内存占用。"), Qt::ToolTipRole);
+  launchMode->setItemData(launchMode->findData("jni"), tr("ZML Host 可监控 Java 堆内存和线程，便于排查卡顿。需关闭 GraalVM。"), Qt::ToolTipRole);
   language = new QComboBox(this);
   language->setObjectName("launcherLanguage");
   language->addItem(tr("跟随系统"), "system");
@@ -140,14 +142,17 @@ GeneralSettingsSection::GeneralSettingsSection(AppContext &context,
   language->addItem(QStringLiteral("English"), "en");
   auto *preferences = new QGridLayout;
   preferences->setHorizontalSpacing(16);
+  preferences->setVerticalSpacing(2);
   preferences->setColumnStretch(0, 3);
   preferences->setColumnStretch(1, 2);
-  preferences->addWidget(label(tr("新目录运行方式"), this, launchMode), 0, 0);
+  preferences->addWidget(label(tr("新游戏目录的默认运行方式"), this, launchMode), 0, 0);
   preferences->addWidget(label(tr("界面语言（重启生效）"), this, language), 0, 1);
   preferences->addWidget(launchMode, 1, 0);
   preferences->addWidget(language, 1, 1);
-  launchMode->setToolTip(tr("已登记目录保留原有运行方式。"));
-  language->setToolTip(tr("重启启动器后生效"));
+  launchMode->setToolTip(tr("只对新添加的目录生效。已有目录请在「首页 → 启动与运行 → 启动设置」中更改。"));
+  launchModeHint = label({}, this);
+  launchModeHint->setObjectName("defaultLaunchModeHint");
+  preferences->addWidget(launchModeHint, 2, 0, 1, 2);
   form->addLayout(preferences);
 
   auto *appearance = new QHBoxLayout;
@@ -157,7 +162,7 @@ GeneralSettingsSection::GeneralSettingsSection(AppContext &context,
   theme->setMinimumContentsLength(5);
   importTheme = new QPushButton(tr("导入主题…"), this);
   importTheme->setObjectName("importTheme");
-  importTheme->setToolTip(tr("仅导入可信的 QSS 文件或含 theme.qss 的 ZIP 包。"));
+  importTheme->setToolTip(tr("仅导入可信的 QSS 文件或含 theme.qss 的 ZIP 包。保存设置后切换主题，取消更改会保留已导入的文件。"));
   appearance->addWidget(label(tr("界面主题"), this, theme));
   appearance->addWidget(theme, 1);
   appearance->addWidget(importTheme);
@@ -360,7 +365,7 @@ QString GeneralSettingsSection::validationError() const {
     return tr("请填写游戏目录的完整路径。");
   const QFileInfo info(path);
   if ((info.exists() || info.isSymLink()) && !info.isDir())
-    return tr("此路径不是可用的目录。请选择文件夹或输入新的目录路径。");
+    return tr("该路径无法用作游戏目录。请选择其他文件夹，或输入新目录的完整路径。");
   if ((!targetIdentity.isEmpty() && targetIdentity != resolvedTarget(path)) ||
       (targetExisted && !info.isDir()) ||
       (targetRegistered && (!info.isDir() || !registeredMode(context, path))))
@@ -376,18 +381,22 @@ bool GeneralSettingsSection::permitted() const {
 }
 
 void GeneralSettingsSection::updateForm() {
+  const auto modeHint = launchMode->currentData(Qt::ToolTipRole).toString();
+  launchModeHint->setText(modeHint);
+  launchModeHint->setVisible(!modeHint.isEmpty());
+  launchMode->setAccessibleDescription(modeHint);
   const auto path = directoryPath();
   const auto known = registeredMode(context, path);
   if (known) {
     const auto index = launchMode->findData(*known);
-    directoryInfo->setText(index < 0 ? tr("此目录已登记，保留原有运行方式。")
-                                     : tr("此目录已登记，继续使用“%1”。")
+    directoryInfo->setText(index < 0 ? tr("可在首页的「启动设置」中更改此目录的运行方式。")
+                                     : tr("此目录使用「%1」。要更改，请在首页打开「启动设置」。")
                                            .arg(launchMode->itemText(index)));
   } else if (!path.isEmpty() && QDir(path).exists()) {
-    directoryInfo->setText(tr("保存后将此目录加入列表并设为默认游戏目录。"));
+    directoryInfo->setText(tr("保存后将此目录设为默认游戏目录。"));
   } else {
     directoryInfo->setText(
-        tr("可直接编辑路径。保存时会创建游戏目录和所需的子目录。"));
+        tr("保存时将创建此目录。"));
   }
   // 已有配置可能只保存了默认路径。主动添加同一路径也要允许登记。
   const bool dirty =
@@ -401,7 +410,7 @@ void GeneralSettingsSection::updateForm() {
   QStringList hints;
   if (context.requireInit == context.settings.initialized) {
     next.error = Error::Load;
-    hints << tr("首次设置状态不一致，请刷新配置后重新检查。");
+    hints << tr("首次设置的完成状态已更改。请重新打开启动器，确认是否还需设置。");
   } else {
     if (!services.refreshHome || !services.canSave)
       hints << tr("常规设置暂时只读，请重新检查。");
@@ -434,7 +443,7 @@ void GeneralSettingsSection::loadThemes(const QString &selection) {
   if (theme->findData(selection) < 0)
     theme->addItem(tr("不可用的主题"), selection);
   theme->setCurrentIndex(theme->findData(selection));
-  themeInfo->setText(tr("主题不可用，已回退到默认主题。请选择其他主题或应用默认主题。"));
+  themeInfo->setText(tr("无法加载所选主题，当前使用默认主题。请选择其他主题或保存默认主题。"));
   themeInfo->setVisible(!LauncherTheme::style(context.launcherProfileDir, selection));
 }
 

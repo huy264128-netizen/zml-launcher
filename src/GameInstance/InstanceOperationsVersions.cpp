@@ -18,7 +18,7 @@ struct VersionEntry {
 QString reference(const QJsonObject &json, const QString &field) {
     if (!json.contains(field)) return {};
     const auto id = json[field].toString();
-    require(life::safeName(id), QCoreApplication::translate("GameInstance", "版本引用字段无效：") + field);
+    require(life::safeName(id), QCoreApplication::translate("GameInstance", "版本引用字段无效：%1").arg(field));
     return id;
 }
 
@@ -27,14 +27,14 @@ VersionEntry inspect(Plan &plan, const QDir &dir, const QString &name, bool inTr
     plan.watchDirectory(dir);
     plan.watchDirectory(QDir(dir.filePath("zml")), true);
     const auto meta = plan.object(entry.metadata(), true, 64 * 1024);
-    require(!meta.contains("managed") || meta["managed"].isBool(), QCoreApplication::translate("GameInstance", "版本托管标志无效：") + name);
+    require(!meta.contains("managed") || meta["managed"].isBool(), QCoreApplication::translate("GameInstance", "版本托管标志无效：%1").arg(name));
     entry.managed = meta["managed"].toBool();
     const auto json = plan.object(entry.path());
     entry.parent = reference(json, "inheritsFrom");
     entry.jar = reference(json, "jar");
-    require(folded(entry.parent) != folded(name), QCoreApplication::translate("GameInstance", "版本不能继承自身：") + name);
+    require(folded(entry.parent) != folded(name), QCoreApplication::translate("GameInstance", "版本不能继承自身：%1").arg(name));
     require(folded(entry.jar) != folded(name) || entry.jar == name,
-            QCoreApplication::translate("GameInstance", "版本的客户端引用大小写不一致：") + name);
+            QCoreApplication::translate("GameInstance", "版本的客户端引用大小写不一致：%1").arg(name));
     return entry;
 }
 
@@ -55,7 +55,7 @@ void writeClient(Plan &plan, const QString &path, const QJsonObject &json) {
     if (occupied(QFileInfo(sidecar))) {
         const auto before = plan.read(sidecar, 256);
         const auto old = QCryptographicHash::hash(plan.read(path), QCryptographicHash::Sha1).toHex();
-        require(before.trimmed().toLower() == old, QCoreApplication::translate("GameInstance", "版本 JSON 的附加摘要不符：") + sidecar);
+        require(before.trimmed().toLower() == old, QCoreApplication::translate("GameInstance", "版本 JSON 的附加摘要不符：%1").arg(sidecar));
         plan.patches.append({sidecar, QCryptographicHash::hash(bytes, QCryptographicHash::Sha1).toHex()});
     }
     plan.replace(path, json);
@@ -69,9 +69,9 @@ void checkFilenames(Plan &plan) {
         const QFileInfo info(old);
         if (occupied(info)) {
             require(!plan.renaming() || life::safeName(target),
-                    QCoreApplication::translate("GameInstance", "改名后的版本文件名过长：") + target);
+                    QCoreApplication::translate("GameInstance", "改名后的版本文件名过长：%1").arg(target));
             const auto id = regularFileIdentity(info.filesystemFilePath());
-            require(id.has_value(), QCoreApplication::translate("GameInstance", "版本文件必须是普通文件：") + old);
+            require(id.has_value(), QCoreApplication::translate("GameInstance", "版本文件必须是普通文件：%1").arg(old));
             if (suffix == ".json.sha1")
                 (void)plan.read(old, 256);
             else if (!plan.stamps.contains(old))
@@ -81,7 +81,7 @@ void checkFilenames(Plan &plan) {
         }
         if (!plan.renaming()) continue;
         for (const auto &item : plan.game.entryList(allEntries)) {
-            require(folded(item) != folded(target), QCoreApplication::translate("GameInstance", "实例内已存在目标版本文件：") + target);
+            require(folded(item) != folded(target), QCoreApplication::translate("GameInstance", "实例内已存在目标版本文件：%1").arg(target));
         }
     }
 }
@@ -113,7 +113,7 @@ void Plan::prepareVersions() {
     for (const auto &item : versions.entryInfoList(allEntries, QDir::Name)) {
         checkpoint(cancel);
         if (item.absoluteFilePath() == game.absolutePath()) continue;
-        require(!link(item), QCoreApplication::translate("GameInstance", "版本目录含有链接，无法确定全部引用：") + item.fileName());
+        require(!link(item), QCoreApplication::translate("GameInstance", "版本目录中有链接，无法查明哪些版本依赖它：%1").arg(item.fileName()));
         if (!item.isDir()) continue;
         const QDir dir(item.absoluteFilePath());
         (void)directoryId(dir);
@@ -145,12 +145,12 @@ void Plan::prepareVersions() {
             if (ref.isEmpty()) continue;
             const auto key = folded(ref);
             require(!renaming() || key != newKey,
-                    QCoreApplication::translate("GameInstance", "新名称已被其他版本引用：") + client.display());
+                    QCoreApplication::translate("GameInstance", "新名称已被其他版本引用：%1").arg(client.display()));
             if (key == oldKey && !reused) {
-                require(ref == change.name, QCoreApplication::translate("GameInstance", "版本引用大小写不一致：") + client.display());
+                require(ref == change.name, QCoreApplication::translate("GameInstance", "版本引用大小写不一致：%1").arg(client.display()));
                 require(change.operation == Operation::Rename ||
                             (change.operation == Operation::Restore && !renaming()),
-                        QCoreApplication::translate("GameInstance", "存在版本引用，请先处理依赖它的入口：") + client.display());
+                        QCoreApplication::translate("GameInstance", "存在版本引用，请先处理依赖它的入口：%1").arg(client.display()));
             }
             children.insert(key, i);
         }
@@ -176,7 +176,7 @@ void Plan::prepareVersions() {
         if (!affectedClients.contains(i)) continue;
         const auto &other = clients.at(i);
         addAffected(other.game);
-        require(!other.managed, QCoreApplication::translate("GameInstance", "托管版本依赖此入口，不能改变引用：") + other.name);
+        require(!other.managed, QCoreApplication::translate("GameInstance", "托管版本依赖此入口，不能改变引用：%1").arg(other.name));
         if (!renaming()) continue;
         const bool refersToJar = other.jar == change.name && other.jar != other.name;
         if (other.parent == change.name || refersToJar) {

@@ -1,4 +1,5 @@
 #include "Gui/InstalledModsWidget.hpp"
+#include "GameInstance/LoaderDisplayName.hpp"
 #include "Gui/InstalledModsModel.hpp"
 #include "InstalledCards_p.hpp"
 #include "ModDependencyPreview_p.hpp"
@@ -54,10 +55,12 @@ QStringList localJars(const QMimeData *mime) {
 }
 
 bool confirm(QWidget *parent, const QString &title, const QString &text,
-             const QStringList &files) {
+             const QStringList &files, const QString &action = {}) {
   QMessageBox box(QMessageBox::Warning, title, {},
                   QMessageBox::Ok | QMessageBox::Cancel, parent);
   box.setTextFormat(Qt::PlainText);
+  box.button(QMessageBox::Ok)->setText(action.isEmpty() ? title : action);
+  box.button(QMessageBox::Cancel)->setText(InstalledModsWidget::tr("取消"));
   box.setText(text);
   box.setInformativeText(
       files.mid(0, 5).join('\n') +
@@ -80,12 +83,12 @@ InstalledModsWidget::InstalledModsWidget(QWidget *parent) : QWidget(parent) {
     b->setObjectName(name);
     return b;
   };
-  add = button(tr("添加本地…"), "importLocalMods");
+  add = button(tr("添加本地模组…"), "importLocalMods");
   download = button(tr("下载模组"), "downloadMods");
   updates = button(tr("检查更新…"), "checkModUpdates");
-  updates->setToolTip(tr("检查已启用的 Modrinth 或 CurseForge 模组，更新整合包或撤销上一次更新。"));
-  auto *open = button(tr("打开目录"), "openModsDirectory");
-  refresh = button(tr("刷新"), "refreshInstalledMods");
+  updates->setToolTip(tr("检查模组和整合包更新，或撤销上次更新"));
+  auto *open = button(tr("打开模组文件夹"), "openModsDirectory");
+  refresh = button(tr("刷新模组列表"), "refreshInstalledMods");
   download->setProperty("primary", true);
   InstalledCards::iconButton(open, LauncherIcon::Folder);
   InstalledCards::iconButton(refresh, LauncherIcon::Refresh);
@@ -102,7 +105,7 @@ InstalledModsWidget::InstalledModsWidget(QWidget *parent) : QWidget(parent) {
   search->setObjectName("installedModsSearch");
   search->setAccessibleName(tr("搜索已安装模组"));
   search->setClearButtonEnabled(true);
-  search->setPlaceholderText(tr("搜索名称、Mod ID 或文件名"));
+  search->setPlaceholderText(tr("搜索模组名称、模组 ID 或文件名"));
   search->setToolTip(search->placeholderText());
   filter = new QComboBox(this);
   filter->setObjectName("installedModsFilter");
@@ -157,9 +160,9 @@ InstalledModsWidget::InstalledModsWidget(QWidget *parent) : QWidget(parent) {
   actions->addWidget(selectedCount, 1);
   enable = button(tr("启用"), "enableMods");
   disable = button(tr("禁用"), "disableMods");
-  preview = button(tr("预览影响…"), "previewModDependencies");
-  preview->setToolTip(tr("预览按空格切换所选文件后的依赖变化，不修改文件。"));
-  details = button(tr("详情"), "showModDetails");
+  preview = button(tr("预览依赖变化…"), "previewModDependencies");
+  preview->setToolTip(tr("查看切换启用状态对其他模组的影响。已启用的将禁用，已禁用的将启用。预览不会修改文件。"));
+  details = button(tr("模组详情"), "showModDetails");
   remove = button(tr("卸载"), "uninstallMods");
   actions->setSpacing(5);
   for (auto *b : {preview, enable, disable, details, remove}) {
@@ -222,7 +225,7 @@ InstalledModsWidget::InstalledModsWidget(QWidget *parent) : QWidget(parent) {
   connect(add, &QPushButton::clicked, this, [this] {
     const auto current = generation;
     const auto files = QFileDialog::getOpenFileNames(
-        this, tr("添加本地模组"), {}, tr("Java 归档 (*.jar *.JAR)"));
+        this, tr("添加本地模组"), {}, tr("模组文件 (*.jar *.JAR)"));
     if (current == generation)
       importFiles(files);
   });
@@ -230,7 +233,7 @@ InstalledModsWidget::InstalledModsWidget(QWidget *parent) : QWidget(parent) {
     const auto mods = instanceModDirectory(instance, true);
     if (manager && !QDesktopServices::openUrl(QUrl::fromLocalFile(
                        (mods.exists() ? mods : instance).absolutePath())))
-      status->setText(tr("无法打开实例目录。"));
+      status->setText(tr("无法打开模组或实例文件夹。"));
   });
   connect(updates, &QPushButton::clicked, this, [this] {
     QStringList files;
@@ -341,7 +344,7 @@ void InstalledModsWidget::updateCounts() {
   empty->setText(
       busy    ? tr("正在读取模组…")
       : total ? tr("没有匹配的模组")
-              : tr("这个实例还没有模组\n可拖入本地 JAR，或点击“下载模组”"));
+              : tr("暂无模组，可拖入 JAR 文件"));
 }
 
 void InstalledModsWidget::updateActions() {
@@ -351,7 +354,7 @@ void InstalledModsWidget::updateActions() {
                         std::ranges::none_of(rows, [](const auto &item) {
                           return item.storage == ModStorage::Unknown;
                         });
-  counts->setVisible(rows.isEmpty());
+  counts->setVisible(rows.isEmpty() && model->rowCount() > 0);
   selectedCount->setVisible(!rows.isEmpty());
   selectedCount->setText(tr("已选 %1 项").arg(rows.size()));
   for (auto *button : {preview, enable, disable, details, remove})
@@ -390,7 +393,7 @@ void InstalledModsWidget::run(Action action, QList<InstalledModInfo> rows,
     QSet<QString> enabling;
     for (const auto &row : std::as_const(rows)) {
       if (row.storage == ModStorage::Unknown) {
-        status->setText(tr("文件身份无法确认，请刷新后重试。"));
+        status->setText(tr("无法确认所选文件是否与共享资源库共用。请刷新后重试。"));
         return;
       }
       files.append(row.absolutePath);
@@ -399,22 +402,22 @@ void InstalledModsWidget::run(Action action, QList<InstalledModInfo> rows,
           warnings.append(row.record.fileName + " · " + warning);
         for (const auto &id : row.record.modIds) {
           if (enabling.contains(id))
-            warnings.append(tr("所选文件包含重复 Mod ID %1").arg(id));
+            warnings.append(tr("所选文件含有相同的模组 ID（%1）").arg(id));
           enabling.insert(id);
         }
       }
     }
     if (!previewOnly && action == Action::Uninstall &&
         !confirm(this, tr("卸载模组"),
-                 tr("确定从当前实例卸载 %1 "
-                    "个文件？本地文件将被删除，共享文件只移除本实例的链接。"
-                    "检测到依赖影响时可再次取消。")
+                 tr("从当前实例卸载所选的 %1 个模组文件？本地文件会被删除，"
+                    "共享文件只会移除本实例的链接。若影响其他模组，确认前仍可取消。")
                      .arg(rows.size()),
                  files))
       return;
     if (!previewOnly && !warnings.isEmpty() &&
         !confirm(this, tr("检查模组兼容性"),
-                 tr("以下文件可能不兼容。仍要继续启用吗？"), warnings))
+                 tr("以下模组可能不兼容，仍要启用吗？"), warnings,
+                 action == Action::Toggle ? tr("仍然切换") : tr("仍然启用")))
       return;
   }
   if (current != generation || busy)
@@ -462,7 +465,7 @@ void InstalledModsWidget::checkDependencies(Action action,
         if (!previewOnly && audit->changes.isEmpty())
           return apply(action, rows, {}, audit);
 
-        status->setText(tr("请核对依赖影响。"));
+        status->setText(tr("请检查这些更改会影响哪些模组。"));
         dependencyPreview = ModDependencyPreview::create(this, *audit, action,
                                                          rows, previewOnly);
         connect(dependencyPreview, &QDialog::finished, this,
@@ -495,7 +498,7 @@ void InstalledModsWidget::apply(
     std::shared_ptr<const ModDependencyAudit::Report> audit) {
   const auto current = generation;
   status->setText(action == Action::Scan ? tr("正在扫描模组目录…")
-                                         : tr("正在更新模组…"));
+                                         : tr("正在处理所选模组…"));
 
   const bool disables = action == Action::Disable || action == Action::Uninstall ||
       (action == Action::Toggle && std::ranges::any_of(rows, [](const auto &row) {
@@ -538,7 +541,7 @@ void InstalledModsWidget::apply(
     updateCounts();
     updateActions();
     if (!result.errors.isEmpty()) {
-      status->setText(tr("已完成 %1 项 · %2 条错误 · %3")
+      status->setText(tr("已完成 %1 项，遇到 %2 个错误。首个错误：%3")
                           .arg(result.completed)
                           .arg(result.errors.size())
                           .arg(result.errors.first()));
@@ -546,9 +549,29 @@ void InstalledModsWidget::apply(
           result.errors.join('\n').toHtmlEscaped().replace('\n', "<br>"));
     } else {
       status->setToolTip({});
-      status->setText(action == Action::Scan
-                          ? tr("双击查看详情 · 空格切换状态 · Delete 卸载")
-                          : tr("已更新 %1 个模组文件。").arg(result.completed));
+      QString message;
+      switch (action) {
+      case Action::Scan:
+        if (model->rowCount())
+          message = tr("双击查看详情 · 空格切换启用状态 · Delete 卸载");
+        break;
+      case Action::Import:
+        message = tr("已导入 %1 个模组。").arg(result.completed);
+        break;
+      case Action::Enable:
+        message = tr("已启用 %1 个模组。").arg(result.completed);
+        break;
+      case Action::Disable:
+        message = tr("已禁用 %1 个模组。").arg(result.completed);
+        break;
+      case Action::Toggle:
+        message = tr("已切换 %1 个模组的启用状态。").arg(result.completed);
+        break;
+      case Action::Uninstall:
+        message = tr("已卸载 %1 个模组。").arg(result.completed);
+        break;
+      }
+      status->setText(message);
     }
     if (refreshPending) {
       refreshPending = false;
@@ -572,8 +595,7 @@ void InstalledModsWidget::importFiles(const QStringList &paths) {
     busy = false;
     updateActions();
     const auto text =
-        tr("将 %1 个 JAR "
-           "复制到当前实例并启用。模组会在游戏中执行代码，请只添加可信文件。")
+        tr("将向当前实例复制并启用 %1 个模组文件。模组可以在游戏中执行代码，请只添加可信文件。")
             .arg(paths.size());
     const bool accepted =
         isVisible() &&
@@ -629,7 +651,7 @@ void InstalledModsWidget::contextMenu(const QPoint &position) {
         button->click();
     });
   };
-  auto *previews = menu.addMenu(tr("预览影响"));
+  auto *previews = menu.addMenu(tr("预览依赖变化"));
   previews->setObjectName("modDependencyPreviewMenu");
   previews->setEnabled(preview->isEnabled());
   auto offerPreview = [&](Action action, const QString &text, bool available) {
@@ -642,7 +664,7 @@ void InstalledModsWidget::contextMenu(const QPoint &position) {
   offerPreview(Action::Disable, tr("禁用所选"), disable->isEnabled());
   offerPreview(Action::Uninstall, tr("卸载所选"), remove->isEnabled());
   offerPreview(Action::Enable, tr("启用所选"), enable->isEnabled());
-  offerPreview(Action::Toggle, tr("切换所选"), true);
+  offerPreview(Action::Toggle, tr("切换启用状态"), true);
   forward(enable);
   forward(disable);
   forward(updates);
@@ -655,7 +677,7 @@ void InstalledModsWidget::contextMenu(const QPoint &position) {
           QUrl::fromLocalFile(QFileInfo(path).absolutePath()));
     });
     auto *copyIds =
-        menu.addAction(tr("复制 Mod ID"), this, [ids = item.record.modIds] {
+        menu.addAction(tr("复制模组 ID"), this, [ids = item.record.modIds] {
           QApplication::clipboard()->setText(ids.join('\n'));
         });
     copyIds->setEnabled(!item.record.modIds.isEmpty());
@@ -691,14 +713,14 @@ void InstalledModsWidget::showDetails(const InstalledModInfo &item) {
   field(tr("文件"), rec.fileName);
   field(tr("状态"), rec.enabled ? tr("已启用") : tr("已禁用"));
   field(tr("版本"), rec.version);
-  field(tr("加载器"), rec.loader);
-  field(tr("Mod ID"), rec.modIds.join(", "));
+  field(tr("加载器"), zml::loaderDisplayName(rec.loader));
+  field(tr("模组 ID"), rec.modIds.join(", "));
   field(tr("来源"), InstalledModsModel::sourceLabel(rec));
   field(tr("项目 ID"), rec.projectId);
-  field(tr("发布 ID"), rec.releaseId);
+  field(tr("版本 ID"), rec.releaseId);
   field(tr("存储方式"), InstalledModsModel::storageLabel(item.storage));
   if (item.references)
-    field(tr("库外硬链接数"), QString::number(*item.references));
+    field(tr("共享资源库以外的硬链接数"), QString::number(*item.references));
   field(tr("文件大小"), QLocale().formattedDataSize(rec.fileSize));
   field(tr("路径"), QDir::toNativeSeparators(item.absolutePath));
   if (!item.warnings.isEmpty())
@@ -707,6 +729,7 @@ void InstalledModsWidget::showDetails(const InstalledModInfo &item) {
   text->setReadOnly(true);
   layout->addWidget(text);
   auto *buttons = new QDialogButtonBox(QDialogButtonBox::Close, &dialog);
+  buttons->button(QDialogButtonBox::Close)->setText(tr("关闭"));
   connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
   layout->addWidget(buttons);
   dialog.exec();

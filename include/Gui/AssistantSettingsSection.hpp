@@ -1,10 +1,12 @@
 #pragma once
 
 #include "Agent/ChatGptAuth.hpp"
+#include "Agent/ProviderOptions.hpp"
 #include "Gui/SettingsPage.hpp"
 #include <optional>
 
 class AppContext;
+class AssistantProviderFields;
 class QCheckBox;
 class QComboBox;
 class QFormLayout;
@@ -36,12 +38,24 @@ protected:
   void changeEvent(QEvent *event) override;
 
 private:
-  enum class Action { None, Save, Once, Clear, Test, Restore };
+  enum class Action {
+    None,
+    Save,
+    SaveAs,
+    Switch,
+    Remove,
+    Once,
+    Clear,
+    Test,
+    Restore
+  };
   // modelChanged 也包含只更换密钥的情况，无需把密钥复制到基线中。
   struct Baseline {
     quint64 revision = 0;
     int timeout = 60;
     bool stream = true, temporary = false, saved = false, missingKey = false;
+    zml::agent::ProviderOptions limits;
+    QUuid profile;
     bool operator==(const Baseline &) const = default;
   };
 
@@ -85,6 +99,10 @@ private:
   QWidget *fields = nullptr;
   QFormLayout *form = nullptr;
   QComboBox *protocol = nullptr, *modelBox = nullptr;
+  QComboBox *profiles = nullptr, *presets = nullptr;
+  QPushButton *saveAs = nullptr, *removeProfile = nullptr;
+  AssistantProviderFields *advanced = nullptr;
+  QUuid switchTo;
   QLineEdit *url = nullptr, *name = nullptr, *key = nullptr;
   QWidget *apiKeyRow = nullptr, *chatgptRow = nullptr;
   QPushButton *chatgptLogin = nullptr;

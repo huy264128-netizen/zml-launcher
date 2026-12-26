@@ -157,7 +157,7 @@ QString download(const QJsonObject &file, const QJsonObject &version, bool mod) 
 Result<PackExport::File> verify(const Artifact &local, const QJsonObject &dependencies,
                                 const QJsonObject &version, const QJsonObject &project) {
   if (version.isEmpty())
-    return std::unexpected(QCoreApplication::translate("InstallVersion", "Modrinth 未找到与文件摘要相同的公开版本。"));
+    return std::unexpected(QCoreApplication::translate("InstallVersion", "Modrinth 上没有找到校验值与此文件相同的公开版本。"));
   const auto projectId = version.value("project_id").toString();
   const auto release = version.value("id").toString();
   const auto number = version.value("version_number").toString();
@@ -217,9 +217,9 @@ Result<QList<PackExport::File>> resolve(const Snapshot &snapshot, PackExport::Lo
   for (const auto &local : snapshot.artifacts) {
     if (!local.known && lookup != PackExport::Lookup::IncludeUnknown)
       unresolved.append(
-          {local.path, QCoreApplication::translate("InstallVersion", "本地或来源未知。可选择额外核对摘要，或自行按许可安装。")});
+          {local.path, QCoreApplication::translate("InstallVersion", "此文件没有来源记录。可联网查找本地 JAR 和 ZIP 的来源，或按原项目许可手动安装。")});
     else if (lookup == PackExport::Lookup::Offline)
-      unresolved.append({local.path, QCoreApplication::translate("InstallVersion", "离线预览未核对 Modrinth 发布，请联网重新预览。")});
+      unresolved.append({local.path, QCoreApplication::translate("InstallVersion", "离线预览无法核对 Modrinth 版本，请选择联网核对后重新预览。")});
     else
       wanted[local.sha512].append(local);
   }
@@ -303,7 +303,7 @@ Result<QList<PackExport::File>> resolve(const Snapshot &snapshot, PackExport::Lo
       const auto release = id(dep.release) ? dep.release : QCoreApplication::translate("InstallVersion", "未指定");
       unresolved.append(
           {dep.path,
-           QCoreApplication::translate("InstallVersion", "必需前置未核实（项目 %1，发布 %2），请手动核对。").arg(display, release)});
+           QCoreApplication::translate("InstallVersion", "必需前置尚未核实（项目 ID %1，版本 ID %2），请手动核对。").arg(display, release)});
     }
   }
   return files;

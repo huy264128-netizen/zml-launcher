@@ -30,6 +30,8 @@ bool confirm(QWidget *parent, QString title, QString text) {
   question.setObjectName("automationConfirm");
   question.setOption(QMessageBox::Option::DontUseNativeDialog);
   question.setTextFormat(Qt::PlainText);
+  question.button(QMessageBox::Yes)->setText(title);
+  question.button(QMessageBox::No)->setText(InstanceAutomationDialog::tr("取消"));
   question.setDefaultButton(QMessageBox::No);
   return question.exec() == QMessageBox::Yes;
 }
@@ -52,7 +54,7 @@ QString stageName(Stage stage) {
   case Stage::WaitingForSync: return InstanceAutomationDialog::tr("正在等待同步…");
   case Stage::Checking: return InstanceAutomationDialog::tr("正在检查存储服务…");
   case Stage::Previewing: return InstanceAutomationDialog::tr("正在预览本机和云端差异…");
-  case Stage::Applying: return InstanceAutomationDialog::tr("正在同步，最终发布期间无法取消。");
+  case Stage::Applying: return InstanceAutomationDialog::tr("正在同步。保存最后的更改时无法取消。");
   }
   return {};
 }
@@ -71,12 +73,12 @@ InstanceAutomationDialog::InstanceAutomationDialog(InstanceAutomation &automatio
   tabs->setObjectName("automationTabs");
   layout->addWidget(tabs, 1);
   settings = new QWidget(tabs);
-  tabs->addTab(settings, tr("自动化策略"));
+  tabs->addTab(settings, tr("自动化设置"));
   auto *form = new QVBoxLayout(settings);
   form->setContentsMargins(14, 12, 14, 12);
   form->setSpacing(10);
 
-  auto *changes = new QGroupBox(tr("变更前保存配置版本"), settings);
+  auto *changes = new QGroupBox(tr("变更前保存配置修订版（不含存档）"), settings);
   auto *options = new QHBoxLayout(changes);
   auto check = [](QWidget *group, const QString &name, const QString &text) {
     auto *box = new QCheckBox(text, group);
@@ -89,23 +91,23 @@ InstanceAutomationDialog::InstanceAutomationDialog(InstanceAutomation &automatio
   for (auto *box : {beforeInstall, beforeUpdate, beforeDisable}) options->addWidget(box);
   form->addWidget(changes);
 
-  auto *full = new QGroupBox(tr("全量快照"), settings);
+  auto *full = new QGroupBox(tr("实例快照"), settings);
   auto *schedule = new QFormLayout(full);
-  onExit = check(full, "autoOnExit", tr("退出游戏后保存，包含存档和截图"));
+  onExit = check(full, "autoOnExit", tr("退出游戏后保存快照，包含存档和截图"));
   schedule->addRow(onExit);
   interval = new QSpinBox(full);
   interval->setObjectName("autoInterval");
   interval->setRange(0, 7 * 24 * 60);
   interval->setSuffix(tr(" 分钟"));
   interval->setSpecialValueText(tr("关闭", "off"));
-  schedule->addRow(tr("启动器运行期间，每隔"), interval);
+  schedule->addRow(tr("定时快照间隔"), interval);
   keep = new QSpinBox(full);
   keep->setObjectName("autoKeepFull");
   keep->setRange(0, 1000);
   keep->setSuffix(tr(" 份"));
-  keep->setSpecialValueText(tr("不限制"));
-  schedule->addRow(tr("建议保留的全量快照"), keep);
-  schedule->addRow(note(full, tr("运行中的实例会延后到退出时备份。内容相同时复用快照。保留数量仅用于回收建议，不自动删除。")));
+  keep->setSpecialValueText(tr("不提醒"));
+  schedule->addRow(tr("快照数量提醒上限"), keep);
+  schedule->addRow(note(full, tr("定时快照仅在启动器运行时生效，游戏中会推迟到退出后保存。超过提醒上限只会提示，不会自动删除旧快照。")));
   form->addWidget(full);
 
   auto *cloud = new QGroupBox(tr("游戏正常退出后同步"), settings);
@@ -117,7 +119,7 @@ InstanceAutomationDialog::InstanceAutomationDialog(InstanceAutomation &automatio
   sync->addItem(tr("只允许上传"), int(SyncMode::Upload));
   sync->addItem(tr("只允许下载"), int(SyncMode::Download));
   sync->addItem(tr("允许双向传输"), int(SyncMode::Both));
-  syncLayout->addRow(tr("允许的操作"), sync);
+  syncLayout->addRow(tr("自动同步方式"), sync);
   destination = note(cloud);
   destination->setObjectName("autoDestination");
   syncLayout->addRow(destination);
@@ -125,7 +127,7 @@ InstanceAutomationDialog::InstanceAutomationDialog(InstanceAutomation &automatio
   form->addStretch();
 
   auto *records = new QWidget(tabs);
-  tabs->addTab(records, tr("本次会话记录"));
+  tabs->addTab(records, tr("本次运行的任务记录"));
   auto *logLayout = new QVBoxLayout(records);
   history = new QTreeWidget(records);
   history->setObjectName("autoHistory");
@@ -136,7 +138,7 @@ InstanceAutomationDialog::InstanceAutomationDialog(InstanceAutomation &automatio
   history->header()->setSectionResizeMode(1, QHeaderView::ResizeToContents);
   history->setWordWrap(true);
   logLayout->addWidget(history);
-  logLayout->addWidget(note(records, tr("在“复制、备份与存档”中比较或恢复快照。重试会重新扫描文件，不会再次安装或更新模组。")));
+  logLayout->addWidget(note(records, tr("在「复制、备份与存档」中查看配置时间线或恢复快照。")));
 
   status = note(this);
   status->setObjectName("autoStatus");
@@ -153,7 +155,7 @@ InstanceAutomationDialog::InstanceAutomationDialog(InstanceAutomation &automatio
   retryButton = button("autoRetry", tr("重试任务"));
   cancelButton = button("autoCancelTask", tr("取消任务"));
   buttons->addStretch();
-  resetButton = button("autoReset", tr("重置…"));
+  resetButton = button("autoReset", tr("关闭并重置…"));
   saveButton = button("autoSave", tr("保存"));
   auto *close = button("autoClose", tr("关闭"));
   connect(close, &QPushButton::clicked, this, &QDialog::reject);
@@ -170,7 +172,7 @@ InstanceAutomationDialog::InstanceAutomationDialog(InstanceAutomation &automatio
   connect(cancelButton, &QPushButton::clicked, this, [this] {
     if (!service) return;
     const bool requested = service->cancel(service->activeJob(target.game));
-    status->setText(requested ? tr("已请求取消。已经提交的快照会保留。") : tr("任务正在发布或已经结束。"));
+    status->setText(requested ? tr("正在取消。已保存的快照会保留。") : tr("任务已完成或正在保存，无法取消。"));
   });
   connect(service, &InstanceAutomation::stageChanged, this, [this](QUuid, const QDir &game, Stage stage) {
     if (game != target.game) return;
@@ -203,9 +205,9 @@ void InstanceAutomationDialog::load() {
   if (!result) status->setText(result.error());
   else if (!service->activeJob(target.game).isNull()) status->setText(tr("任务进行中，关闭窗口不会停止任务。"));
   else if (policy.sync != SyncMode::Off && !service->hasApproval(target.game))
-    status->setText(tr("自动同步已暂停。请检查账号、目标和允许的方向，重新保存后生效。"));
+    status->setText(tr("自动同步已暂停。请核对存储账号、同步位置和方向，再保存自动化设置。"));
   else if (!reports.isEmpty()) status->setText(reports.first().message);
-  else status->setText(tr("策略只作用于此实例。关闭窗口会放弃未保存的设置。"));
+  else status->setText(tr("关闭窗口会放弃未保存的更改。"));
   refresh();
 }
 
@@ -220,7 +222,7 @@ void InstanceAutomationDialog::refresh() {
   cancelButton->setVisible(busy);
   const auto mode = SyncMode(sync->currentData().toInt());
   if (mode == SyncMode::Off)
-    destination->setText(tr("请先在“云同步”中选择账号和同步范围。冲突、覆盖和模组信任均需手动确认。"));
+    destination->setText(tr("要启用自动同步，请先在「云同步」中选择账号和同步内容。"));
   else {
     const auto current = service->approval(target.game, mode);
     destination->setText(current ? current->description.section('\n', 1) : current.error());
@@ -231,7 +233,7 @@ void InstanceAutomationDialog::refresh() {
   history->clear();
   for (const auto &report : service->history(target.game)) {
     const auto snapshot = report.snapshot.path.isEmpty() ? QString{} :
-        (report.snapshot.reused ? tr("已复用快照 · ") : tr("已保存快照 · "));
+        (report.snapshot.reused ? tr("内容未变，沿用快照 · ") : tr("已保存快照 · "));
     auto *row = new QTreeWidgetItem(history, {report.finishedAt.toLocalTime().toString("HH:mm:ss"),
                                             triggerName(report.trigger), snapshot + report.message});
     row->setToolTip(2, report.snapshot.path.toHtmlEscaped());
@@ -247,9 +249,9 @@ void InstanceAutomationDialog::save() {
     const auto current = service->approval(target.game, policy.sync);
     if (!current) return status->setText(current.error());
     const auto warning = policy.sync == SyncMode::Preview
-        ? tr("退出后会连接该位置读取差异，不传输实例内容。")
-        : tr("退出后允许自动传输新增内容。存档可能含玩家资料和数据包。遇到冲突、覆盖或不受信任的模组将停止。");
-    if (!confirm(this, tr("确认退出后的操作"), current->description + "\n\n" + warning + tr("\n保存此策略吗？"))) return;
+        ? tr("游戏正常退出后会比较本机和云端的文件，不会上传或下载实例内容。")
+        : tr("游戏正常退出后会按所选方向自动传输新增内容。存档可能包含玩家资料和数据包。遇到文件冲突、需要覆盖文件或发现不受信任的模组时，自动同步会停止。");
+    if (!confirm(this, tr("保存自动同步设置"), current->description + "\n\n" + warning + tr("\n确认保存这些设置吗？"))) return;
     approved = *current;
   }
   if (!service) return;
@@ -271,18 +273,18 @@ void InstanceAutomationDialog::review() {
     refresh();
     const auto requested = dialog->requestedVersion();
     if (result == QDialog::Accepted && requested) {
-      status->setText(tr("请在基本设置中核对版本清单。尚未保存或安装。"));
+      status->setText(tr("请在「基本设置」中核对游戏版本和加载器。尚未保存或安装。"));
       emit versionRequested(*requested);
       return;
     }
-    status->setText(tr("如果账号或范围有变化，请重新核对并保存策略。"));
+    status->setText(tr("更改同步账号或内容后，请重新保存自动化设置。"));
   });
   dialog->open();
 }
 
 void InstanceAutomationDialog::reset() {
-  if (!service || !confirm(this, tr("重置此实例的策略"),
-      tr("关闭全部自动化并重置策略文件？已保存的快照和云同步绑定会保留。"))) return;
+  if (!service || !confirm(this, tr("关闭并重置自动化"),
+      tr("关闭所有自动任务并恢复默认设置？已保存的快照和云同步关联会保留。"))) return;
   if (!service) return;
   const auto saved = service->savePolicy(target.game, {});
   if (!saved) return status->setText(saved.error());

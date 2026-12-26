@@ -1,6 +1,8 @@
-# JNI 独立宿主启动
+# ZML Host（宿主启动）
 
-启动器的 `launchMode = "jni"` 通过 `JniProcessGameRunner` 每次运行同一可执行文件
+在「启动设置 → 运行方式」选择 **ZML Host** 后，启动器会为每次游戏启动创建独立的宿主进程。默认通过 JNI 加载 JVM。启用 [GraalVM Native Image](NativeImage.md) 后，宿主也可以直接加载已编译的原生共享库。
+
+在 JVM 模式下，启动器使用 `launchMode = "jni"`，通过 `JniProcessGameRunner` 每次运行同一可执行文件
 `zml --jni-worker`，工作目录为实例目录。宿主只初始化 QCoreApplication 和 JniRuntime，
 不创建主窗口，不读取账号配置，也不调用 java 可执行程序。每个宿主只创建一次 JVM。
 关闭游戏后可直接再次启动。首页可同时管理[多个实例的运行会话](next-wave/04-run-sessions.md)，每个实例一次只运行一个会话。
@@ -36,9 +38,9 @@ GUI 进程与 JVM 分离，宿主崩溃时启动器可以继续运行。Windows 
 
 ## JVM 监控与按需线程快照
 
-JNI 独立宿主在创建 JVM 后通过 GetEnv 获取 JVMTI 1.2。无需额外 agent。
+ZML Host 在创建 JVM 后通过 GetEnv 获取 JVMTI 1.2。无需额外 agent。
 采集由独立 Java 守护线程执行，Qt 线程只传递请求和结果。普通外部 Java 进程及
-直接使用的 JniGameRunner 不启用这套监控。JniProcessGameRunner 和 JNI 模式下的
+直接使用的 JniGameRunner 不启用这套监控。JniProcessGameRunner 和 ZML Host 模式下的
 OfflineLaunchController 均提供以下接口。
 
 - `metricsUpdated(const QJsonObject &)` 返回 Java Management API 读数。时间单位为毫秒，
@@ -148,7 +150,7 @@ Runner 析构同样只提出停止请求，不阻塞 GUI；工作线程仅使用
 [Runtime 的 JVM 终止说明](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/Runtime.html)。
 Linux Minecraft 26.3 已通过内嵌 JVM 完成音频/纹理初始化，并通过关闭游戏窗口正常返回退出码 0，宿主测试进程继续运行。
 该客户端此次关闭没有调用退出保护；显式 exit/halt 的保护由独立 Java 测试覆盖。
-2026-12-25 在 Linux 上用[已保存的微软账号](OfflineLaunch.md#真实账号验证)和 Java 26 通过 JNI 独立宿主进入原版 26.3 单人世界，验证了键鼠操作、JVM 指标、线程快照、保存与正常退出。使用的是虚拟桌面和软件渲染，Optimus 及 Windows 实机行为仍待验证。
+2026-12-25 在 Linux 上用[已保存的微软账号](OfflineLaunch.md#真实账号验证)和 Java 26 通过 ZML Host 进入原版 26.3 单人世界，验证了键鼠操作、JVM 指标、线程快照、保存与正常退出。使用的是虚拟桌面和软件渲染，Optimus 及 Windows 实机行为仍待验证。
 
 ## Windows 独显偏好
 
@@ -157,7 +159,7 @@ Windows 启动器通过 `src/Main/win/GpuPreference.cpp` 在主 EXE 中导出
 该文件由现有 CMake Windows 平台源码规则直接编入可执行文件，使用 C 链接和
 `__declspec(dllexport)` 保留未修饰的导出名称，无须运行时调用初始化函数。
 
-JNI 模式的游戏使用宿主进程的显卡选择策略；独立 Java 进程模式
+ZML Host 模式的游戏使用宿主进程的显卡选择策略；独立 Java 进程模式
 仍由 `java.exe` / `javaw.exe` 自身的策略决定，不会继承启动器的导出表。
 这是显卡偏好请求，驱动中优先级更高的策略可以覆盖它，最终效果需在 Windows Optimus 设备上验证。
 参见 [NVIDIA Optimus 渲染策略](https://developer.download.nvidia.com/devzone/devcenter/gamegraphics/files/OptimusRenderingPolicies.pdf)。

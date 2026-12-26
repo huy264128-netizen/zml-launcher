@@ -2,6 +2,7 @@
 #include "../modupdates/Fixture.hpp"
 #include "Agent/InstanceTools.hpp"
 #include "Gui/ChatPage.hpp"
+#include "Gui/AssistantTranscript.hpp"
 #include "Server.hpp"
 #include <QCheckBox>
 #include <QComboBox>
@@ -87,7 +88,7 @@ struct Chat {
   QComboBox *picker = page.findChild<QComboBox *>("chatInstance");
   QComboBox *approvalMode = page.findChild<QComboBox *>("approvalMode");
   QPlainTextEdit *input = page.findChild<QPlainTextEdit *>();
-  QTextEdit *messages = page.findChild<QTextEdit *>();
+  AssistantTranscript *messages = page.findChild<AssistantTranscript *>();
   QPushButton *send = page.findChild<QPushButton *>("send");
   bool start(const QList<InstanceTarget> &targets,
              std::function<QString()> preferred = {}) {
@@ -894,7 +895,7 @@ private slots:
     bool fail = false;
     auto target = named(game);
     target.changeInstance = [&](const QJsonObject &, auto) {
-      return ToolReview{"保存配置版本", "保存前核对实例", "确认保存",
+      return ToolReview{"创建配置修订版", "保存前核对实例", "确认保存",
                         [&](QObject *, std::stop_token, ToolCompletion done) {
                           ++backups;
                           done({{"status", fail ? "failed" : "applied"},
@@ -1098,7 +1099,7 @@ private slots:
       const auto action = args["action"].toString();
       const bool start = action == "start";
       return ToolReview{
-          start ? "启动当前实例" : "创建全量快照",
+          start ? "启动当前实例" : "创建实例快照",
           "仅本机显示的计划 · " + game.absolutePath(),
           start ? "确认启动" : "确认快照",
           [&, action, start](QObject *, std::stop_token, ToolCompletion done) {
@@ -1154,7 +1155,7 @@ private slots:
         QJsonDocument(chat.server.requests.last()["tools"].toArray()).toJson();
     QCOMPARE(monitor, base);
     chat.setAutoApproveAll(false);
-    chat.ask({backup, answer}, "保留一个全量快照");
+    chat.ask({backup, answer}, "保留一个实例快照");
     QTRY_VERIFY(chat.review());
     QCOMPARE(changes, 0);
     QTest::keyClick(chat.input, Qt::Key_Escape);
@@ -1166,9 +1167,9 @@ private slots:
     QTRY_VERIFY(chat.messages->toPlainText().endsWith("finished"));
     QCOMPARE(changes, 1);
     auto *receipt = chat.page.findChild<QLabel *>("instanceActionResult");
-    QVERIFY(receipt->text().contains("全量快照"));
+    QVERIFY(receipt->text().contains("实例快照"));
     chat.setAutoApproveAll(false);
-    chat.ask({launch, answer}, "用 JNI 启动游戏");
+    chat.ask({launch, answer}, "用 ZML Host 启动游戏");
     QTRY_VERIFY(chat.review());
     chat.decide(true);
     QTRY_VERIFY(chat.messages->toPlainText().endsWith("finished"));

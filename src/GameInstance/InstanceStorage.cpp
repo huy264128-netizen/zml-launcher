@@ -21,13 +21,13 @@ bool sameSpec(VersionSpec a, VersionSpec b) {
 std::expected<QJsonObject, QString> readObject(const QString &path) {
     if (!QFileInfo::exists(path)) return QJsonObject{};
     QFile file(path);
-    if (!file.open(QIODevice::ReadOnly) || file.size() > 1024 * 1024) return std::unexpected(QStringLiteral("Cannot read instance config: %1").arg(path));
+    if (!file.open(QIODevice::ReadOnly) || file.size() > 1024 * 1024) return std::unexpected(QCoreApplication::translate("GameInstance", "无法读取实例配置，或文件超过 1 MiB：%1").arg(path));
     const auto doc = QJsonDocument::fromJson(file.readAll());
-    if (!doc.isObject()) return std::unexpected(QStringLiteral("Invalid instance config: %1").arg(path));
+    if (!doc.isObject()) return std::unexpected(QCoreApplication::translate("GameInstance", "实例配置文件格式无效：%1").arg(path));
     return doc.object();
 }
 std::expected<void, QString> save(const QString &path, const QJsonObject &json) {
-    if (!QDir().mkpath(QFileInfo(path).absolutePath())) return std::unexpected(QStringLiteral("Cannot create instance directory."));
+    if (!QDir().mkpath(QFileInfo(path).absolutePath())) return std::unexpected(QCoreApplication::translate("GameInstance", "无法创建实例目录，请检查目录写入权限。"));
     QSaveFile file(path);
     const auto bytes = QJsonDocument(json).toJson();
     if (!file.open(QIODevice::WriteOnly) || file.write(bytes) != bytes.size() || !file.commit()) return std::unexpected(file.errorString());
@@ -39,20 +39,20 @@ std::expected<void, QString> DotMinecraft::storeInstance(const QString &name, co
                                                        bool asVersion, const Version &dependency, bool create, const QString &stagedGame,
                                                        const QJsonObject &packManifest, InstanceModLock::Ptr held) {
     if (asVersion && !create)
-        return std::unexpected(QStringLiteral("Installed version instances cannot change Minecraft or loader versions."));
-    if (!nameValid(name) || required.minecraftVersion.isEmpty()) return std::unexpected(QStringLiteral("Invalid instance name or Minecraft version."));
+        return std::unexpected(QCoreApplication::translate("GameInstance", "版本绑定实例无法更换 Minecraft 版本或加载器。"));
+    if (!nameValid(name) || required.minecraftVersion.isEmpty()) return std::unexpected(QCoreApplication::translate("GameInstance", "请填写有效的实例名称并选择 Minecraft 版本。"));
     if (!dependency.canUseForIndependentInstance() || !sameSpec(required, dependency.spec))
-        return std::unexpected(QStringLiteral("A matching managed version is required."));
+        return std::unexpected(QCoreApplication::translate("GameInstance", "找不到匹配的托管版本，请检查 Minecraft 版本和加载器。"));
     InstanceWriteLocks locks;
     if (!locks.acquire(dotMinecraftDirectory) || !locks.acquire(dotMinecraftDirectory, "install.lock"))
         return std::unexpected(QCoreApplication::translate("GameInstance", "游戏目录正在安装、移动或回收，请稍后重试。"));
     const QDir versions(dotMinecraftDirectory.filePath("versions"));
     if (QFileInfo(versions.path()).isSymLink() || QFileInfo(versions.path()).isJunction() ||
         QFileInfo(dependency.directory.path()).isSymLink() || QFileInfo(dependency.directory.path()).isJunction())
-        return std::unexpected(QStringLiteral("Managed dependency path contains a link."));
+        return std::unexpected(QCoreApplication::translate("GameInstance", "托管版本的目录路径中包含链接，无法保存实例。"));
     if (QFileInfo(dependency.directory.absolutePath()).canonicalFilePath() !=
         QFileInfo(versions.filePath(dependency.directory.dirName())).canonicalFilePath())
-        return std::unexpected(QStringLiteral("Managed version belongs to a different Minecraft directory."));
+        return std::unexpected(QCoreApplication::translate("GameInstance", "此托管版本属于另一个游戏目录。"));
     // 依赖可能已在表单打开后被替换或安全回收。取得安装锁后重读磁盘而非只信任页面缓存。
     Version current(appContext.get());
     current.directory = dependency.directory;
@@ -60,19 +60,19 @@ std::expected<void, QString> DotMinecraft::storeInstance(const QString &name, co
         return std::unexpected(QCoreApplication::translate("GameInstance", "托管版本已变化，请重新加载后再保存。"));
     auto tree = *this;
     if (auto loaded = tree.readInstanceNodes(); !loaded) return loaded;
-    if (tree.instanceFolderNames().contains(name)) return std::unexpected(QStringLiteral("Name conflicts with a collection."));
+    if (tree.instanceFolderNames().contains(name)) return std::unexpected(QCoreApplication::translate("GameInstance", "此名称已被分组使用，请换一个名称。"));
     const Instance *existing = nullptr;
     for (const auto &instance : std::as_const(instances)) if (instance.name() == name) existing = &instance;
-    if (create && existing) return std::unexpected(QStringLiteral("Instance already exists."));
-    if (!create && (!existing || existing->versionAsInstance != asVersion)) return std::unexpected(QStringLiteral("Instance no longer exists or its type changed."));
+    if (create && existing) return std::unexpected(QCoreApplication::translate("GameInstance", "已有同名实例，请换一个名称。"));
+    if (!create && (!existing || existing->versionAsInstance != asVersion)) return std::unexpected(QCoreApplication::translate("GameInstance", "实例已被移除或类型已变更，请重新加载游戏目录。"));
     const QDir target(dotMinecraftDirectory.filePath((asVersion ? "versions/" : "instances/") + name));
     const QFileInfo other(dotMinecraftDirectory.filePath((asVersion ? "instances/" : "versions/") + name));
     if (create && (QFileInfo::exists(target.path()) || other.exists() || other.isSymLink() || other.isJunction()))
-        return std::unexpected(QStringLiteral("Target directory already exists."));
+        return std::unexpected(QCoreApplication::translate("GameInstance", "目标目录已存在，请换一个名称。"));
     // 不沿用户创建的链接发布实例配置。
     const QStringList paths{dotMinecraftDirectory.filePath(asVersion ? "versions" : "instances"), target.path(), target.filePath("zml")};
     for (const auto &path : paths)
-        if (QFileInfo(path).isSymLink() || QFileInfo(path).isJunction()) return std::unexpected(QStringLiteral("Instance path contains a link."));
+        if (QFileInfo(path).isSymLink() || QFileInfo(path).isJunction()) return std::unexpected(QCoreApplication::translate("GameInstance", "实例路径中包含链接，无法安全保存。"));
     if (!create) {
         const QFileInfo config(target.filePath("zml/config.json"));
         if (existing->directory.absolutePath() != target.absolutePath() || !config.isFile() ||
@@ -97,7 +97,7 @@ std::expected<void, QString> DotMinecraft::storeInstance(const QString &name, co
                       QFileInfo(stage.dir().absolutePath()).isSymLink() || QFileInfo(stage.dir().absolutePath()).isJunction() ||
                       QFileInfo(QDir(stagedGame).filePath("zml")).isSymLink() ||
                       QFileInfo::exists(QDir(stagedGame).filePath("zml"))))
-        return std::unexpected(QStringLiteral("Invalid staging directory or conflicting version name."));
+        return std::unexpected(QCoreApplication::translate("GameInstance", "安装临时目录不可用，或已有同名版本。请检查目录和版本名称。"));
     // 新建时所有文件写入临时子目录，发布前失败不会留下半个实例。
     std::unique_ptr<QTemporaryDir> workspace;
     if (create && !importing) {
@@ -132,7 +132,7 @@ std::expected<void, QString> DotMinecraft::storeInstance(const QString &name, co
     }
     if (create && (!dotMinecraftDirectory.mkpath(asVersion ? "versions" : "instances") ||
                    !QDir().rename(output.absolutePath(), target.absolutePath())))
-        return std::unexpected(QCoreApplication::translate("GameInstance", "无法发布实例，请检查目录权限及名称冲突。"));
+        return std::unexpected(QCoreApplication::translate("GameInstance", "无法保存新实例。请检查目录写入权限和实例名称是否重复。"));
     appContext.get().initializeInstances(*this);
     return {};
 }

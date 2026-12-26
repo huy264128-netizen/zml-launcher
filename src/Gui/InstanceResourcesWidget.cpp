@@ -24,12 +24,12 @@ InstanceResourcesWidget::InstanceResourcesWidget(ResourceKind kind, QWidget *par
       table(new QTableWidget(this)),
       icons(new InstalledIconLoader(table->model())),
       empty(new QLabel(table->viewport())), hint(new QLabel(this)),
-      status(new QLabel(this)), add(new QPushButton(tr("导入 ZIP…"), this)),
+      status(new QLabel(this)), add(new QPushButton(tr("导入本地 ZIP…"), this)),
       download(new QPushButton(tr("下载资源"), this)),
       toggle(new QPushButton(tr("禁用"), this)),
       remove(new QPushButton(tr("卸载"), this)),
-      open(new QPushButton(tr("打开目录"), this)),
-      reload(new QPushButton(tr("刷新"), this)) {
+      open(new QPushButton(tr("打开所在文件夹"), this)),
+      reload(new QPushButton(tr("刷新资源列表"), this)) {
   setObjectName("instanceResources");
   auto *layout = new QVBoxLayout(this);
   layout->setSpacing(8);
@@ -44,9 +44,9 @@ InstanceResourcesWidget::InstanceResourcesWidget(ResourceKind kind, QWidget *par
   toolbar->addWidget(download);
   toolbar->addWidget(add);
   if (kind == ResourceKind::World) {
-    backup = new QPushButton(tr("备份"), this);
+    backup = new QPushButton(tr("备份存档"), this);
     backup->setObjectName("instanceResourceBackup");
-    backup->setToolTip(tr("将选中的存档复制为带时间的禁用副本，保留原存档。"));
+    backup->setToolTip(tr("复制所选存档并在副本名中加上时间。原存档不变，副本默认禁用。"));
     toolbar->addWidget(backup);
     connect(backup, &QPushButton::clicked, this, [this] {
       const auto *row = selected();
@@ -55,7 +55,7 @@ InstanceResourcesWidget::InstanceResourcesWidget(ResourceKind kind, QWidget *par
       run([record = *row](const InstanceResources &manager) {
         return zml::lifecycle::backupDisabledWorld(manager.instance(), record.name,
                                                    record.enabled, *record.identity)
-            .transform([](const QString &name) { return tr("已创建禁用副本「%1」。").arg(name); });
+            .transform([](const QString &name) { return tr("已创建备份「%1」。启用后即可在游戏中打开副本。").arg(name); });
       });
     });
   }
@@ -117,7 +117,7 @@ InstanceResourcesWidget::InstanceResourcesWidget(ResourceKind kind, QWidget *par
         if (!item.directory)
           summary << QLocale().formattedDataSize(item.size);
         return InstalledCards::Content{
-            image, item.cacheOnly() ? tr("仅缓存") : QString{},
+            image, item.cacheOnly() ? tr("仅剩安装包") : QString{},
             summary.join(QStringLiteral("  ·  ")), kind};
       },
       [this](const QModelIndex &state) {
@@ -216,6 +216,8 @@ InstanceResourcesWidget::InstanceResourcesWidget(ResourceKind kind, QWidget *par
     QMessageBox box(QMessageBox::Warning, tr("确认移除"), text,
                     QMessageBox::Yes | QMessageBox::Cancel, this);
     box.setTextFormat(Qt::PlainText);
+    box.button(QMessageBox::Yes)->setText(map ? tr("移除缓存") : tr("移除资源"));
+    box.button(QMessageBox::Cancel)->setText(tr("取消"));
     box.setDefaultButton(QMessageBox::Cancel);
     if (box.exec() != QMessageBox::Yes)
       return;
@@ -233,7 +235,7 @@ void InstanceResourcesWidget::toggleResource(const InstalledResource &item) {
     return;
   run([item](const InstanceResources &manager) {
     return manager.change(item, InstanceResources::Action::Toggle).transform([&] {
-      return item.enabled ? tr("已移至禁用目录。") : tr("已恢复到游戏目录。");
+      return item.enabled ? tr("已禁用。文件已保留，游戏不会加载它。") : tr("已启用。文件已放回游戏目录。");
     });
   });
 }
@@ -300,19 +302,19 @@ void InstanceResourcesWidget::refresh(bool reloadWorlds) {
     worldPicker->setCurrentIndex(worldPicker->findText(prior));
   }
   if (kind == ResourceKind::World)
-    hint->setText(tr("备份会创建带时间的禁用副本，启用后可在游戏中打开。移除缓存只删除原始 ZIP。"));
+    hint->setText(tr("禁用的存档不会显示在游戏中。备份会创建一个默认禁用的副本，启用副本后即可在游戏中打开。"));
   else if (data)
     hint->setText(tr(
-        "数据包仅应用于选定存档。请仅导入可信内容，并在启动游戏前完成修改。"));
+        "数据包只对所选存档生效。请仅导入可信内容。"));
   else
     hint->setText(tr(
-        "启用表示文件在游戏目录中，仍需在游戏里选择。共享 ZIP 请勿原地编辑。"));
+        "启用后还需在游戏内选择。共享 ZIP 可能被多个实例使用，请勿直接编辑。"));
   if (data && worldPicker->currentIndex() < 0) {
     rows.clear();
     showRows();
     status->setText(worldPicker->count()
                         ? tr("请选择一个存档。")
-                        : tr("未发现存档，请先创建世界或导入地图。"));
+                        : tr("未找到存档。请先在游戏中创建世界，或在「地图」中导入存档。"));
     return;
   }
   run();
@@ -370,9 +372,12 @@ void InstanceResourcesWidget::run(Change change) {
     }
     rows = std::move(result.items);
     showRows();
-    status->setText(result.error.isEmpty()
-                        ? result.success + tr("共 %1 项。").arg(rows.size())
-                        : result.error);
+    if (!result.error.isEmpty())
+      status->setText(result.error);
+    else if (!result.success.isEmpty())
+      status->setText(result.success);
+    else
+      status->setText(rows.isEmpty() ? QString{} : tr("共 %1 项。").arg(rows.size()));
   });
 }
 
@@ -391,7 +396,7 @@ void InstanceResourcesWidget::showRows(bool refreshIcons) {
     name->setData(Qt::UserRole, i);
     name->setToolTip(QDir::toNativeSeparators(item.path).toHtmlEscaped());
     table->setItem(row, 0, name);
-    auto *state = new QTableWidgetItem(item.cacheOnly() ? tr("仅缓存")
+    auto *state = new QTableWidgetItem(item.cacheOnly() ? tr("仅剩安装包")
                                        : item.enabled   ? tr("启用")
                                                         : tr("禁用"));
     if (item.cacheOnly())
@@ -401,10 +406,10 @@ void InstanceResourcesWidget::showRows(bool refreshIcons) {
     table->setItem(row, 1, state);
     const QString storage = item.cacheOnly() ? tr("地图 ZIP")
                             : !item.archive.isEmpty()
-                                ? tr("独立世界 · 有安装包")
+                                ? tr("独立世界 · 已缓存安装包")
                             : item.directory              ? tr("文件夹")
                             : item.libraryEntry.isEmpty() ? tr("本地 ZIP")
-                                                          : tr("共享 ZIP");
+                                                          : tr("共享资源库中的 ZIP");
     name->setData(Qt::AccessibleTextRole,
                   QStringList{item.name, state->text(), storage}.join(", "));
     table->setItem(row, 2, new QTableWidgetItem(storage));
@@ -419,7 +424,8 @@ void InstanceResourcesWidget::updateActions() {
   const bool available = ready && (kind != ResourceKind::DataPack ||
                                    worldPicker->currentIndex() >= 0);
   empty->setVisible(table->rowCount() == 0 && available);
-  empty->setText(rows.isEmpty() ? tr("暂无资源，可下载资源或导入 ZIP。")
+  hint->setVisible(available && (kind == ResourceKind::DataPack || table->rowCount() > 0));
+  empty->setText(rows.isEmpty() ? tr("暂无资源，可下载或导入本地 ZIP")
                                 : tr("没有匹配的资源"));
   toggle->setVisible(row && !row->cacheOnly());
   remove->setVisible(row && (!row->directory || !row->archive.isEmpty()));

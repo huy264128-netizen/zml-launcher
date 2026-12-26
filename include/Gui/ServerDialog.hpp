@@ -32,6 +32,7 @@ private:
     void stopQuery();
     ServerBookmarks bookmarks;
     QLabel *hint;
+    QLabel *emptyBookmarks;
     QListWidget *list;
     QLineEdit *name;
     QLineEdit *address;

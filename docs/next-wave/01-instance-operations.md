@@ -6,8 +6,8 @@
 
 实例和回收站编号均为 32 位小写十六进制 UUID，排除全零。实测 Qt 6.12.1 的 `QUuid::fromString(id)` 不能直接读取 `QUuid::Id128` 生成的无连字符文本。该格式同时适用于 `entry.json` 的 `id`、`instanceId` 和 `game/zml/instance-id.json` 的 `id`。有效记录示例见测试 `trashAndRestore`。
 
-- 回收站位于 `<游戏根>/zml/instance-trash/<条目 UUID>/`。每个条目有 `entry.json`、完整实例目录 `game/` 和可选的快照历史目录 `history/`。`entry.json` 记录 `name`、`versionAsInstance`、`instanceId` 等，普通版本入口仍为 `game/<name>.json`。
-- [存储审计](02-storage-management.md)将上述目录内的实例、历史清单和共享硬链接计入引用。遇到回收站记录损坏或 `zml/.instance-operation-*` 未完成事务时禁止清理。实例回收不触碰 `zml/snapshots/objects`、`.modlib`、托管依赖、共享库和资源。
+- 回收站位于 `<游戏根>/zml/instance-trash/<条目 UUID>/`。每个条目有 `entry.json`、完整实例目录 `game/` 和可选的快照历史目录 `history/`。`entry.json` 记录 `name`、`versionAsInstance`、`instanceId` 等，版本绑定实例的入口仍为 `game/<name>.json`。
+- [存储审计](02-storage-management.md)将上述目录内的实例、历史清单和共享硬链接计入引用。遇到回收站记录损坏或 `zml/.instance-operation-*` 未完成事务时禁止清理。实例回收不触碰 `zml/snapshots/objects`、共享资源库 `.modlib`、托管版本和游戏资源。
 - 根级互斥使用现有 `zml/.instance-create.lock`、`zml/install.lock`。同实例复用 `InstanceModLock` 和 `zml/.lifecycle-<实例相对路径的 SHA-256>.lock`。跨进程运行者也应持有对应游戏目录的锁。写入期间均采用非阻塞申请并禁用按时间抢锁。
 - 树发出 `InstanceTreeWidget::instancesChanged(const QString &root)`，接收者刷新整个页面的实例列表和选择。仅刷新树会让首页下拉框下标失配。
 
@@ -25,11 +25,11 @@
 
 ### 版本与快照
 
-- 根据 `zml/version.json` 的 `managed` 判断托管状态，不从名称前缀推断。普通版本迁移同名 JSON、JAR 和已有 SHA-1 附件。JSON 中与目录同名的 `id` 及指向自身的 `jar` 跟随改名。校验并重算 JSON 的已有附加摘要，JAR 内容不改写。
+- 根据 `zml/version.json` 的 `managed` 判断托管状态，不从名称前缀推断。版本绑定实例迁移同名 JSON、JAR 和已有 SHA-1 附件。JSON 中与目录同名的 `id` 及指向自身的 `jar` 跟随改名。校验并重算 JSON 的已有附加摘要，JAR 内容不改写。
 - 在活跃目录和回收站中查找 `inheritsFrom`、`jar`，改名时同步直接引用，间接依赖也申请锁。托管入口依赖该版本时阻止修改。仍有引用时阻止移入回收站或永久删除。若旧名已被另一个活跃版本使用，恢复到其他名字时不会重绑它的引用。裸版本改名引起基础版本标识变化时，将原 Minecraft 版本要求保存在缺省元数据中。
-- 既有快照索引位置为 `zml/snapshots/<SHA-256(实例相对路径 UTF-8)>`。改名时搬移索引，迁移 V1 世界快照的名称、V2 清单的 `instance`、配置版本 `parent` 和由清单摘要命名的目录。每个原清单的标识、摘要、序号和父指向都要通过检查。历史内容对象、配置增量和 `stateHash` 不改写。若新名称已有游离历史或冲突版本文件则停止。
+- 既有快照索引位置为 `zml/snapshots/<SHA-256(实例相对路径 UTF-8)>`。改名时搬移索引，迁移 V1 世界快照的名称、V2 清单的 `instance`、配置修订版 `parent` 和由清单摘要命名的目录。每个原清单的标识、摘要、序号和父指向都要通过检查。历史内容对象、配置增量和 `stateHash` 不改写。若新名称已有游离历史或冲突版本文件则停止。
 - 移入回收站时将历史放入同一条目的 `history/`，原名随后可以分配给不同的实例。重新打开快照界面或恢复前，必须重新调用 `zml::lifecycle::snapshots(game)` 和 `configurationVersions(game)`，不要复用改名前的清单路径或恢复预览。此次迁移由新增模块完成，无需改动既有对象写入器。
-- 旧版全量快照可能把版本的 `.json.sha1`、`.jar.sha1` 附件作为普通文件收录。改名时将新附件路径加入快照清单的 `protected`，保护改名后当前附件。恢复旧快照仍可能还原旧文件名下的原始附件。若历史中已存在拟用名称的版本文件或校验附件，需换用其他名称。
+- 旧版实例快照可能把版本的 `.json.sha1`、`.jar.sha1` 附件作为普通文件收录。改名时将新附件路径加入快照清单的 `protected`，保护改名后当前附件。恢复旧快照仍可能还原旧文件名下的原始附件。若历史中已存在拟用名称的版本文件或校验附件，需换用其他名称。
 
 ### 互斥与异常处理
 

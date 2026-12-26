@@ -325,7 +325,7 @@ std::expected<void, QString> AppContext::saveOfflineProfiles() {
 void AppContext::saveOnlineProfiles(std::function<void(bool, const QString &)> done) {
     if (!onlineProfilesManager) {
         if (done)
-            done(false, QStringLiteral("Online profile manager is not initialized."));
+            done(false, QCoreApplication::translate("AppContext", "游戏账号列表尚未就绪，请稍后重试。"));
         return;
     }
     onlineProfilesManager->writeAsync(std::move(done));

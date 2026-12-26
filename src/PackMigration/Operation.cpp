@@ -76,7 +76,7 @@ struct Operation::State {
       return;
     finished = true;
     plan.reset();
-    emit owner.failed(cancel->load() ? QCoreApplication::translate("PackMigration", "已取消，未发布新实例。")
+    emit owner.failed(cancel->load() ? QCoreApplication::translate("PackMigration", "已取消，未创建新实例。")
                                      : message);
   }
 
@@ -92,11 +92,11 @@ struct Operation::State {
     started = true;
     if (!executable(value) || root.dotMinecraftDirectory.absolutePath() !=
                                   value->view.request.root.absolutePath())
-      return fail(QCoreApplication::translate("PackMigration", "迁移计划不可执行或游戏目录已经更改。"));
+      return fail(QCoreApplication::translate("PackMigration", "当前预览不可用，或游戏目录已经更改。请重新预览。"));
     plan = std::move(value);
     const auto &name = plan->view.request.newName;
     if (sameName(root.selectedInstance, name))
-      return fail(QCoreApplication::translate("PackMigration", "名称与当前选中记录冲突。"));
+      return fail(QCoreApplication::translate("PackMigration", "新名称与已选实例同名，请换一个名称。"));
     for (const auto &node : std::as_const(root.instanceNodes))
       if (sameName(node.parent, name) || sameName(node.child, name))
         return fail(QCoreApplication::translate("PackMigration", "名称与现有分组冲突。"));
@@ -133,7 +133,7 @@ struct Operation::State {
                      });
     QObject::connect(job, &ManagedInstall::succeeded, &owner,
                      [this](const Version &version) { stage(version, false); });
-    if (report(QCoreApplication::translate("PackMigration", "正在准备目标包锁定的 Minecraft 和加载器…")))
+    if (report(QCoreApplication::translate("PackMigration", "正在准备新版整合包指定的 Minecraft 版本和加载器…")))
       job->start(plan->view.request.newName);
   }
 
@@ -143,8 +143,8 @@ struct Operation::State {
     // succeeded 可能在安装器信号栈中同步发出，延迟释放。
     if (installer)
       installer.release()->deleteLater();
-    if (!report(reused ? QCoreApplication::translate("PackMigration", "复用已验证的托管版本，正在暂存整合包…")
-                       : QCoreApplication::translate("PackMigration", "目标运行环境已安装，正在暂存整合包…")))
+    if (!report(reused ? QCoreApplication::translate("PackMigration", "将使用已安装的托管版本，正在准备整合包文件…")
+                       : QCoreApplication::translate("PackMigration", "游戏版本和加载器已安装，正在准备整合包文件…")))
       return;
     (void)QtConcurrent::run(prepare, plan, root.modLibrary(), cancel)
         .then(&owner, [this, runtime,
@@ -154,7 +154,7 @@ struct Operation::State {
           if (cancel->load())
             return fail({});
           if (!report(
-                  QCoreApplication::translate("PackMigration", "正在校验、下载并应用目标文件到隔离目录…")))
+                  QCoreApplication::translate("PackMigration", "正在下载并校验文件，准备新实例…")))
             return;
           const QPointer<Operation> guard(&owner);
           // 即使界面先销毁，事务提交或回退结束前仍保持隔离目录的所有权。
@@ -184,7 +184,7 @@ struct Operation::State {
     if (cancel->load())
       return fail({});
     if (!report(QCoreApplication::translate("PackMigration",
-            "正在检查兼容性、复制本地数据、保存配置版本并发布新实例…")))
+            "正在创建新实例…")))
       return;
     (void)QtConcurrent::run(publish, stage, runtime, reused, cancel)
         .then(&owner, [this](Result<Outcome> result) {

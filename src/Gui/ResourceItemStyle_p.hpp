@@ -13,18 +13,6 @@ inline QColor mixColor(const QColor &a, const QColor &b, qreal ratio) {
                           std::lerp(a.blueF(), b.blueF(), ratio));
 }
 
-inline QString loaderName(const QString &loader, const QString &fallback) {
-  if (loader == "fabric")
-    return QStringLiteral("Fabric");
-  if (loader == "quilt")
-    return QStringLiteral("Quilt");
-  if (loader == "neoforge")
-    return QStringLiteral("NeoForge");
-  if (loader == "forge")
-    return QStringLiteral("Forge");
-  return fallback;
-}
-
 // 本地卡片和下载页共用首字图标，绘制时无需联网或读取 JAR。
 inline void drawInitial(QPainter &painter, const QRect &rect,
                         const QString &name, const QString &fallback,

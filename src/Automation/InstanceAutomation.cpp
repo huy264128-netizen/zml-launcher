@@ -208,7 +208,7 @@ void InstanceAutomation::checkDue(QDateTime now) {
 }
 
 Result<QUuid> InstanceAutomation::beforeChange(const QDir &game, Change change, InstanceModLock::Ptr lock) {
-  if (!lock || !lock->covers(game)) return std::unexpected(tr("变更前必须持有目标实例的修改锁。"));
+  if (!lock || !lock->covers(game)) return std::unexpected(tr("无法独占修改此实例，请等其他任务结束后重试。"));
   const auto settings = readSettings(d->profile, game);
   if (!settings) return std::unexpected(settings.error());
   return d->submit({game, *settings, detail::triggerFor(change)}, std::move(lock));
@@ -370,7 +370,7 @@ void InstanceAutomation::Private::finish(Job job, Outcome outcome, QString messa
   if (automatic(request.trigger) && !job->forgotten && !report.snapshot.path.isEmpty() && !report.snapshot.reused &&
       request.settings.policy.keepFull && report.snapshot.fullCount > request.settings.policy.keepFull &&
       outcome != Outcome::Cancelled) {
-    report.message += QCoreApplication::translate("Automation", " 当前有 %1 份全量快照，超过保留建议。").arg(report.snapshot.fullCount);
+    report.message += QCoreApplication::translate("Automation", " 当前有 %1 份实例快照，超过保留建议。").arg(report.snapshot.fullCount);
     const auto snapshot = report.snapshot.path;
     QTimer::singleShot(0, q, [this, request, snapshot] {
       if (readSettings(profile, request.game) == request.settings)

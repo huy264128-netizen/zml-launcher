@@ -15,7 +15,7 @@ using State = DownloadTask::State;
 QString stateText(DownloadTask::State state) {
   switch (state) {
   case DownloadTask::State::Waiting:
-    return DownloadTaskWidget::tr("等待中");
+    return DownloadTaskWidget::tr("排队中");
   case DownloadTask::State::Active:
     return DownloadTaskWidget::tr("下载中");
   case DownloadTask::State::Paused:
@@ -23,7 +23,7 @@ QString stateText(DownloadTask::State state) {
   case DownloadTask::State::Complete:
     return DownloadTaskWidget::tr("下载完成");
   case DownloadTask::State::Retryable:
-    return DownloadTaskWidget::tr("等待重试");
+    return DownloadTaskWidget::tr("可手动重试");
   case DownloadTask::State::Failed:
     return DownloadTaskWidget::tr("下载失败");
   case DownloadTask::State::Removed:
@@ -94,7 +94,7 @@ DownloadTaskWidget::DownloadTaskWidget(DownloadTaskPtr task, QWidget *parent)
 
   toggle_ = new QPushButton(tr("暂停"), this);
   toggle_->setObjectName("downloadToggle");
-  cancel_ = new QPushButton(tr("取消"), this);
+  cancel_ = new QPushButton(tr("取消下载…"), this);
   cancel_->setObjectName("downloadCancel");
   retry_ = new QPushButton(tr("重试"), this);
   retry_->setObjectName("downloadRetry");
@@ -113,7 +113,7 @@ QString DownloadTaskWidget::categoryText(DownloadTask::Category category) {
   using Category = DownloadTask::Category;
   switch (category) {
   case Category::Game: return tr("游戏安装");
-  case Category::Manifest: return tr("版本清单");
+  case Category::Manifest: return tr("版本列表");
   case Category::Java: return tr("Java 运行时");
   case Category::LauncherUpdate: return tr("启动器更新");
   case Category::Mod: return tr("模组安装");
@@ -135,6 +135,8 @@ void DownloadTaskWidget::confirmCancel() {
   auto *box = new QMessageBox(QMessageBox::Question, tr("取消下载"),
                               tr("确定取消「%1」的下载？").arg(title_->text()),
                               QMessageBox::Yes | QMessageBox::No, this);
+  box->button(QMessageBox::Yes)->setText(tr("取消下载"));
+  box->button(QMessageBox::No)->setText(tr("保留任务"));
   box->setObjectName("downloadCancelConfirmation");
   box->setTextFormat(Qt::PlainText);
   box->setInformativeText(tr("关联的安装或更新可能会中止。已完成的其他文件会保留。"));
@@ -164,7 +166,7 @@ void DownloadTaskWidget::control(Action action) {
     return;
   refresh();
   if (!accepted) {
-    error_->setText(tr("操作未受理，请检查任务状态和目标目录后重试。"));
+    error_->setText(tr("操作失败，请检查下载状态和保存位置后重试。"));
     error_->show();
   }
 }
@@ -175,7 +177,7 @@ void DownloadTaskWidget::refresh() {
   cancel_->setVisible(can(Action::Cancel));
   retry_->setVisible(can(Action::Retry));
   if (!task_) {
-    title_->setText(tr("未绑定下载任务"));
+    title_->setText(tr("暂无下载任务"));
     progress_->setRange(0, 1000);
     progress_->setValue(0);
     return;
@@ -188,10 +190,10 @@ void DownloadTaskWidget::refresh() {
   toggle_->setText(task_->state() == State::Paused ? tr("继续") : tr("暂停"));
   auto status = stateText(task_->state());
   if (task_->state() == State::Retryable)
-    status = tr("等待重试 · %1 秒").arg(task_->retrySecondsLeft());
+    status = tr("请在 %1 秒内重试").arg(task_->retrySecondsLeft());
   switch (task_->pendingAction()) {
   case Action::Pause: status = tr("正在暂停…"); break;
-  case Action::Resume: status = tr("等待恢复…"); break;
+  case Action::Resume: status = tr("正在恢复下载…"); break;
   case Action::Cancel: status = tr("正在取消…"); break;
   default: break;
   }
@@ -230,13 +232,13 @@ void DownloadTaskWidget::refresh() {
   directory_->setVisible(!task_->isManaged());
   directory_->setText(tr("保存到 %1").arg(directory));
   if (task_->isManaged() && complete)
-    status_->setToolTip(tr("文件已传输，校验和安装结果请在原页面查看。"));
+    status_->setToolTip(tr("文件已下载。请在发起下载的页面查看文件校验和安装结果。"));
   directory_->setToolTip(directory.toHtmlEscaped());
   QString error = task_->error();
   if (task_->state() == State::Retryable)
-    error += tr("  倒计时结束后将放弃本次下载。");
+    error += tr("  请在倒计时结束前点击「重试」，超时后本次下载将结束。");
   if (task_->isManaged() && task_->isTerminal() && !complete)
-    error += tr("  请返回原页面重新发起操作。");
+    error += tr("  如需重试，请在发起下载的页面重新操作。");
   error_->setText(error);
   error_->setVisible(!error.isEmpty());
 }

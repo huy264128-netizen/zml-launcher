@@ -53,7 +53,7 @@ void runtime(Preview &view) {
           R"((?:^|[._+-])(?:x|latest|recommended|stable|any)(?:$|[._+-])|\+$)"),
       QRegularExpression::CaseInsensitiveOption);
   require(!target.managed && fs::spec(config(target)) == config(target),
-          QCoreApplication::translate("PackMigration", "目标包没有锁定有效的客户端版本。"));
+          QCoreApplication::translate("PackMigration", "新版整合包没有指定有效的 Minecraft 版本。"));
   for (const auto &c : components) {
     const auto &before = view.request.current.*c.value;
     const auto &after = target.*c.value;
@@ -61,7 +61,7 @@ void runtime(Preview &view) {
       continue;
     require(after.isEmpty() || (c.dependency && after.contains(number) &&
                                 !after.contains(floating)),
-            QCoreApplication::translate("PackMigration", "不支持的加载器或未锁定的版本：") + c.title);
+            QCoreApplication::translate("PackMigration", "加载器不受支持或未指定具体版本：%1").arg(c.title));
     view.dependencies.append({difference(before, after),
                               QString::fromLatin1(c.title),
                               before,
@@ -76,10 +76,10 @@ void runtime(Preview &view) {
     view.warnings
         << QCoreApplication::translate("PackMigration", "加载器变化。旧模组不会自动移植，部分配置和世界数据可能失效。");
   if (target == view.request.current)
-    view.warnings << QCoreApplication::translate("PackMigration", "运行环境相同。本次仍会新建独立实例，同版本原位更新可使用"
-                     "「检查更新」。");
+    view.warnings << QCoreApplication::translate("PackMigration", "游戏版本和加载器都没有变化。迁移仍会创建独立副本。要更新原实例，"
+                     "请在「模组管理」中点击「检查更新」。");
   if (!target.forgeVersion.isEmpty() || !target.neoforgeVersion.isEmpty())
-    view.warnings << QCoreApplication::translate("PackMigration", "缺少托管环境时安装器可能执行官方加载器的 Java 处理器。");
+    view.warnings << QCoreApplication::translate("PackMigration", "如果需要安装加载器，启动器可能会运行官方安装包中的 Java 程序。");
 }
 
 bool validLabel(const QString &text) {
@@ -133,7 +133,7 @@ void validateFiles(const QJsonObject &files) {
   for (auto it = files.begin(); it != files.end(); ++it) {
     const auto path = it.key();
     require(path.section('/', 0, 0).compare("zml", Qt::CaseInsensitive) != 0,
-            QCoreApplication::translate("PackMigration", "整合包不能写入启动器状态。"));
+            QCoreApplication::translate("PackMigration", "整合包不能改写启动器的设置和状态文件。"));
     const auto file =
         checked(ModUpdate::readDescription(it.value().toObject()));
     shape.add(path, {{}, file.size, {}});
@@ -147,7 +147,7 @@ QJsonObject previousPack(PlanData &plan) {
     require(!plan.original.files.contains(ModUpdate::manifestPath),
             QCoreApplication::translate("PackMigration", "读取期间原整合包记录已变化，请重新预览。"));
     plan.view.warnings
-        << QCoreApplication::translate("PackMigration", "原实例未关联整合包。保留现有配置，无法识别此前删除的默认配置。");
+        << QCoreApplication::translate("PackMigration", "原实例未关联整合包。会保留现有配置，但无法判断哪些默认配置曾被手动删除。");
     return {};
   }
   const auto raw = fs::readSmall(path, fs::maxManifest);
@@ -165,11 +165,11 @@ QJsonObject previousPack(PlanData &plan) {
           old["name"].toString() == plan.view.packName &&
           old["source"].toString() == plan.view.source,
       QCoreApplication::translate("PackMigration",
-          "原整合包记录无效，或与目标包名称、来源不同。请改用导入新实例。"));
+          "原整合包记录无效，或两个整合包的名称或来源不同。请将新版整合包导入为新实例。"));
   if (old.contains("dependencies"))
     require(old["dependencies"].toObject() ==
                 dependencies(plan.view.request.current),
-            QCoreApplication::translate("PackMigration", "原包记录和实例当前版本不同，请先核对版本设置。"));
+            QCoreApplication::translate("PackMigration", "原整合包记录的游戏版本或加载器与当前实例不同，请先核对「基本设置」。"));
   if (old.contains("projectId") && plan.manifest.contains("projectId"))
     require(old["projectId"] == plan.manifest["projectId"],
             QCoreApplication::translate("PackMigration", "整合包项目编号不同，已停止迁移。"));
@@ -200,7 +200,7 @@ void readOverrides(const QDir &base, const QString &relative,
       readOverrides(base, path, files, count, cancel);
     else if (!files.contains(path)) {
       require(entry.isFile() && entry.size() <= fs::maxBytes,
-              QCoreApplication::translate("PackMigration", "无效的覆盖文件：") + path);
+              QCoreApplication::translate("PackMigration", "无效的覆盖文件：%1").arg(path));
       files.insert(path, ModUpdate::describe(checked(ModUpdate::fingerprint(
                              entry.absoluteFilePath()))));
     }
@@ -228,8 +228,7 @@ void validateResolved(const ResolvedPack &resolved) {
             !releases.contains(release.releaseId) &&
             (ref.releaseId.isEmpty() || ref.releaseId == release.releaseId) &&
             release.minecraftVersions.contains(pack.spec.minecraftVersion),
-        QCoreApplication::translate("PackMigration", "CurseForge 文件不唯一或与目标 Minecraft 不符：") +
-            ref.projectId);
+        QCoreApplication::translate("PackMigration", "CurseForge 文件不唯一或与目标 Minecraft 不符：%1").arg(ref.projectId));
     const auto &file = release.files.first();
     const bool mod = info.project.kind == ResourceKind::Mod;
     const auto folder = mod ? "mods/"
@@ -259,8 +258,7 @@ void validateResolved(const ResolvedPack &resolved) {
                 (url.host() == "forgecdn.net" ||
                  url.host().endsWith(".forgecdn.net")) &&
                 url.port(443) == 443,
-            QCoreApplication::translate("PackMigration", "CurseForge 分发地址、加载器或锁定条目不匹配：") +
-                path);
+            QCoreApplication::translate("PackMigration", "CurseForge 分发地址、加载器或锁定条目不匹配：%1").arg(path));
     ids.insert(ref.projectId, release.releaseId);
     releases.insert(release.releaseId);
   }
@@ -291,8 +289,7 @@ void validateResolved(const ResolvedPack &resolved) {
           (dep.target->releaseId.isEmpty() ||
            ids.value(dep.target->projectId) == dep.target->releaseId);
       require(present == (dep.kind == Kind::Required),
-              QCoreApplication::translate("PackMigration", "目标包有缺失或冲突的 CurseForge 依赖：") +
-                  dep.target->projectId);
+              QCoreApplication::translate("PackMigration", "新版整合包需要的 CurseForge 项目缺失或与其他项目冲突：%1").arg(dep.target->projectId));
     }
   }
 }
@@ -316,14 +313,14 @@ QJsonObject cleanManifest(const Modpack &pack, bool curse,
   const auto deps = dependencies(pack.spec);
   require((curse && !data.contains("dependencies")) ||
               data["dependencies"].toObject() == deps,
-          QCoreApplication::translate("PackMigration", "清单依赖与目标 VersionSpec 不一致。"));
+          QCoreApplication::translate("PackMigration", "整合包清单指定的游戏版本或加载器与要安装的版本不一致。"));
   QJsonObject result{{"schema", 1},
                      {"source", source},
                      {"name", pack.name},
                      {"version", data["version"].toString()},
                      {"dependencies", deps}};
   if (!curse || data.contains("archiveSha512")) {
-    require(archiveHash(data), QCoreApplication::translate("PackMigration", "整合包归档摘要无效。"));
+    require(archiveHash(data), QCoreApplication::translate("PackMigration", "整合包文件的校验值无效。"));
     result.insert("archiveSha512", data["archiveSha512"]);
   }
   auto files = data["files"].toObject();
@@ -345,8 +342,7 @@ QJsonObject cleanManifest(const Modpack &pack, bool curse,
       const auto folder = it.key().section('/', 0, 0).toCaseFolded();
       require(!it.key().endsWith(".jar", Qt::CaseInsensitive) &&
                   folder != "resourcepacks" && folder != "shaderpacks",
-              QCoreApplication::translate("PackMigration", "请先核实 CurseForge 覆盖资源的分发记录：") +
-                  it.key());
+              QCoreApplication::translate("PackMigration", "请先核实 CurseForge 覆盖资源的分发记录：%1").arg(it.key()));
     }
     QJsonObject clean;
     for (const auto key : {"size", "sha1", "sha512"})
@@ -356,7 +352,7 @@ QJsonObject cleanManifest(const Modpack &pack, bool curse,
       for (const auto key : {"projectId", "releaseId"}) {
         const auto id = entry[key].toString();
         require(id.toInt() > 0 && QString::number(id.toInt()) == id,
-                QCoreApplication::translate("PackMigration", "CurseForge 条目缺少精确编号：") + it.key());
+                QCoreApplication::translate("PackMigration", "CurseForge 条目缺少精确编号：%1").arg(it.key()));
         clean.insert(key, id);
       }
     }
@@ -438,7 +434,7 @@ void planFiles(PlanData &plan, const QJsonObject &previous,
           view.copyBytes += current->size;
         }
         view.files.append({Kind::Kept, path, before, after,
-                           exists ? QCoreApplication::translate("PackMigration", "保留本地配置") : QCoreApplication::translate("PackMigration", "保留本地删除")});
+                           exists ? QCoreApplication::translate("PackMigration", "保留本地配置") : QCoreApplication::translate("PackMigration", "此配置已在本地删除，不再复制到新实例")});
         continue;
       }
     }
@@ -453,7 +449,7 @@ void planFiles(PlanData &plan, const QJsonObject &previous,
              path,
              before,
              {},
-             old.isEmpty() ? QCoreApplication::translate("PackMigration", "包外文件仅留在原实例") : QCoreApplication::translate("PackMigration", "目标包不再包含")});
+             old.isEmpty() ? QCoreApplication::translate("PackMigration", "不属于整合包，只保留在原实例") : QCoreApplication::translate("PackMigration", "新版整合包已移除此文件")});
       continue;
     }
     if (!ModUpdate::packPath(path)) {
@@ -463,7 +459,7 @@ void planFiles(PlanData &plan, const QJsonObject &previous,
         view.files.append(
             {Kind::Omitted, path, before, after, QCoreApplication::translate("PackMigration", "不在更新范围内")});
       else
-        view.blockers << QCoreApplication::translate("PackMigration", "无法安全应用目标包路径：") + path;
+        view.blockers << QCoreApplication::translate("PackMigration", "无法安全应用目标包路径：%1").arg(path);
       continue;
     }
     if (path.startsWith("scripts/") ||
@@ -481,10 +477,10 @@ void planFiles(PlanData &plan, const QJsonObject &previous,
                         "sha512", file.expected.hashes.value("sha1"))};
     } else {
       require(ModUpdate::safeParents(pack.game, path),
-              QCoreApplication::translate("PackMigration", "覆盖文件路径不可用：") + path);
+              QCoreApplication::translate("PackMigration", "覆盖文件路径不可用：%1").arg(path));
       file.local = pack.game.absoluteFilePath(path);
       require(bool(ModUpdate::fingerprint(file.local, &file.expected)),
-              QCoreApplication::translate("PackMigration", "目标文件缺失或校验失败：") + path);
+              QCoreApplication::translate("PackMigration", "目标文件缺失或校验失败：%1").arg(path));
       if (curse && next.contains("projectId"))
         file.ref = {"curseforge", next["projectId"].toString(),
                     next["releaseId"].toString()};
@@ -496,37 +492,36 @@ void planFiles(PlanData &plan, const QJsonObject &previous,
       view.downloadBytes += file.expected.size;
     if (jar) {
       if (loader(view.target).isEmpty())
-        view.blockers << QCoreApplication::translate("PackMigration", "目标包包含模组却未指定加载器：") + path;
+        view.blockers << QCoreApplication::translate("PackMigration", "目标包包含模组却未指定加载器：%1").arg(path);
       if (!file.local.isEmpty())
         localJars.insert(path, file.local);
       if (original.files.contains("zml/disabled-mods/" +
                                   file.expected.fileName))
-        view.warnings << QCoreApplication::translate("PackMigration", "原实例已经禁用此文件，新实例会按目标清单启用：") +
-                             path;
+        view.warnings << QCoreApplication::translate("PackMigration", "原实例已经禁用此文件，新实例会按目标清单启用：%1").arg(path);
     }
     view.files.append({same     ? Kind::Kept
                        : exists ? Kind::Replaced
                                 : Kind::Added,
                        path, before, after,
                        same  ? QCoreApplication::translate("PackMigration", "内容相同")
-                       : jar ? QCoreApplication::translate("PackMigration", "目标模组")
-                             : QCoreApplication::translate("PackMigration", "目标包文件")});
+                       : jar ? QCoreApplication::translate("PackMigration", "新版整合包中的模组")
+                             : QCoreApplication::translate("PackMigration", "新版整合包中的文件")});
     plan.incoming.insert(path, std::move(file));
   }
   if (extraMods)
     view.warnings
-        << QCoreApplication::translate("PackMigration", "包外模组仅保留在原实例，需要手动查找与目标环境兼容的发布。");
+        << QCoreApplication::translate("PackMigration", "自行添加的模组只保留在原实例。请为新实例查找兼容的模组版本。");
   if (scripts)
     view.warnings << QCoreApplication::translate("PackMigration", "目标包含脚本。游戏运行时可能执行这些文件，请核对发布者。");
   if (original.excluded)
     view.warnings
-        << QCoreApplication::translate("PackMigration", "按本地备份规则跳过会话锁及识别出的隐私文件，这些文件保留在原实例。");
+        << QCoreApplication::translate("PackMigration", "备份时会跳过游戏运行时的锁文件和能识别的隐私文件。它们只保留在原实例。");
   if (omittedSaves)
     view.warnings
         << QCoreApplication::translate("PackMigration", "%1 个存档文件仅留在原实例。").arg(omittedSaves);
   if (view.downloadBytes > 0)
     view.warnings
-        << QCoreApplication::translate("PackMigration", "外部模组将在下载校验后再检查清单。遇到明确的版本冲突会停止发布。");
+        << QCoreApplication::translate("PackMigration", "下载的模组通过校验后还会检查兼容性。若发现明确的版本冲突，将停止创建新实例。");
   checkJars(view.target, localJars, view.blockers, view.warnings, cancel);
 }
 
@@ -560,8 +555,8 @@ Plan build(Request request, std::shared_ptr<const Modpack> pack, bool curse,
   view.source = plan->manifest["source"].toString();
   view.targetRelease = releaseLabel(plan->manifest);
   const auto old = previousPack(*plan);
-  view.warnings << QCoreApplication::translate("PackMigration", "仅迁移可信发布。清单和摘要不能保证模组、配置或世界兼容，请"
-                   "先独立备份重要存档。")
+  view.warnings << QCoreApplication::translate("PackMigration", "只迁移来源可信的整合包。文件校验通过也不能保证模组、配置和世界兼容，"
+                   "请先单独备份重要存档。")
                 << QCoreApplication::translate("PackMigration", "不会复制账号、Java 路径、JVM 参数、云绑定或原客户端补丁。");
   planFiles(*plan, old, cancel);
   checkCancel(cancel);
@@ -581,14 +576,14 @@ void checkSelection(const QDir &root, const QString &name) {
   const auto selected =
       fs::parseObject(fs::readSmall(file)).value("selectedInstance");
   require(selected.isString() && !sameName(selected.toString(), name),
-          QCoreApplication::translate("PackMigration", "选中记录无效或正在使用新实例，请先选中原实例。"));
+          QCoreApplication::translate("PackMigration", "无法确认选中的实例，或已选中新实例。请在首页双击选择原实例。"));
 }
 
 FileIdentity identity(const QDir &dir) {
   const auto value =
       directoryIdentity(QFileInfo(dir.absolutePath()).filesystemFilePath());
   require(value.has_value(),
-          QCoreApplication::translate("PackMigration", "目录不存在或包含链接：") + dir.absolutePath());
+          QCoreApplication::translate("PackMigration", "目录不存在或包含链接：%1").arg(dir.absolutePath()));
   return *value;
 }
 

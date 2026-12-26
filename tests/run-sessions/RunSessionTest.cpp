@@ -297,6 +297,7 @@ private slots:
         QCOMPARE(started.count(), 2);
         QVERIFY(a->processId() > 0 && b->processId() > 0 && a->processId() != b->processId());
         QCOMPARE(selector->currentData().toUuid(), b->id());
+        QVERIFY(selector->currentText().contains(secondMode == "jni" ? "ZML Host" : "标准启动"));
         QVERIFY(logText(*home).contains("Beta:READY SecondUser"));
         QVERIFY(logText(*home).contains("Beta:stderr"));
         QVERIFY(!logText(*home).contains("FirstUser") && !logText(*home).contains("Alpha:"));
@@ -304,7 +305,7 @@ private slots:
         auto *details = home->findChild<QLabel *>("runSessionDetails");
         QVERIFY(details->text().contains(QString::number(b->processId())));
 #ifdef Q_OS_LINUX
-        QTRY_VERIFY(details->text().contains("CPU") && details->text().contains("驻留内存"));
+        QTRY_VERIFY(details->text().contains("CPU") && details->text().contains("物理内存"));
 #endif
         if (secondMode == "process") {
             tabs->setCurrentIndex(1);
@@ -573,7 +574,7 @@ private slots:
         const auto id = sessions.start(*game, first, alpha);
         QVERIFY(id);
         QTRY_VERIFY(!sessions.find(*id)->active());
-        QVERIFY(sessions.find(*id)->error().contains("版本实例"));
+        QVERIFY(sessions.find(*id)->error().contains("版本绑定实例"));
         QVERIFY(started.isEmpty());
         QVERIFY(downloads->requests.isEmpty());
         QVERIFY(RunSessionManager::reserve(root, first.directory));

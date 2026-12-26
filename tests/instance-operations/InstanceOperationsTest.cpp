@@ -539,7 +539,7 @@ private slots:
         const auto failed = proceed(plan);
         QVERIFY(injected);
         QVERIFY(!failed);
-        QVERIFY2(!failed.error().contains("回退或清理未完成"), qPrintable(failed.error()));
+        QVERIFY2(!failed.error().contains("未能完全还原或清理文件"), qPrintable(failed.error()));
         QCOMPARE(get(manifest), before);
         QCOMPARE(get(tree), original);
         QCOMPARE(json(selected)["selectedInstance"].toString(), "Child");
@@ -863,7 +863,7 @@ private slots:
         const auto result = proceed(preview);
         QVERIFY(QFile::setPermissions(parent, mode));
         QVERIFY(!result);
-        QVERIFY2(!result.error().contains("回退或清理未完成"), qPrintable(result.error()));
+        QVERIFY2(!result.error().contains("未能完全还原或清理文件"), qPrintable(result.error()));
         QVERIFY(!game.exists("zml/instance-id.json"));
         QVERIFY(!root.exists("instances/New"));
         CHECK_RESULT(lifecycle::previewRestore(game, *old));
@@ -1231,7 +1231,7 @@ private slots:
         const auto changed = proceed(previewRename(game, "B"));
         QVERIFY(QFile::setPermissions(selection, mode));
         QVERIFY(!changed);
-        QVERIFY2(!changed.error().contains("回退或清理未完成"), qPrintable(changed.error()));
+        QVERIFY2(!changed.error().contains("未能完全还原或清理文件"), qPrintable(changed.error()));
         QCOMPARE(get(tree), original);
         QCOMPARE(get(selection), selected);
         QVERIFY(!root.exists("instances/B"));

@@ -345,7 +345,7 @@ QJsonObject publish(const Edit &plan, const std::shared_ptr<FileEdits> &history,
     if (!out.open(QIODevice::WriteOnly) ||
         out.write(plan.after) != plan.after.size() || !unchanged() ||
         !out.commit())
-      return failed(QCoreApplication::translate("Agent", "原子保存失败或文件已变化，请重新读取。"));
+      return failed(QCoreApplication::translate("Agent", "保存失败或文件已更改。请重新读取文件后再编辑。"));
   } else {
     QStringList created;
     auto cleanup = qScopeGuard([&] {
@@ -382,7 +382,7 @@ QJsonObject publish(const Edit &plan, const std::shared_ptr<FileEdits> &history,
       if (!unchanged() ||
           !moveFileNoReplace(QFileInfo(out.fileName()).filesystemFilePath(),
                              dest))
-        return failed(QCoreApplication::translate("Agent", "目标已变化或不能发布文件。"));
+        return failed(QCoreApplication::translate("Agent", "目标文件已更改，或无法将文件保存到目标位置。"));
       out.setAutoRemove(false);
     }
     cleanup.dismiss();
@@ -464,7 +464,7 @@ Review edit(const Folder &game, const std::shared_ptr<FileEdits> &history,
                                            Qt::CaseInsensitive) != 0 ||
           !safeText(current->bytes, plan.destination))
         return std::unexpected(
-            error(QCoreApplication::translate("Agent", "需要相同后缀的可用新路径，不能覆盖或跨越授权范围。")));
+            error(QCoreApplication::translate("Agent", "请使用相同的文件扩展名，在允许的目录内选择尚未占用的新路径。")));
       plan.operation = action == "copy" ? Operation::Copy : Operation::Move;
       plan.after = current->bytes;
     }
@@ -498,7 +498,7 @@ Review edit(const Folder &game, const std::shared_ptr<FileEdits> &history,
       return std::unexpected(error(QCoreApplication::translate("Agent", "内容未变化、超限或包含不允许的数据。")));
     if (path.endsWith(".json", Qt::CaseInsensitive) &&
         QJsonDocument::fromJson(plan.after).isNull())
-      return std::unexpected(error(QCoreApplication::translate("Agent", "变更后的 JSON 不是有效的对象或数组。")));
+      return std::unexpected(error(QCoreApplication::translate("Agent", "修改后的 JSON 格式无效，最外层必须是对象或数组。")));
   }
   const auto name =
       plan.operation == Operation::Delete ? QCoreApplication::translate("Agent", "删除文件")
@@ -514,7 +514,7 @@ Review edit(const Folder &game, const std::shared_ptr<FileEdits> &history,
             .arg(path, plan.destination, QString::number(current->bytes.size()),
                  plan.operation == Operation::Copy
                      ? QCoreApplication::translate("Agent", "保留原文件，不覆盖目标。")
-                     : QCoreApplication::translate("Agent", "原路径将不再保留文件，不覆盖目标。"),
+                     : QCoreApplication::translate("Agent", "移动后原位置不再保留此文件。若目标位置已有同名文件，操作将停止。"),
                  QString::fromUtf8(current->bytes));
   } else {
     details = QCoreApplication::translate("Agent", "文件　%1\n原文大小　%2 字节　→　%3 字节\n\n%4")
@@ -527,7 +527,9 @@ Review edit(const Folder &game, const std::shared_ptr<FileEdits> &history,
   details += plan.undo ? QCoreApplication::translate("Agent", "\n\n撤销成功后清除记录。")
                        : QCoreApplication::translate("Agent", "\n\n仅保留当前实例最近一次文件操作的撤销记录，切换实"
                          "例或退出后失效。");
-  return ToolReview{title, details, plan.undo ? QCoreApplication::translate("Agent", "确认撤销") : QCoreApplication::translate("Agent", "确认") + name,
+  return ToolReview{title, details,
+                    plan.undo ? QCoreApplication::translate("Agent", "确认撤销")
+                              : QCoreApplication::translate("Agent", "确认%1").arg(name),
                     [plan = std::move(plan), history](QObject *owner,
                                                       std::stop_token token,
                                                       ToolCompletion done) {

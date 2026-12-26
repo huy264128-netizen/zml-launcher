@@ -164,7 +164,7 @@ AssistantCard::AssistantCard(const Content &content, QWidget *parent)
     remember = new QCheckBox(content.remember, this);
     remember->setObjectName("rememberApproval");
     remember->setToolTip(
-        tr("批准当前请求后生效，新对话或切换右上角审批模式后重置。"));
+        tr("批准本次请求后，同类操作在本次对话中不再询问。新建对话会重置此选择。"));
     column->addWidget(remember);
   }
   footer = new QBoxLayout(QBoxLayout::TopToBottom);
@@ -174,7 +174,7 @@ AssistantCard::AssistantCard(const Content &content, QWidget *parent)
     connect(remember, &QCheckBox::toggled, hint,
             [hint, normal = content.hint](bool checked) {
               hint->setText(checked
-                                ? tr("批准后，本次对话的同类请求将自动执行。")
+                                ? tr("批准后，助手可在本次对话中自动执行这类操作，无需再次确认。")
                                 : normal);
             });
   footer->addWidget(hint, 1);
@@ -212,7 +212,7 @@ AssistantCard::AssistantCard(const Content &content, QWidget *parent)
               hint->setText(
                   safe || text.isEmpty()
                       ? normal
-                      : tr("请移除敏感信息、链接或本机绝对路径后再发送。"));
+                      : tr("回答中不能包含敏感信息、链接或本机完整路径。请删除后再发送。"));
             });
   }
   connect(decline, &QPushButton::clicked, this, &AssistantCard::decline);

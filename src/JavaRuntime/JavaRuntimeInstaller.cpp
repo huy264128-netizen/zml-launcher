@@ -76,7 +76,7 @@ public:
             if (task && task == changed) inspect();
         });
         connect(manager, &QObject::destroyed, this, [this] {
-            abort(tr("下载管理器已关闭。"));
+            abort(tr("下载服务已关闭，无法继续安装 Java。"));
         });
     }
 

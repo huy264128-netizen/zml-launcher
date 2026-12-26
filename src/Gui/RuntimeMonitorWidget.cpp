@@ -25,6 +25,15 @@
 #include <optional>
 
 namespace {
+QString threadStateLabel(const QString &state) {
+    if (state == "RUNNABLE") return RuntimeMonitorWidget::tr("可运行");
+    if (state == "BLOCKED") return RuntimeMonitorWidget::tr("等待获取锁");
+    if (state == "WAITING") return RuntimeMonitorWidget::tr("等待中");
+    if (state == "TIMED_WAITING") return RuntimeMonitorWidget::tr("限时等待");
+    if (state == "TERMINATED") return RuntimeMonitorWidget::tr("已结束");
+    return RuntimeMonitorWidget::tr("状态未知");
+}
+
 QString bytes(qint64 n) {
     return n < 0 ? QStringLiteral("—") : QLocale().formattedDataSize(n, 1);
 }
@@ -238,7 +247,7 @@ protected:
 
         // 顶部图例（右侧）
         const QString usedLegend = tr("已用");
-        const QString committedLegend = tr("已提交");
+        const QString committedLegend = tr("已分配");
         constexpr qreal kSwatchW = 14.0;
         constexpr qreal kSwatchGap = 4.0;
         constexpr qreal kLegendGap = 12.0;
@@ -400,7 +409,7 @@ protected:
             const QString timeStr = ageSec == 0 ? QStringLiteral("0s") : QStringLiteral("-%1s").arg(ageSec);
             QString readout = tr("%1 · 已用 %2").arg(timeStr, bytes(hovered->used));
             if (hovered->committed >= 0) {
-                readout += tr(" · 已提交 %1").arg(bytes(hovered->committed));
+                readout += tr(" · 已分配 %1").arg(bytes(hovered->committed));
             }
             drawHeaderTitle(readout, inkColor);
         } else {
@@ -412,11 +421,13 @@ protected:
 RuntimeMonitorWidget::RuntimeMonitorWidget(OfflineLaunchController &source, QWidget *parent)
     : QWidget(parent), controller(source) {
     setObjectName("homeRuntimeMonitor");
+    // 给换行的指标标题、图表和线程操作留出空间。
+    setMinimumHeight(410);
     auto *layout = new QVBoxLayout(this);
-    layout->setSpacing(10);
+    layout->setSpacing(6);
     auto *head = new QHBoxLayout;
-    head->addWidget(label(tr("JVM 运行监控"), true));
-    status = label(tr("请在启动设置中选择「JNI 独立宿主」并启动游戏"));
+    head->addWidget(label(tr("Java 虚拟机监控"), true));
+    status = label(tr("在「启动设置」选择「ZML Host」并关闭 GraalVM，启动游戏后即可查看。"));
     status->setObjectName("runtimeStatus");
     status->setWordWrap(true);
     head->addStretch();
@@ -424,12 +435,14 @@ RuntimeMonitorWidget::RuntimeMonitorWidget(OfflineLaunchController &source, QWid
     layout->addLayout(head);
 
     auto *stats = new QGridLayout;
-    const QStringList titles{tr("已用堆内存"), tr("活动线程"), tr("已加载类"), tr("累计 GC 次数 / 耗时")};
+    const QStringList titles{tr("已用堆内存"), tr("活动线程"), tr("已加载类"), tr("垃圾回收次数 / 总耗时")};
     for (int i = 0; i < titles.size(); ++i) {
-        stats->addWidget(label(titles[i]), 0, i);
+        auto *caption = label(titles[i]);
+        caption->setWordWrap(true);
+        stats->addWidget(caption, 0, i);
         values[i] = label("—", true);
         stats->addWidget(values[i], 1, i);
-        stats->setColumnStretch(i, 1);
+        stats->setColumnStretch(i, i == 3 ? 3 : 2);
     }
     values[0]->setObjectName("runtimeHeapUsed");
     layout->addLayout(stats);
@@ -437,23 +450,25 @@ RuntimeMonitorWidget::RuntimeMonitorWidget(OfflineLaunchController &source, QWid
     layout->addWidget(history, 1);
     memory = label({});
     memory->setWordWrap(true);
+    memory->hide();
     layout->addWidget(memory);
 
     auto *bar = new QHBoxLayout;
     bar->addWidget(label(tr("线程快照"), true));
-    summary = label(tr("抓取后选择线程查看调用栈"));
+    summary = label(tr("选择线程查看调用栈"));
     summary->setWordWrap(true);
-    bar->addWidget(summary, 1);
     search = new QLineEdit;
     search->setPlaceholderText(tr("筛选线程名或状态"));
     search->setClearButtonEnabled(true);
     search->setObjectName("runtimeThreadSearch");
-    bar->addWidget(search);
-    capture = new QPushButton(tr("抓取快照"));
+    bar->addWidget(search, 1);
+    capture = new QPushButton(tr("获取线程快照"));
+    capture->setToolTip(tr("记录此刻各线程的状态和调用栈，方便排查卡顿。游戏可能短暂停顿。"));
     capture->setObjectName("runtimeCapture");
     capture->setEnabled(false);
     bar->addWidget(capture);
     layout->addLayout(bar);
+    layout->addWidget(summary);
 
     auto *split = new QSplitter(Qt::Horizontal);
     split->setChildrenCollapsible(false);
@@ -480,7 +495,7 @@ RuntimeMonitorWidget::RuntimeMonitorWidget(OfflineLaunchController &source, QWid
     freshness->setSingleShot(true);
     freshness->setInterval(5000);
     connect(freshness, &QTimer::timeout, this, [this] {
-        status->setText(sampled ? tr("数据已暂停更新 · 显示上次采样") : tr("尚未收到 JVM 采样"));
+        status->setText(sampled ? tr("监控已暂停，当前显示上次数据") : tr("暂未收到 Java 运行数据"));
     });
 
     connect(threads, &QTreeWidget::currentItemChanged, this, [this](QTreeWidgetItem *item) {
@@ -489,7 +504,7 @@ RuntimeMonitorWidget::RuntimeMonitorWidget(OfflineLaunchController &source, QWid
     connect(search, &QLineEdit::textChanged, this, &RuntimeMonitorWidget::filterThreads);
     connect(capture, &QPushButton::clicked, this, [this] {
         pending = controller.requestThreadSnapshot();
-        if (!pending) summary->setText(tr("快照请求未发送，请稍后重试"));
+        if (!pending) summary->setText(tr("未能获取线程快照，请稍后重试"));
         updateCapture();
     });
     connect(&controller, &OfflineLaunchController::phaseChanged, this, &RuntimeMonitorWidget::phaseChanged);
@@ -499,7 +514,7 @@ RuntimeMonitorWidget::RuntimeMonitorWidget(OfflineLaunchController &source, QWid
 
 void RuntimeMonitorWidget::updateCapture() {
     capture->setEnabled(controller.runtimeMonitorActive() && available && !pending);
-    capture->setText(pending ? tr("抓取中…") : tr("抓取快照"));
+    capture->setText(pending ? tr("正在获取…") : tr("获取线程快照"));
 }
 
 void RuntimeMonitorWidget::phaseChanged() {
@@ -508,7 +523,7 @@ void RuntimeMonitorWidget::phaseChanged() {
     freshness->stop();
     switch (controller.phase()) {
     case Phase::Idle:
-        status->setText(sampled || threads->topLevelItemCount() ? tr("已结束 · 保留最后一次数据") : tr("游戏未运行"));
+        status->setText(sampled || threads->topLevelItemCount() ? tr("游戏已退出") : tr("游戏未运行"));
         break;
     case Phase::Stopping:
         status->setText(tr("正在停止游戏…"));
@@ -516,19 +531,19 @@ void RuntimeMonitorWidget::phaseChanged() {
     case Phase::Running:
     case Phase::Building:
         if (controller.runtimeMonitorActive()) freshness->start();
-        status->setText(controller.runtimeMonitorActive() ? tr("等待 JVM 采样…")
-            : tr("当前运行方式不支持监控，请使用「JNI 独立宿主」"));
+        status->setText(controller.runtimeMonitorActive() ? tr("等待 Java 运行数据…")
+            : tr("要查看 Java 运行数据，请关闭 GraalVM，改用「ZML Host」重新启动游戏。"));
         break;
     default:
         sampled = false;
         available = true;
         for (auto *value : values) value->setText("—");
         history->clear();
-        memory->clear();
+        memory->hide();
         threads->clear();
         search->clear();
         stack->clear();
-        summary->setText(tr("抓取后选择线程查看调用栈"));
+        summary->setText(tr("选择线程查看调用栈"));
         status->setText(tr("正在准备游戏…"));
     }
     updateCapture();
@@ -552,10 +567,11 @@ void RuntimeMonitorWidget::updateMetrics(const QJsonObject &data) {
     values[2]->setText(count("loadedClasses"));
     const auto elapsed = number("gcTimeMs") < 0 ? QStringLiteral("—") : count("gcTimeMs") + " ms";
     values[3]->setText(count("gcCount") + " / " + elapsed);
-    memory->setText(tr("已提交 %1    ·    最大堆 %2    ·    非堆已用 %3")
+    memory->setText(tr("已分配堆内存 %1    ·    堆内存上限 %2    ·    已用非堆内存 %3")
         .arg(bytes(number("heapCommitted")), bytes(number("heapMax")), bytes(number("nonHeapUsed"))));
+    memory->show();
     history->append(time, number("heapUsed"), number("heapCommitted"));
-    if (!available) summary->setText(tr("当前 JVM 不支持 JVMTI"));
+    if (!available) summary->setText(tr("当前 Java 不支持获取线程快照（缺少 JVMTI）"));
     updateCapture();
 }
 
@@ -563,7 +579,7 @@ void RuntimeMonitorWidget::showSnapshot(const QJsonObject &data) {
     pending = false;
     updateCapture();
     if (data.contains("error")) {
-        summary->setText(tr("抓取失败：%1").arg(data["error"].toString()));
+        summary->setText(tr("获取线程快照失败。%1").arg(data["error"].toString()));
         return;
     }
     const auto previous = threads->currentItem() ? threads->currentItem()->text(0) : QString{};
@@ -572,12 +588,15 @@ void RuntimeMonitorWidget::showSnapshot(const QJsonObject &data) {
     const auto list = data["threads"].toArray();
     for (const auto &value : list) {
         const auto thread = value.toObject();
-        auto *item = new QTreeWidgetItem(threads, {thread["name"].toString(), thread["state"].toString()});
+        const auto state = thread["state"].toString();
+        auto *item = new QTreeWidgetItem(threads, {thread["name"].toString(), threadStateLabel(state)});
         item->setToolTip(0, item->text(0).toHtmlEscaped());
+        item->setData(1, Qt::UserRole, state);
+        item->setToolTip(1, state.toHtmlEscaped());
         QStringList lines;
         for (const auto &frame : thread["frames"].toArray()) lines.append(frame.toString());
-        if (thread["depthLimitReached"].toBool()) lines.append(tr("… 已达到栈深度上限"));
-        item->setData(0, Qt::UserRole, lines.empty() ? tr("没有可用的 Java 栈帧") : lines.join('\n'));
+        if (thread["depthLimitReached"].toBool()) lines.append(tr("… 调用栈过长，后续内容已省略"));
+        item->setData(0, Qt::UserRole, lines.empty() ? tr("此线程没有可显示的 Java 调用记录") : lines.join('\n'));
         if (item->text(0) == previous) threads->setCurrentItem(item);
     }
     summary->setText(tr("%1 · %2 个线程").arg(QTime::currentTime().toString("HH:mm:ss"))
@@ -591,7 +610,8 @@ void RuntimeMonitorWidget::filterThreads() {
     for (int i = 0; i < threads->topLevelItemCount(); ++i) {
         auto *item = threads->topLevelItem(i);
         item->setHidden(!item->text(0).contains(query, Qt::CaseInsensitive)
-                        && !item->text(1).contains(query, Qt::CaseInsensitive));
+                        && !item->text(1).contains(query, Qt::CaseInsensitive)
+                        && !item->data(1, Qt::UserRole).toString().contains(query, Qt::CaseInsensitive));
         if (!first && !item->isHidden()) first = item;
     }
     if (!threads->currentItem() || threads->currentItem()->isHidden()) threads->setCurrentItem(first);

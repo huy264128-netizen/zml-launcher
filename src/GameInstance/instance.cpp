@@ -137,7 +137,7 @@ std::expected<void, VersionError> Instance::associateVersion(const QDir &source)
   if (!versionAsInstance && !version.canUseForIndependentInstance()) {
     usingVersion.reset();
     versionError = VersionError{VersionErrorCode::UnmanagedVersion, versionDirectory.path(),
-        QStringLiteral("Independent instances require a managed version.")};
+        QCoreApplication::translate("GameInstance", "独立实例需要匹配的托管版本。请在「基本设置」中核对版本和加载器。")};
     return std::unexpected(*versionError);
   }
   requiredVersion = version.spec;
@@ -154,10 +154,10 @@ std::expected<LaunchPlan, VersionError> Instance::generateBootArg(const LaunchAc
     return std::unexpected(*versionError);
   if (!usingVersion)
     return std::unexpected(VersionError{VersionErrorCode::NotLoaded, versionDirectory.path(),
-        QStringLiteral("No version is associated with this instance.")});
+        QCoreApplication::translate("GameInstance", "此实例尚未关联游戏版本，请在「基本设置」中选择版本。")});
   if (!versionAsInstance && !usingVersion->canUseForIndependentInstance())
     return std::unexpected(VersionError{VersionErrorCode::UnmanagedVersion, usingVersion->directory.path(),
-        QStringLiteral("Independent instances cannot launch an unmanaged version.")});
+        QCoreApplication::translate("GameInstance", "独立实例只能使用托管版本启动，请在「基本设置」中重新选择版本。")});
   LaunchContext input;
   input.minecraftDirectory = minecraftDirectory;
   input.gameDirectory = directory;
@@ -175,7 +175,7 @@ std::expected<LaunchPlan, VersionError> Instance::generateBootArg(const LaunchAc
     input.instanceJvmArguments = getJvmArgs();
   } catch (const std::invalid_argument &) {
     return std::unexpected(VersionError{VersionErrorCode::InvalidContext, jvmArgsConfigPath(),
-        QStringLiteral("An instance JVM option requires a value.")});
+        QCoreApplication::translate("GameInstance", "实例的 JVM 参数缺少对应的值，请检查「启动设置」。")});
   }
   // 只使用不可变版本和输入值；可在后台对实例快照调用，不访问 AppContext。
   return usingVersion->prepareLaunch(input);

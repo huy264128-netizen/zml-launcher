@@ -131,7 +131,7 @@ RunSessionManager::reserve(const QDir &directory, const QDir &instance) {
         return std::unexpected(tr("游戏目录或实例目录已不存在，请重新加载。"));
     const auto rootId = directoryIdentity(QFileInfo(held->root).filesystemFilePath());
     const auto gameId = directoryIdentity(QFileInfo(held->game).filesystemFilePath());
-    if (!rootId || !gameId) return std::unexpected(tr("无法确认实例目录身份，请重新加载。"));
+    if (!rootId || !gameId) return std::unexpected(tr("无法确认实例目录是否已被替换，请重新加载游戏目录。"));
     held->rootId = *rootId;
     held->gameId = *gameId;
     const QDir root(held->root), game(held->game);
@@ -139,7 +139,7 @@ RunSessionManager::reserve(const QDir &directory, const QDir &instance) {
     const auto parts = relative.split('/');
     if (parts.size() != 2 || (parts.first() != "instances" && parts.first() != "versions") ||
         parts.last().isEmpty() || parts.last() == "..")
-        return std::unexpected(tr("实例目录不在所选游戏根的 instances 或 versions 下。"));
+        return std::unexpected(tr("实例应位于所选游戏目录的 instances 或 versions 文件夹中。"));
     auto lease = InstanceModLock::acquire(game);
     if (!lease) return std::unexpected(lease.error());
     held->mod = std::move(*lease);
@@ -155,7 +155,7 @@ RunSessionManager::reserve(const QDir &directory, const QDir &instance) {
         return std::unexpected(tr("实例正在运行、备份或同步，或锁文件不可写，请稍后再试。"));
     const auto lifecycleId = regularFileIdentity(QFileInfo(lifecycle).filesystemFilePath());
     const auto syncId = regularFileIdentity(QFileInfo(sync).filesystemFilePath());
-    if (!lifecycleId || !syncId) return std::unexpected(tr("无法确认实例锁身份，请重新加载。"));
+    if (!lifecycleId || !syncId) return std::unexpected(tr("无法确认实例是否仍被占用，请重新加载游戏目录。"));
     held->lifecyclePath = lifecycle;
     held->syncPath = sync;
     held->lifecycleId = *lifecycleId;
@@ -297,10 +297,10 @@ std::expected<QUuid, QString> RunSessionManager::start(const DotMinecraft &direc
                                                        const Profile &profile, Reservation held) {
     auto *entry = find(instance.directory);
     if (entry && (entry->active() || entry->launch.isBusy()))
-        return std::unexpected(tr("该实例已有启动或运行中的会话。"));
+        return std::unexpected(tr("此实例正在启动或运行。"));
     if (&directory.appContext.get() != &context || &instance.appContext.get() != &context ||
         !LaunchModes::parse(directory.launchMode))
-        return std::unexpected(tr("启动上下文或运行方式无效。"));
+        return std::unexpected(tr("启动信息或运行方式无效，请检查「启动设置」。"));
     // 只在调用线程读取多态 Profile。等待刷新时连旧访问令牌也不保留。
     auto account = profile.launchAccount();
     QUuid identity;
@@ -316,7 +316,7 @@ std::expected<QUuid, QString> RunSessionManager::start(const DotMinecraft &direc
         held = std::move(*acquired);
     }
     if (!held->valid() || !held->covers(directory.dotMinecraftDirectory, instance.directory) || !held->matches(instance))
-        return std::unexpected(tr("实例目录与启动锁不匹配，请重新加载。"));
+        return std::unexpected(tr("实例目录已更改，请重新加载游戏目录后再启动。"));
 
     if (!entry) {
         entry = entries.first()->id().isNull() && !entries.first()->launch.isBusy()
@@ -473,7 +473,7 @@ void RunSessionManager::stop(const QUuid &id) {
     if (!entry || !entry->active() || entry->cancelled) return;
     entry->cancelled = true;
     if (entry->pending) {
-        entry->message = tr("已取消后续启动。");
+        entry->message = tr("已取消启动。");
         finish(entry, -1);
     } else entry->launch.stop();
 }
@@ -495,7 +495,7 @@ void RunSessionManager::finish(RunSession *entry, int code, const QString &error
     entry->stage = Phase::Idle;
     if (!error.isEmpty()) entry->problem = error;
     if (!stopped && !entry->pid && code != 0 && entry->problem.isEmpty())
-        entry->problem = tr("未能创建游戏进程，请检查 Java 和本次会话日志。");
+        entry->problem = tr("无法启动游戏进程，请检查 Java 设置和本次游戏日志。");
     if (!entry->problem.isEmpty()) entry->message = tr("启动失败。");
     entry->pending.reset();
     entry->refreshed.reset();

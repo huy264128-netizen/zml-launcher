@@ -32,6 +32,7 @@ public:
         summary->setObjectName("instanceSettingSummary");
         labels->addWidget(title);
         labels->addWidget(summary);
+        summary->hide();
         labels->setAlignment(Qt::AlignVCenter);
         row->addLayout(labels, 1);
         editor->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);
@@ -43,6 +44,7 @@ public:
 
     void setSummary(const QString &text, bool selected = false) {
         summary->setText(text);
+        summary->setVisible(!text.isEmpty());
         if (active == selected) return;
         active = selected;
         update();

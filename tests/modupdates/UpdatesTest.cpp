@@ -466,7 +466,9 @@ private slots:
     bytes[20] ^= 0x7f;
     QVERIFY(!f.run(plan).isEmpty());
     bytes[20] ^= 0x7f;
-    QVERIFY(f.run(plan).contains("重复 Mod ID"));
+    const auto conflict = f.run(plan);
+    QVERIFY2(conflict.contains("模组 ID local 重复"), qPrintable(conflict));
+    QVERIFY(conflict.contains("manual.jar") && conflict.contains("new.jar"));
     QVERIFY(f.t.instance.exists("mods/alpha.jar"));
     QVERIFY(!f.t.instance.exists("mods/new.jar"));
     QVERIFY(f.t.instance.exists("mods/manual.jar"));

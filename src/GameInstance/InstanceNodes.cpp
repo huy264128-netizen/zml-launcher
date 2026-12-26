@@ -40,11 +40,11 @@ std::expected<void, QString> validate(const DotMinecraft &minecraft, const QList
     QHash<QString, QString> parents;
     for (const auto &node : nodes) {
         if (!validName(node.child) || (!node.parent.isEmpty() && !validName(node.parent)))
-            return std::unexpected(QStringLiteral("Invalid instance node name."));
+            return std::unexpected(QCoreApplication::translate("GameInstance", "实例或分组名称无效。名称不能为空，不能是「.」「..」，也不能包含斜杠或反斜杠。"));
         if (instances.contains(node.parent))
-            return std::unexpected(QStringLiteral("Collection name conflicts with an instance: %1").arg(node.parent));
+            return std::unexpected(QCoreApplication::translate("GameInstance", "「%1」是实例，不能用作分组。").arg(node.parent));
         if (parents.contains(node.child))
-            return std::unexpected(QStringLiteral("Node has more than one parent or is duplicated: %1").arg(node.child));
+            return std::unexpected(QCoreApplication::translate("GameInstance", "「%1」重复出现。每个实例或分组只能属于一个上级分组。").arg(node.child));
         parents.insert(node.child, node.parent);
     }
     // 将所有未指定父节点的节点挂在唯一的隐式根目录下。
@@ -61,12 +61,12 @@ std::expected<void, QString> validate(const DotMinecraft &minecraft, const QList
     for (qsizetype i = 0; i < pending.size(); ++i) {
         const auto node = pending.at(i);
         if (visited.contains(node))
-            return std::unexpected(QStringLiteral("Instance nodes do not form a tree: repeated node %1").arg(node));
+            return std::unexpected(QCoreApplication::translate("GameInstance", "分组列表中重复出现了「%1」。").arg(node));
         visited.insert(node);
         pending.append(children.value(node));
     }
     if (visited.size() != allNodes.size())
-        return std::unexpected(QStringLiteral("Instance nodes do not form a tree: some nodes cannot reach the root."));
+        return std::unexpected(QCoreApplication::translate("GameInstance", "分组不能移到自身或自己的子分组中。"));
     return {};
 }
 }
@@ -96,12 +96,12 @@ std::expected<void, QString> DotMinecraft::readInstanceNodes() {
         QFile file(path);
         if (!file.open(QIODevice::ReadOnly)) return reject(file.errorString());
         const auto document = QJsonDocument::fromJson(file.readAll());
-        if (!document.isArray()) return reject(QStringLiteral("Instance nodes config must be a JSON array."));
+        if (!document.isArray()) return reject(QCoreApplication::translate("GameInstance", "实例分组文件格式无效，instanceNodes.json 应为 JSON 数组。"));
         for (const auto &entry : document.array()) {
             const auto object = entry.toObject();
             if (!entry.isObject() || object.size() != 2 ||
                 !object.value("parent").isString() || !object.value("child").isString())
-                return reject(QStringLiteral("Each instance node must contain only string parent and child fields."));
+                return reject(QCoreApplication::translate("GameInstance", "实例分组记录无效。每条记录只能包含 parent 和 child 两个文本字段。"));
         }
     }
     auto loaded = instanceNodes;
@@ -142,19 +142,19 @@ std::expected<void, QString> DotMinecraft::setInstanceNodes(QList<InstanceNode> 
 std::expected<void, QString> DotMinecraft::createInstanceFolder(const QString &name, const QString &parent) {
     if (auto valid = validateInstanceNodes(); !valid) return valid;
     if (!validName(name) || (!parent.isEmpty() && !validName(parent)))
-        return std::unexpected(QStringLiteral("Invalid collection name."));
+        return std::unexpected(QCoreApplication::translate("GameInstance", "请输入分组名称。不能使用「.」「..」，也不能包含斜杠或反斜杠。"));
     const auto instances = instanceNames(*this);
     if (instances.contains(name) || instances.contains(parent))
-        return std::unexpected(QStringLiteral("Collection name conflicts with an instance."));
+        return std::unexpected(QCoreApplication::translate("GameInstance", "分组不能与实例同名，请换一个名称。"));
     QSet<QString> collections;
     for (const auto &node : instanceNodes) {
         if (!node.parent.isEmpty()) collections.insert(node.parent);
         if (!instances.contains(node.child)) collections.insert(node.child);
     }
     if (collections.contains(name))
-        return std::unexpected(QStringLiteral("Collection already exists: %1").arg(name));
+        return std::unexpected(QCoreApplication::translate("GameInstance", "已有名为「%1」的分组，请换一个名称。").arg(name));
     if (!parent.isEmpty() && !collections.contains(parent))
-        return std::unexpected(QStringLiteral("Parent collection does not exist: %1").arg(parent));
+        return std::unexpected(QCoreApplication::translate("GameInstance", "找不到目标分组「%1」，请重新选择。").arg(parent));
     auto candidate = instanceNodes;
     candidate.append(InstanceNode{parent, name});
     if (auto valid = validate(*this, candidate); !valid) return valid;
@@ -174,12 +174,12 @@ QStringList DotMinecraft::instanceFolderNames() const {
 std::expected<void, QString> DotMinecraft::renameInstanceFolder(const QString &name, const QString &newName) {
     if (auto valid = validateInstanceNodes(); !valid) return valid;
     if (!instanceFolderNames().contains(name))
-        return std::unexpected(QStringLiteral("Collection does not exist: %1").arg(name));
+        return std::unexpected(QCoreApplication::translate("GameInstance", "找不到分组「%1」，请刷新后重试。").arg(name));
     if (!validName(newName))
-        return std::unexpected(QStringLiteral("Invalid collection name."));
+        return std::unexpected(QCoreApplication::translate("GameInstance", "请输入分组名称。不能使用「.」「..」，也不能包含斜杠或反斜杠。"));
     if (name == newName) return {};
     if (nodeNames(*this).contains(newName))
-        return std::unexpected(QStringLiteral("Node name already exists: %1").arg(newName));
+        return std::unexpected(QCoreApplication::translate("GameInstance", "已有名为「%1」的实例或分组，请换一个名称。").arg(newName));
     auto candidate = instanceNodes;
     for (auto &node : candidate) {
         if (node.parent == name) node.parent = newName;
@@ -197,7 +197,7 @@ std::expected<void, QString> DotMinecraft::removeEmptyInstanceFolder(const QStri
                                      [&](const InstanceNode &node) { return node.child == name; });
     if (folder == candidate.end() || instanceNames(*this).contains(name) ||
         std::any_of(candidate.cbegin(), candidate.cend(), [&](const InstanceNode &node) { return node.parent == name; }))
-        return std::unexpected(QCoreApplication::translate("GameInstance", "只能删除空目录。"));
+        return std::unexpected(QCoreApplication::translate("GameInstance", "只能删除没有实例或子分组的空分组。"));
 
     const auto parent = folder->parent;
     candidate.erase(folder);
@@ -214,9 +214,9 @@ std::expected<void, QString> DotMinecraft::removeEmptyInstanceFolder(const QStri
 std::expected<void, QString> DotMinecraft::moveInstanceNode(const QString &name, const QString &parent) {
     if (auto valid = validateInstanceNodes(); !valid) return valid;
     if (name.isEmpty() || !nodeNames(*this).contains(name))
-        return std::unexpected(QStringLiteral("Node does not exist: %1").arg(name));
+        return std::unexpected(QCoreApplication::translate("GameInstance", "找不到实例或分组「%1」，请刷新后重试。").arg(name));
     if (!parent.isEmpty() && !instanceFolderNames().contains(parent))
-        return std::unexpected(QStringLiteral("Parent collection does not exist: %1").arg(parent));
+        return std::unexpected(QCoreApplication::translate("GameInstance", "找不到目标分组「%1」，请重新选择。").arg(parent));
     auto candidate = instanceNodes;
     bool found = false;
     for (auto &node : candidate) {
@@ -275,10 +275,10 @@ std::expected<void, QString> DotMinecraft::readSelectedInstance() {
     if (!file.open(QIODevice::ReadOnly)) return reject(file.errorString());
     const auto document = QJsonDocument::fromJson(file.readAll());
     if (!document.isObject() || !document.object().value("selectedInstance").isString())
-        return reject(QStringLiteral("Invalid instance selection config."));
+        return reject(QCoreApplication::translate("GameInstance", "无法读取上次选择的实例，请在首页重新选择。"));
     const auto name = document.object().value("selectedInstance").toString();
     if (!name.isEmpty() && !instanceNames(*this).contains(name))
-        return reject(QStringLiteral("Selected instance no longer exists: %1").arg(name));
+        return reject(QCoreApplication::translate("GameInstance", "找不到上次选择的实例「%1」，请重新选择。").arg(name));
     selectedInstance = name;
     return {};
 }
@@ -286,16 +286,16 @@ std::expected<void, QString> DotMinecraft::readSelectedInstance() {
 std::expected<void, QString> DotMinecraft::selectInstance(const QString &name) {
     if (auto valid = validateInstanceNodes(); !valid) return valid;
     if (name.isEmpty() || !instanceNames(*this).contains(name))
-        return std::unexpected(QStringLiteral("Instance does not exist: %1").arg(name));
+        return std::unexpected(QCoreApplication::translate("GameInstance", "找不到实例「%1」，请刷新后重新选择。").arg(name));
     InstanceWriteLocks locks;
     if (!locks.acquire(dotMinecraftDirectory) || QFileInfo(selectedInstanceConfigPath()).isSymLink() ||
         QFileInfo(selectedInstanceConfigPath()).isJunction())
-        return std::unexpected(QCoreApplication::translate("GameInstance", "游戏目录正忙或选择文件不可写，未更改启动选择。"));
+        return std::unexpected(QCoreApplication::translate("GameInstance", "游戏目录正忙或无法保存选择，当前实例未更改。"));
     for (const auto &item : std::as_const(instances)) {
         if (item.name() != name || item.config.isEmpty()) continue;
         const auto marker = item.versionAsInstance ? item.directory.filePath(name + ".json") : item.config;
         if (!QFileInfo(marker).isFile())
-            return std::unexpected(QCoreApplication::translate("GameInstance", "实例已移动，请重新加载目录。"));
+            return std::unexpected(QCoreApplication::translate("GameInstance", "实例已移动，请重新加载游戏目录。"));
     }
     QSaveFile file(selectedInstanceConfigPath());
     if (!file.open(QIODevice::WriteOnly)) return std::unexpected(file.errorString());

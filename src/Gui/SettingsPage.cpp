@@ -43,21 +43,14 @@ bool canDiscard(const SettingsSection &section) {
 
 QString describe(const SettingsSection &section) {
   using Error = SettingsSection::Error;
-  using Mode = SettingsSection::SaveMode;
   const auto state = section.state();
   QStringList parts;
   if (!state.writable || state.error == Error::Load)
     parts << SettingsPage::tr("只读");
-  else if (section.saveMode() == Mode::Immediate)
-    parts << SettingsPage::tr("更改即时生效");
-  else if (section.saveMode() == Mode::Explicit)
-    parts << SettingsPage::tr("应用后生效");
-  else
-    parts << SettingsPage::tr("按本页操作分别保存");
   if (state.dirty)
     parts << SettingsPage::tr("有未保存的更改");
   if (state.busy)
-    parts << SettingsPage::tr("处理中");
+    parts << SettingsPage::tr("正在处理中");
   switch (state.error) {
   case Error::Load:
     parts << SettingsPage::tr("读取失败");
@@ -104,6 +97,7 @@ SettingsPage::SettingsPage(QWidget *parent) : QWidget(parent) {
   navigation->setVerticalScrollMode(QAbstractItemView::ScrollPerPixel);
   navigation->setTextElideMode(Qt::ElideRight);
   navigation->setWordWrap(true);
+  navigation->setResizeMode(QListView::Adjust);
   navigation->setSpacing(2);
   navigation->setCursor(Qt::PointingHandCursor);
   layout->addWidget(navigation);
@@ -136,7 +130,7 @@ SettingsPage::SettingsPage(QWidget *parent) : QWidget(parent) {
 
   content = new QStackedWidget(panel);
   content->setObjectName("settingsContent");
-  placeholder = new QLabel(tr("尚未添加设置分类。"), content);
+  placeholder = new QLabel(tr("暂无可用的设置。"), content);
   placeholder->setAlignment(Qt::AlignCenter);
   placeholder->setWordWrap(true);
   content->addWidget(placeholder);
@@ -261,17 +255,19 @@ void SettingsPage::updateEntry(Entry &entry) {
                       : state.busy                                ? "… "
                                                                   : "";
   entry.item->setText(QString::fromUtf8(marker) + page.title);
-  entry.item->setToolTip(page.title + "\n" + text);
+  entry.item->setToolTip(text.isEmpty() ? page.title : page.title + "\n" + text);
   entry.item->setData(Qt::AccessibleDescriptionRole, text);
   if (blockedKey == page.key && !state.dirty && !state.busy)
     blockedKey.clear();
   if (currentPageKey() != page.key)
     return;
 
-  status->setText(blockedKey == page.key
-                      ? text + tr("。请先处理本页操作或更改，再关闭窗口。")
-                      : text);
-  status->show();
+  QString message = text;
+  if (blockedKey == page.key)
+    message += state.busy ? tr("。请等本页操作结束后再关闭窗口。")
+                          : tr("。请保存或放弃本页更改后再关闭窗口。");
+  status->setText(message);
+  status->setVisible(!status->text().isEmpty());
   const bool standard =
       section->saveMode() == SettingsSection::SaveMode::Explicit;
   apply->setVisible(standard);
@@ -337,7 +333,7 @@ void SettingsPage::updateNavigationSize() {
   const int unit = qMax(16, navigation->fontMetrics().height());
   const bool compact = width() < qMax(820, unit * 44);
   // 给较长的译名留出空间，动态添加分类时保持表单宽度稳定。
-  navigation->setFixedWidth(compact ? qBound(110, unit * 9, 160)
+  navigation->setFixedWidth(compact ? qBound(130, unit * 10, 176)
                                     : qBound(180, unit * 13, 260));
   const int side = qMax(20, unit);
   navigation->setIconSize({side, side});

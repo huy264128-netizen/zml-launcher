@@ -92,7 +92,8 @@ void OfflineLaunchController::startReserved(const DotMinecraft &minecraft, const
             const auto versions = QDir(directory->dotMinecraftDirectory.canonicalPath()).filePath("versions");
             if (candidate.isSymLink() || candidate.isJunction() || parent != versions) {
                 if (path == source.versionDirectory) {
-                    fail(tr("关联版本不在原游戏根的 versions 目录中，请重新加载。"), path.path());
+                    fail(tr("此实例的关联版本不在当前游戏目录的 versions 文件夹内，或使用了链接。请重新加载游戏目录。"),
+                         path.path());
                     return;
                 }
                 continue;
@@ -114,7 +115,7 @@ void OfflineLaunchController::startReserved(const DotMinecraft &minecraft, const
         }
     }
     if (source.versionAsInstance) {
-        fail(tr("版本实例的文件缺失或已改变，请重新加载游戏目录。"), source.versionDirectory.path());
+        fail(tr("版本绑定实例的文件缺失或已改变，请重新加载游戏目录。"), source.versionDirectory.path());
         return;
     }
     // GameInstaller 必须自行持有 install.lock，完成后再接回共享文件的读取租约。
@@ -129,7 +130,7 @@ void OfflineLaunchController::startReserved(const DotMinecraft &minecraft, const
         fail(message, path);
     };
     connect(&installer, &QObject::destroyed, operation, [abort] {
-        abort(tr("安装器已销毁，取消启动。"));
+        abort(tr("安装任务已结束，游戏未能启动。请重新启动游戏。"));
     });
     connect(job, &ManagedInstall::failed, operation, abort);
     connect(job, &ManagedInstall::installing, operation, [this, operation, fail](const QString &message) {

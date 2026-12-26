@@ -27,7 +27,7 @@ void verifyParents(const Plan &plan, const QString &path) {
         const auto id = directoryId(parent);
         const auto stamp = plan.stamps.constFind(parent.absolutePath());
         require(stamp == plan.stamps.cend() || stamp->digest != "dir" || id == stamp->identity,
-                QCoreApplication::translate("GameInstance", "操作目录被外部替换：") + parent.path());
+                QCoreApplication::translate("GameInstance", "操作目录被外部替换：%1").arg(parent.path()));
     }
 }
 
@@ -35,12 +35,12 @@ void relocate(const Plan &plan, const QString &from, const QString &to, bool dir
     verifyParents(plan, from);
     verifyParents(plan, to);
     require(identify(from, directory) == id && !occupied(QFileInfo(to)),
-            QCoreApplication::translate("GameInstance", "源已改变或目标被占用：") + to);
+            QCoreApplication::translate("GameInstance", "原文件或目录已变化，或目标位置已被占用：%1").arg(to));
     if (directory) {
         life::moveDirectory(from, to);
     } else {
         require(bool(moveFileNoReplace(QFileInfo(from).filesystemFilePath(), QFileInfo(to).filesystemFilePath())),
-                QCoreApplication::translate("GameInstance", "无法移动文件，请检查权限及所在磁盘：") + to);
+                QCoreApplication::translate("GameInstance", "无法移动文件，请检查权限及所在磁盘：%1").arg(to));
     }
 }
 
@@ -52,7 +52,7 @@ void journal(const QTemporaryDir &stage, const QJsonObject &doc) {
     require((!occupied(info) || (!link(info) && hardLinkCount(info.filesystemFilePath()) == 1u)) &&
                 file.open(QIODevice::WriteOnly | QIODevice::Append) &&
                 file.write(bytes) == bytes.size() && file.flush(),
-            QCoreApplication::translate("GameInstance", "无法保存实例回退记录。"));
+            QCoreApplication::translate("GameInstance", "无法保存还原实例所需的操作记录。"));
 }
 
 std::unique_ptr<QLockFile> cloudLock(const QDir &game) {
@@ -64,14 +64,14 @@ std::unique_ptr<QLockFile> cloudLock(const QDir &game) {
     auto lock = std::make_unique<QLockFile>(path);
     lock->setStaleLockTime(0);
     require(!occupied(QFileInfo(path)) && lock->tryLock(0),
-            QCoreApplication::translate("GameInstance", "实例正在同步，或无法创建同步锁：") + game.path());
+            QCoreApplication::translate("GameInstance", "实例正在同步，或无法创建同步锁：%1").arg(game.path()));
     return lock;
 }
 } // namespace
 
 Transaction::Transaction(Plan &plan)
     : plan(plan), stage(plan.root.filePath("zml/.instance-operation-XXXXXX")) {
-    require(stage.isValid(), QCoreApplication::translate("GameInstance", "无法创建实例事务暂存目录。"));
+    require(stage.isValid(), QCoreApplication::translate("GameInstance", "无法创建本次实例操作所需的临时目录。"));
     plan.watchDirectory(QDir(stage.path()));
     journal(stage, {{"format", "zml-instance-operation"}, {"version", 1},
                     {"instanceId", plan.change.instanceId}, {"name", plan.change.name},
@@ -89,7 +89,7 @@ void Transaction::record(const Move &move) {
 void Transaction::move(const QString &from, const QString &to, bool directory) {
     checkpoint(plan.cancel);
     const auto id = identify(from, directory);
-    require(id.has_value(), QCoreApplication::translate("GameInstance", "无法确认原文件身份：") + from);
+    require(id.has_value(), QCoreApplication::translate("GameInstance", "无法确认文件是否仍是操作前的原文件：%1").arg(from));
     const auto old = plan.stamps.constFind(from);
     if (directory && old != plan.stamps.cend() && old->digest == "dir")
         require(old->identity == *id, QCoreApplication::translate("GameInstance", "原目录在操作过程中被更换。"));
@@ -105,13 +105,13 @@ void Transaction::createDirectory(const QString &path) {
     const auto expected = plan.stamps.value(path);
     if (occupied(QFileInfo(path))) {
         require(expected.digest == "dir" && directoryId(QDir(path)) == expected.identity,
-                QCoreApplication::translate("GameInstance", "目录已被外部替换或占用：") + path);
+                QCoreApplication::translate("GameInstance", "目录已被外部替换或占用：%1").arg(path));
         return;
     }
-    require(expected.digest == "absent-dir", QCoreApplication::translate("GameInstance", "原目录已消失：") + path);
+    require(expected.digest == "absent-dir", QCoreApplication::translate("GameInstance", "原目录已消失：%1").arg(path));
     Move step{{}, path, true, {}};
     record(step);
-    require(QDir().mkdir(path), QCoreApplication::translate("GameInstance", "无法创建目录：") + path);
+    require(QDir().mkdir(path), QCoreApplication::translate("GameInstance", "无法创建目录：%1").arg(path));
     step.identity = directoryId(QDir(path));
     plan.stamps.insert(path, {step.identity, "dir"});
     steps.append(step);
@@ -130,19 +130,19 @@ void Transaction::replace(const QString &path, const QByteArray &bytes) {
     if (plan.stamps.contains(path))
         plan.checkFile(path);
     else
-        require(!occupied(QFileInfo(path)), QCoreApplication::translate("GameInstance", "新配置路径已被占用：") + path);
+        require(!occupied(QFileInfo(path)), QCoreApplication::translate("GameInstance", "新配置路径已被占用：%1").arg(path));
     const auto incoming = stage.filePath("next-" + QString::number(steps.size()));
     verifyParents(plan, incoming);
     const QFileInfo info(path);
-    require(!info.exists() || info.isWritable(), QCoreApplication::translate("GameInstance", "配置为只读，未覆盖：") + path);
+    require(!info.exists() || info.isWritable(), QCoreApplication::translate("GameInstance", "配置为只读，未覆盖：%1").arg(path));
     QFile file(incoming);
-    require(file.open(QIODevice::WriteOnly | QIODevice::NewOnly), QCoreApplication::translate("GameInstance", "无法暂存新配置：") + path);
+    require(file.open(QIODevice::WriteOnly | QIODevice::NewOnly), QCoreApplication::translate("GameInstance", "无法将新配置写入临时文件：%1").arg(path));
     const auto id = identify(incoming, false);
     require(id.has_value(), QCoreApplication::translate("GameInstance", "无法核对暂存文件。"));
     scratch.insert(incoming, {*id, {}});
     const auto mode = info.exists() ? info.permissions() : QFile::Permissions(QFile::ReadOwner | QFile::WriteOwner);
     require(file.setPermissions(mode) && file.write(bytes) == bytes.size() && file.flush(),
-            QCoreApplication::translate("GameInstance", "暂存新配置失败，请检查磁盘空间和权限：") + path);
+            QCoreApplication::translate("GameInstance", "无法写入新配置的临时文件，请检查磁盘空间和写入权限：%1").arg(path));
     file.close();
     scratch[incoming].digest = hash(bytes);
     if (info.exists()) retire(path);
@@ -170,7 +170,7 @@ bool Transaction::clean() {
 QString Transaction::finish() {
     verifyParents(plan, stage.filePath("journal.jsonl"));
     journal(stage, {{"committed", true}});
-    return clean() ? QString{} : QCoreApplication::translate("GameInstance", "操作已完成，暂存文件未全部清理，请检查：") + stage.path();
+    return clean() ? QString{} : QCoreApplication::translate("GameInstance", "操作已完成，但仍有临时文件未清理，请检查：%1").arg(stage.path());
 }
 
 void Transaction::rollback(const QString &message) {
@@ -180,20 +180,20 @@ void Transaction::rollback(const QString &message) {
             if (it->from.isEmpty()) {
                 verifyParents(plan, it->to);
                 require(identify(it->to, true) == it->identity && QDir().rmdir(it->to),
-                        QCoreApplication::translate("GameInstance", "新目录已被占用：") + it->to);
+                        QCoreApplication::translate("GameInstance", "新目录已被占用：%1").arg(it->to));
             } else {
                 // 保存后的配置还可能被不遵守锁的外部程序原地编辑。不能把这些新内容当临时文件清理。
                 const auto pending = scratch.constFind(it->from);
                 if (pending != scratch.cend())
                     require(hash(readSmall(it->to, life::maxManifest)) == pending->digest,
-                            QCoreApplication::translate("GameInstance", "已保存的文件又被更改：") + it->to);
+                            QCoreApplication::translate("GameInstance", "已保存的文件又被更改：%1").arg(it->to));
                 relocate(plan, it->to, it->from, it->directory, it->identity);
             }
         });
         if (!result) errors.append(result.error());
     }
     if (!errors.isEmpty() || !clean())
-        throw Failure{message + QCoreApplication::translate("GameInstance", "\n回退或清理未完成。请保留原文件和事务日志：") + stage.path() +
+        throw Failure{message + QCoreApplication::translate("GameInstance", "\n未能完全还原或清理文件。请保留原文件和以下目录中的操作日志：%1").arg(stage.path()) +
                       '\n' + errors.join('\n')};
     throw Failure{message};
 }

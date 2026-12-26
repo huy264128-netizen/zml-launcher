@@ -46,8 +46,7 @@ Result<VersionSpec> readMinecraft(const QJsonObject &mc) {
   else if (type == "quilt")
     spec.quiltVersion = number;
   else
-    return std::unexpected(QCoreApplication::translate("InstallVersion", "不支持的 CurseForge 加载器：") +
-                           type);
+    return std::unexpected(QCoreApplication::translate("InstallVersion", "不支持的 CurseForge 加载器：%1").arg(type));
   return spec;
 }
 
@@ -63,7 +62,7 @@ Result<QString> destination(ResourceKind kind, const QString &name) {
       return QStringLiteral("shaderpacks");
   }
   return std::unexpected(
-      QCoreApplication::translate("InstallVersion", "清单未提供可确定的安装目录或文件类型不支持：") + name);
+      QCoreApplication::translate("InstallVersion", "清单未提供可确定的安装目录或文件类型不支持：%1").arg(name));
 }
 
 Result<QList<ModInfo>> resolve(CurseForgeSource &source,
@@ -206,7 +205,7 @@ Result<void> PackImport::prepare(const ModLibrary &library,
     return {};
   if (!CurseForgeSource::available())
     return std::unexpected(QCoreApplication::translate("InstallVersion",
-        "请在「设置 → 镜像源 → CurseForge」输入获授权的 API Key 或启用镜像。"));
+        "请在「设置 → 镜像源 → CurseForge」输入获授权的 API 密钥（API Key），或启用镜像。"));
   CurseForgeSource source;
   QSet<QString> targets;
   // 先核实所有条目和分发许可，再命中缓存或提交下载。缺失文件不能当作成功。
@@ -233,7 +232,7 @@ Result<void> PackImport::prepare(const ModLibrary &library,
       const auto key = relative.toCaseFolded();
       if (targets.contains(key) || pack->game.exists(relative))
         return std::unexpected(
-            QCoreApplication::translate("InstallVersion", "CurseForge 清单与其他文件冲突：") + relative);
+            QCoreApplication::translate("InstallVersion", "CurseForge 清单与其他文件冲突：%1").arg(relative));
       targets.insert(key);
       items.append({ref, file, *folder, {}, {}});
       if (info.project.kind == ResourceKind::Mod && release.dependencies) {
@@ -284,8 +283,7 @@ Result<void> PackImport::linkFiles(const ModLibrary &library,
     }
     if (item.libraryEntry.isEmpty())
       return std::unexpected(
-          QCoreApplication::translate("InstallVersion", "无法确认 CurseForge 文件的共享库链接：") +
-          item.file.fileName);
+          QCoreApplication::translate("InstallVersion", "无法确认 CurseForge 文件的共享资源库链接：%1").arg(item.file.fileName));
     files.insert(item.folder + '/' + item.file.fileName,
                  QJsonObject{{"projectId", item.ref.projectId},
                              {"releaseId", item.ref.releaseId},
@@ -318,8 +316,7 @@ Result<void> PackImport::recordOrigins(const QDir &instance,
     const auto entry = origin["libraryEntry"].toString();
     if (entry.isEmpty() ||
         !library.linkedEntry(instance.filePath(relative), entry))
-      return std::unexpected(QCoreApplication::translate("InstallVersion", "导入后模组链接已改变：") +
-                             record.fileName);
+      return std::unexpected(QCoreApplication::translate("InstallVersion", "导入后模组链接已改变：%1").arg(record.fileName));
     record.sourceId = "curseforge";
     record.projectId = origin["projectId"].toString();
     record.releaseId = origin["releaseId"].toString();

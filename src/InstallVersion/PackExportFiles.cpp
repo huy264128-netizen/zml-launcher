@@ -36,11 +36,11 @@ Result<QByteArray> readSmall(const QFileInfo &file, qint64 limit) {
   QFile input(file.absoluteFilePath());
   if (!identity || link(file) || file.canonicalFilePath() != file.absoluteFilePath() || file.size() < 0 ||
       file.size() > limit || !input.open(QIODevice::ReadOnly) || input.size() != file.size())
-    return std::unexpected(QCoreApplication::translate("InstallVersion", "文件不可用、含链接或过大：") + file.fileName());
+    return std::unexpected(QCoreApplication::translate("InstallVersion", "文件不可用、含链接或过大：%1").arg(file.fileName()));
   auto bytes = input.read(file.size() + 1);
   if (input.error() != QFile::NoError || bytes.size() != file.size() ||
       regularFileIdentity(file.filesystemFilePath()) != identity)
-    return std::unexpected(QCoreApplication::translate("InstallVersion", "文件读取失败或已发生变化：") + file.fileName());
+    return std::unexpected(QCoreApplication::translate("InstallVersion", "文件读取失败或已发生变化：%1").arg(file.fileName()));
   return bytes;
 }
 
@@ -53,7 +53,7 @@ Result<QJsonDocument> metadata(const QDir &game, const QString &path, bool optio
     return std::unexpected(bytes.error());
   const auto doc = QJsonDocument::fromJson(*bytes);
   if (doc.isNull())
-    return std::unexpected(QCoreApplication::translate("InstallVersion", "实例记录不是有效的 JSON：") + path);
+    return std::unexpected(QCoreApplication::translate("InstallVersion", "实例记录不是有效的 JSON：%1").arg(path));
   return doc;
 }
 
@@ -61,7 +61,7 @@ Result<QJsonObject> dependencies(const QDir &game, bool version) {
   if (version) {
     const auto entry = metadata(game, game.dirName() + ".json");
     if (!entry || !entry->isObject() || entry->object()["id"] != game.dirName())
-      return std::unexpected(QCoreApplication::translate("InstallVersion", "无法确认版本实例的入口 JSON。"));
+      return std::unexpected(QCoreApplication::translate("InstallVersion", "无法确认版本绑定实例的入口 JSON。"));
   }
   const auto config = metadata(game, version ? "zml/version.json" : "zml/config.json");
   if (!config || !config->isObject())
@@ -71,7 +71,7 @@ Result<QJsonObject> dependencies(const QDir &game, bool version) {
     return std::unexpected(QCoreApplication::translate("InstallVersion", "不能导出共享托管版本。"));
   for (const auto *key : {"optifineVersion", "liteloaderVersion", "riftVersion", "cleanroomLoaderVersion"})
     if (fields.contains(key) && fields.value(key) != "")
-      return std::unexpected(QCoreApplication::translate("InstallVersion", "此加载器无法用标准 .mrpack 依赖表达：") + key);
+      return std::unexpected(QCoreApplication::translate("InstallVersion", "此加载器无法用标准 .mrpack 依赖表达：%1").arg(key));
 
   const QMap<QString, QString> supported{{"minecraftVersion", "minecraft"},
                                          {"forgeVersion", "forge"},
@@ -90,7 +90,7 @@ Result<QJsonObject> dependencies(const QDir &game, bool version) {
     const auto number = value.toString();
     if (!number.contains(exact) || !number.contains(digit) || number.contains(range) ||
         number.endsWith('.') || number.endsWith('+') || number.contains(".."))
-      return std::unexpected(QCoreApplication::translate("InstallVersion", "需要明确的版本号：") + it.value());
+      return std::unexpected(QCoreApplication::translate("InstallVersion", "请指定具体版本号：%1").arg(it.value()));
     result.insert(it.value(), number);
   }
   if (!result.contains("minecraft") || result.size() > 2)
@@ -157,9 +157,9 @@ Result<Artifact> inspect(const QFileInfo &file, const QString &path, const Origi
 
   const auto entry = library.linkedEntry(file.absoluteFilePath(), claimed);
   if (!entry || (*links > 1 && entry->isEmpty()))
-    return std::unexpected(QCoreApplication::translate("InstallVersion", "共享库文件身份不符或存在未知硬链接。"));
+    return std::unexpected(QCoreApplication::translate("InstallVersion", "共享资源库中的文件已被替换或含有无法识别的硬链接。"));
   if (!entry->isEmpty() && !entry->startsWith("modrinth--") && !entry->startsWith("local--"))
-    return std::unexpected(QCoreApplication::translate("InstallVersion", "CurseForge 或其他受限共享库文件，请按原项目许可安装。"));
+    return std::unexpected(QCoreApplication::translate("InstallVersion", "CurseForge 或其他受限共享资源库文件，请按原项目许可安装。"));
 
   Artifact item;
   item.path = path;
@@ -257,7 +257,7 @@ struct Scanner {
         result.excluded.append({path, QCoreApplication::translate("InstallVersion", "隐藏项、链接或隐私相关路径。")});
       } else if (file.isDir()) {
         if (!directory(file))
-          return std::unexpected(QCoreApplication::translate("InstallVersion", "配置目录不可读或已被替换：") + path);
+          return std::unexpected(QCoreApplication::translate("InstallVersion", "配置目录不可读或已被替换：%1").arg(path));
         if (auto next = configs(QDir(file.absoluteFilePath()), path); !next)
           return next;
       } else if (!formats.contains(file.suffix().toLower()) || !file.isFile() ||
@@ -310,7 +310,7 @@ Result<Snapshot> scan(const QDir &game, std::stop_token cancel) {
     if (!dir.exists() && !link(dir))
       continue;
     if (!directory(dir))
-      return std::unexpected(QCoreApplication::translate("InstallVersion", "目录不可读或包含链接：") + folder);
+      return std::unexpected(QCoreApplication::translate("InstallVersion", "目录不可读或包含链接：%1").arg(folder));
     if (folder == "config" || folder == "defaultconfigs") {
       if (auto found = scanner.configs(QDir(dir.absoluteFilePath()), folder); !found)
         return std::unexpected(found.error());

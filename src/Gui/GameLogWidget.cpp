@@ -160,7 +160,7 @@ GameLogWidget::GameLogWidget(QWidget *parent) : QWidget(parent) {
     levels->addItem(tr("其他输出"), Level::Other);
     filter = new QLineEdit(this);
     filter->setObjectName("gameLogFilter");
-    filter->setAccessibleName(tr("过滤日志"));
+    filter->setAccessibleName(tr("筛选日志"));
     filter->setPlaceholderText(tr("按关键词、线程或来源筛选日志"));
     filter->setClearButtonEnabled(true);
     auto *find = new QShortcut(QKeySequence::Find, this);
@@ -168,7 +168,8 @@ GameLogWidget::GameLogWidget(QWidget *parent) : QWidget(parent) {
         filter->setFocus();
         filter->selectAll();
     });
-    auto *reset = new QPushButton(tr("清空日志"), this);
+    auto *reset = new QPushButton(tr("清空当前日志"), this);
+    reset->setToolTip(tr("清空本次运行在查看器中的全部日志，包括已筛掉的行。磁盘上的日志文件会保留。"));
     reset->setObjectName("clearGameLog");
     toolbar->addWidget(levels);
     toolbar->addWidget(filter, 1);
@@ -313,5 +314,5 @@ void GameLogWidget::render(qsizetype first, int removeCount) {
     const auto total = history.size() + partial.has_value();
     const int shown = view->blockCount() - 1 + showPartial;
     count->setText(tr("显示 %1 / %2 行").arg(shown).arg(total));
-    view->setPlaceholderText(total ? tr("没有符合筛选条件的日志") : tr("游戏启动后，日志会显示在这里。"));
+    view->setPlaceholderText(total ? tr("没有符合筛选条件的日志") : tr("暂无日志，游戏输出会显示在这里。"));
 }

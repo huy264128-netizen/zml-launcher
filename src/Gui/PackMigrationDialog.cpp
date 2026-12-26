@@ -37,7 +37,7 @@ QString action(pm::Kind kind) {
   case pm::Kind::Removed:
     return QObject::tr("移除");
   case pm::Kind::Replaced:
-    return QObject::tr("更替");
+    return QObject::tr("替换");
   case pm::Kind::Kept:
     return QObject::tr("保留");
   case pm::Kind::Omitted:
@@ -84,10 +84,12 @@ public:
   }
   QVariant headerData(int section, Qt::Orientation orientation,
                       int role) const override {
+    if (orientation == Qt::Horizontal && role == Qt::ToolTipRole && (section == 2 || section == 3))
+      return tr("为方便比较，这里只显示整合包中记录的文件校验值的前 12 位。");
     if (orientation != Qt::Horizontal || role != Qt::DisplayRole)
       return {};
-    return QStringList{tr("变更"), tr("相对路径"), tr("原包摘要"),
-                       tr("目标摘要"), tr("说明")}
+    return QStringList{tr("变更"), tr("相对路径"), tr("原包校验值"),
+                       tr("新包校验值"), tr("说明")}
         .value(section);
   }
 
@@ -133,19 +135,19 @@ QString overview(const pm::Preview &view) {
     }
   }
   lines << QString{}
-        << QObject::tr("文件  新增 %1  移除 %2  更替 %3  保留 %4  跳过 %5")
+        << QObject::tr("文件  新增 %1  移除 %2  替换 %3  保留 %4  跳过 %5")
                .arg(added)
                .arg(removed)
                .arg(replaced)
                .arg(kept)
                .arg(omitted)
-        << QObject::tr("移除和跳过仅影响新副本。原实例和启动选择保持不变。")
+        << QObject::tr("标为「移除」或「跳过」的文件不会放入新实例。原实例的文件和当前启动选择不变。")
         << QObject::tr("复制本地数据 %1，包含 %2 个存档文件。")
                .arg(QLocale().formattedDataSize(view.copyBytes))
                .arg(view.saveFiles)
-        << QObject::tr("整合包最多下载 %1。目标环境按锁定版本复用或另行安装。")
+        << QObject::tr("整合包最多需要下载 %1。缺少的游戏版本和加载器将另行安装。")
                .arg(QLocale().formattedDataSize(view.downloadBytes))
-        << QObject::tr("发布前为原实例保存配置版本。存档不在配置版本内。")
+        << QObject::tr("迁移前会自动保存原实例的配置修订版。它不包含存档，请另行备份。")
         << QString{} << QObject::tr("兼容性与注意事项");
   for (const auto &warning : view.warnings)
     lines << QStringLiteral("• ") + warning;
@@ -193,15 +195,14 @@ PackMigrationDialog::PackMigrationDialog(DownloadManager &downloads,
   auto *layout = new QVBoxLayout(this);
   layout->setSpacing(10);
   auto *heading =
-      plain(tr("从 %1 迁移到新实例").arg(request.instance.dirName()));
+      plain(tr("从「%1」创建新实例").arg(request.instance.dirName()));
   auto font = heading->font();
   font.setBold(true);
   font.setPointSize(font.pointSize() + 2);
   heading->setFont(font);
   layout->addWidget(heading);
   layout->addWidget(
-      plain(tr("保留原实例和已修改的配置。只启用目标包的模组，跨版本兼容性需自"
-               "行验证。请先关闭游戏并备份重要存档。")));
+      plain(tr("新实例只会启用新版整合包中的模组。请先退出游戏并备份存档。")));
   auto button = [this](const QString &text, const char *name) {
     auto *b = new QPushButton(text, this);
     b->setObjectName(name);
@@ -222,7 +223,7 @@ PackMigrationDialog::PackMigrationDialog(DownloadManager &downloads,
   fileRow->addWidget(archive, 1);
   fileRow->addWidget(choose);
   form->addRow(tr("目标整合包"), fileRow);
-  optionalFiles = new QCheckBox(tr("获取全部可选文件"));
+  optionalFiles = new QCheckBox(tr("同时下载全部可选文件"));
   optionalFiles->setObjectName("migrationIncludeOptional");
   optionalFiles->hide();
   form->addRow(QString{}, optionalFiles);
@@ -244,7 +245,7 @@ PackMigrationDialog::PackMigrationDialog(DownloadManager &downloads,
   summary->setObjectName("migrationSummary");
   summary->setReadOnly(true);
   summary->setPlaceholderText(tr(
-      "选择可信整合包后预览。预览只读取本地文件，不会安装、联网或创建快照。"));
+      "请选择可信的整合包。"));
   tabs->addTab(summary, tr("迁移概览"));
   auto *files = new QWidget;
   auto *list = new QVBoxLayout(files);
@@ -352,7 +353,7 @@ void PackMigrationDialog::setResolvedPack(pm::ResolvedPack pack) {
   resolved = std::move(pack);
   archive->setReadOnly(bool(resolved.pack));
   archive->setText(
-      resolved.pack ? tr("CurseForge · %1（已解析）").arg(resolved.pack->name)
+      resolved.pack ? tr("CurseForge · %1（文件已核对）").arg(resolved.pack->name)
                     : QString{});
   invalidate();
 }
@@ -361,7 +362,7 @@ void PackMigrationDialog::updateActions() {
   const bool editable = !busy && !changed;
   source->setEnabled(editable);
   optionalFiles->setEnabled(editable && !resolved.pack);
-  previewButton->setText(source->currentIndex() && !resolved.pack ? tr("核验并获取…") : tr("预览迁移"));
+  previewButton->setText(source->currentIndex() && !resolved.pack ? tr("检查并下载…") : tr("预览迁移"));
   for (auto *widget :
        {static_cast<QWidget *>(archive), static_cast<QWidget *>(choose),
         static_cast<QWidget *>(name), static_cast<QWidget *>(saves)})
@@ -386,10 +387,9 @@ void PackMigrationDialog::invalidate() {
   setFiles({});
   const bool fetch = source->currentIndex() && !resolved.pack;
   summary->setPlaceholderText(fetch
-      ? tr("先选择 CurseForge 包。确认获取文件后将联网核验分发许可，缺失文件会下载到本地共享库。")
-      : tr("预览仅读取本地文件，不安装、联网或创建快照。"));
-  status->setText(fetch ? tr("核验并获取后预览，创建新实例需要单独确认。")
-                        : tr("请先预览，再核对运行依赖和文件变更。"));
+      ? tr("预览前需联网检查 CurseForge 下载权限并下载缺少的文件。")
+      : tr("预览不会修改原实例。"));
+  status->clear();
   updateActions();
 }
 
@@ -414,15 +414,15 @@ void PackMigrationDialog::buildPreview() {
       status->setText(tr("预览已取消。"));
     else if (!result) {
       summary->setPlainText(result.error());
-      status->setText(tr("无法预览，请查看概览中的原因。"));
+      status->setText(tr("无法预览，请查看「迁移概览」中的原因。"));
     } else {
       plan = std::move(*result);
       const auto view = pm::preview(plan);
       summary->setPlainText(overview(view));
       setFiles(view.files);
       status->setText(pm::executable(plan)
-                          ? tr("请确认目标环境和本地数据的保留方式。")
-                          : tr("存在冲突，未允许迁移。请查看概览。"));
+                          ? tr("请核对新版要求的游戏版本、加载器，以及要复制或跳过的文件。")
+                          : tr("存在冲突，暂时无法迁移。请查看「迁移概览」中的原因。"));
     }
     updateActions();
   });
@@ -431,7 +431,7 @@ void PackMigrationDialog::buildPreview() {
 void PackMigrationDialog::preparationFailed(const QString &message) {
   busy = false;
   invalidate();
-  status->setText(cancel->load() ? tr("已取消获取，未发布新实例。") : message);
+  status->setText(cancel->load() ? tr("已取消下载，未创建新实例。") : message);
 }
 
 void PackMigrationDialog::prepareCurseForge() {
@@ -443,22 +443,21 @@ void PackMigrationDialog::prepareCurseForge() {
     if (!result->isCurseForge()) return preparationFailed(tr("请选择 CurseForge 导出包。"));
     auto job = std::make_shared<PackImport>(std::move(*result));
     const bool optional = optionalFiles->isChecked();
-    if (!confirm(this, tr("获取 CurseForge 整合包"),
-                 tr("「%1」 · Minecraft %2\n%3\n将向 CurseForge 核验清单列出的发布，"
-                    "下载缺失文件到共享库并预览。不会启动游戏或更改原实例。")
+    if (!confirm(this, tr("下载 CurseForge 整合包文件"),
+                 tr("「%1」 · Minecraft %2\n%3\n将向 CurseForge 核对整合包中的文件，下载缺少的文件并显示预览。不会启动游戏或更改原实例。")
                      .arg(job->pack->name, job->pack->spec.minecraftVersion,
                           optional ? tr("包含 %1 项可选文件").arg(job->optionalCount())
-                                   : tr("仅获取必需文件")), tr("确认获取"))) {
+                                   : tr("只下载必需文件")), tr("下载并预览"))) {
       cancel->store(true);
       return preparationFailed({});
     }
     if (job->needsApi(optional) && !CurseForgeSource::available()) {
       configureCurseForge(this);
       if (!CurseForgeSource::available())
-        return preparationFailed(tr("未配置 CurseForge，未发送请求。"));
+        return preparationFailed(tr("尚未设置 CurseForge API 密钥，本次未连接 CurseForge。"));
     }
     if (cancel->load()) return preparationFailed({});
-    status->setText(tr("正在核验分发权限与共享库…"));
+    status->setText(tr("正在检查下载权限和本地文件…"));
     (void)QtConcurrent::run([job, library = root.modLibrary(), optional, flag = cancel] {
       return job->prepare(library, optional, flag);
     }).then(this, [this, job](pm::Result<void> ready) {
@@ -471,7 +470,7 @@ void PackMigrationDialog::prepareCurseForge() {
 }
 
 void PackMigrationDialog::fetchCurseForge(std::shared_ptr<PackImport> job) {
-  status->setText(tr("正在下载目标包文件…"));
+  status->setText(tr("正在下载新版整合包的文件…"));
   // 专属安装器，只销毁本次准备任务。下载后端仍与首页及中心共享。
   auto *installer = new GameInstaller(downloads, this, false);
   fetching = installer;
@@ -496,7 +495,7 @@ void PackMigrationDialog::fetchCurseForge(std::shared_ptr<PackImport> job) {
 }
 
 void PackMigrationDialog::verifyCurseForge(std::shared_ptr<PackImport> job) {
-  status->setText(tr("正在复核暂存内容、授权与依赖…"));
+  status->setText(tr("正在核对已下载的文件、分发权限和依赖…"));
   (void)QtConcurrent::run([job, library = root.modLibrary(), flag = cancel]()
                            -> pm::Result<pm::ResolvedPack> {
     if (auto linked = job->linkFiles(library, flag); !linked)
@@ -519,12 +518,9 @@ void PackMigrationDialog::apply() {
   const auto confirmed = plan;
   if (!confirm(
           this, tr("确认创建新实例"),
-          tr("新建「%"
-             "1」，必要时下载运行环境和目标文件。发布前保存原实例配置版本。\n\n"
-             "模组和脚本可能在启动时执行。世界副本可能不兼容，请仅使用可信包并"
-             "保留备份。")
+          tr("将备份原实例的配置，创建「%1」并下载缺少的文件。\n\n模组和脚本可能在启动时执行。复制的存档可能与新版不兼容，请仅使用可信整合包并保留备份。")
               .arg(request.newName),
-          tr("确认创建")) ||
+          tr("创建新实例")) ||
       confirmed != plan)
     return;
   busy = true;
@@ -541,7 +537,7 @@ void PackMigrationDialog::apply() {
     invalidate();
     summary->setPlainText(
         error + '\n' +
-        tr("原实例仍在。已验证的缓存或配置版本可保留，请重新预览。"));
+        tr("原实例已保留，请重新预览。"));
     status->setText(error.section('\n', 0, 0).left(160));
   });
   connect(job, &pm::Operation::succeeded, this,
@@ -554,18 +550,18 @@ void PackMigrationDialog::apply() {
             outcome = result;
             published = result.instance.dirName();
             completion =
-                tr("已创建「%1」。原实例保留，启动选择未更改。").arg(published);
+                tr("已创建「%1」。原实例已保留。要启动新实例，请在首页双击选择它。").arg(published);
             tabs->setCurrentIndex(0);
             QStringList lines{
                 completion,
                 result.reused
-                    ? tr("复用托管版本 · %1").arg(result.managedVersion)
-                    : tr("安装托管版本 · %1").arg(result.managedVersion)};
+                    ? tr("使用已安装的版本 · %1").arg(result.managedVersion)
+                    : tr("已安装游戏版本 · %1").arg(result.managedVersion)};
             if (result.javaMajor > 0)
-              lines << tr("启动所需 Java 主版本至少为 %1，请在启动前检查。")
+              lines << tr("需要 Java %1 或更高版本。")
                            .arg(result.javaMajor);
-            lines << tr("原实例配置版本 · %1").arg(result.configurationVersion)
-                  << tr("关闭前可撤销本次迁移。以后仍可选择原实例继续游戏。");
+            lines << tr("原实例配置修订版 · %1").arg(result.configurationVersion)
+                  << tr("只能在关闭此窗口前撤销迁移。");
             lines << result.warnings;
             summary->setPlainText(lines.join('\n'));
             status->setText(completion);
@@ -578,11 +574,9 @@ void PackMigrationDialog::revert() {
   if (busy || !outcome.undo)
     return;
   if (!confirm(this, tr("撤销本次迁移"),
-               tr("将未改动的「%1」移出实例列表并完整保管在游戏根的 "
-                  "zml/pack-migrations 下。"
-                  "原实例、快照和共享依赖保持不变。")
+               tr("将「%1」移出实例列表，文件会保存在游戏目录的 zml/pack-migrations 下。原实例、快照和共享文件不受影响。")
                    .arg(published),
-               tr("确认撤销")))
+               tr("撤销迁移")))
     return;
   cancel = std::make_shared<std::atomic_bool>(false);
   busy = true;
@@ -597,7 +591,7 @@ void PackMigrationDialog::revert() {
           completion = tr("已撤销迁移，原实例保留。");
           tabs->setCurrentIndex(0);
           summary->setPlainText(completion + '\n' +
-                                tr("新实例文件保管于 %1").arg(*result));
+                                tr("新实例的文件已移至 %1").arg(*result));
           status->setText(completion);
         } else {
           const auto error = cancel->load() ? tr("已取消撤销，两个实例均保留。")
@@ -625,7 +619,7 @@ void PackMigrationDialog::reject() {
       });
     }
     closeButton->setEnabled(false);
-    status->setText(tr("已请求取消，正在等待当前校验或发布结束…"));
+    status->setText(tr("正在取消，请等待文件检查或保存完成…"));
     return;
   }
   if (changed)

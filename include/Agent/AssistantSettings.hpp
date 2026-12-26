@@ -1,6 +1,6 @@
 #pragma once
 
-#include "Agent/Agent.hpp"
+#include "Agent/ProviderOptions.hpp"
 #include <memory>
 
 class QDir;
@@ -13,6 +13,7 @@ struct AssistantConfig {
   Model model;
   bool stream = true;
   int timeoutSeconds = 60;
+  ProviderOptions limits;
 
   [[nodiscard]] bool requiresKey() const;
   [[nodiscard]] RunOptions options() const;
@@ -34,6 +35,12 @@ public:
   [[nodiscard]] const AssistantConfig &current() const { return active; }
   [[nodiscard]] bool temporary() const { return sessionOnly; }
   [[nodiscard]] bool hasSavedConfig() const;
+  struct Profile {
+    QUuid id;
+    QString protocol, modelId, baseUrl; // 只公开非敏感元数据。
+  };
+  [[nodiscard]] QList<Profile> profiles() const;
+  [[nodiscard]] QUuid activeProfileId() const { return profileId; }
   [[nodiscard]] bool missingKey() const;
   [[nodiscard]] bool configured() const;
   [[nodiscard]] QString loadError() const { return error; }
@@ -41,6 +48,9 @@ public:
   void reload();
   // 接受操作后通过 saveFinished 报告结果，无需访问钥匙串时可能同步完成。
   bool apply(AssistantConfig candidate, bool onlyThisSession = false);
+  bool addProfile(AssistantConfig candidate);
+  bool selectProfile(const QUuid &id);
+  bool removeCurrentProfile();
   bool clear();
 
 signals:
@@ -50,6 +60,7 @@ signals:
 
 private:
   struct Record;
+  bool save(AssistantConfig candidate, bool onlyThisSession, bool asNew);
   void setState(State next);
   void activate(AssistantConfig config, bool temporary);
   void commit(AssistantConfig next);
@@ -58,6 +69,7 @@ private:
   QString error;
   AssistantConfig active;
   bool sessionOnly = false;
+  QUuid profileId;
   QList<Record> stored, staging;
   std::unique_ptr<ArrayConfigManager<Record>> manager;
 };

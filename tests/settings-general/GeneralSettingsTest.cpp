@@ -258,7 +258,15 @@ void GeneralSettingsTest::translatedWidgets() {
     QVERIFY(f.open());
     QCOMPARE(makeGeneralSettingsPage(f.context, {}).title, english ? "General" : "常规");
     QCOMPARE(f.button("saveLauncherSettings")->text(), english ? "Complete setup" : "完成设置");
-    QCOMPARE(f.mode()->itemText(0), english ? "Separate JVM" : "独立 JVM");
+    QCOMPARE(f.mode()->itemText(0), english ? "Standard" : "标准启动");
+    auto *modeHint = f.page.findChild<QLabel *>("defaultLaunchModeHint");
+    QVERIFY(modeHint && !modeHint->isHidden() && modeHint->text().contains("CPU"));
+    f.mode()->setCurrentIndex(f.mode()->findData("jni"));
+    QVERIFY(modeHint->text().contains(english ? "Java heap" : "Java 堆内存"));
+    QVERIFY(modeHint->text().contains("GraalVM"));
+    QCOMPARE(f.mode()->accessibleDescription(), modeHint->text());
+    f.button("deferLauncherSettings")->click();
+    QVERIFY(modeHint->text().contains("CPU"));
     QCOMPARE(QObject::tr("首页"), english ? "Home" : "首页");
     QCOMPARE(TopBar::tr("关闭"), english ? "Close" : "关闭");
     QVERIFY(MainWindow::tr("ZML Launcher  ·  非官方 Minecraft 启动器，未经 "
@@ -537,7 +545,7 @@ void GeneralSettingsTest::mergeLatest() {
   QCOMPARE(entered(f), second);
   QCOMPARE(f.section->state().error, Error::None);
   QVERIFY(
-      f.page.findChild<QLabel *>("gameDirectoryInfo")->text().contains("JNI"));
+      f.page.findChild<QLabel *>("gameDirectoryInfo")->text().contains("ZML Host"));
   f.button("settingsApply")->click();
   QCOMPARE(f.saved, 1);
   QVERIFY(!f.section->state().dirty && !f.section->state().busy);

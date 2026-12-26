@@ -51,7 +51,7 @@ inline FileIdentity directoryId(const QDir &dir) {
     accessible = accessible && info.isExecutable();
 #endif
     require(id && !link(info) && accessible,
-            QCoreApplication::translate("GameInstance", "目录不存在、不可读或是链接：") + info.absoluteFilePath());
+            QCoreApplication::translate("GameInstance", "目录不存在、不可读或是链接：%1").arg(info.absoluteFilePath()));
     return *id;
 }
 

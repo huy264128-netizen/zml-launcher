@@ -1,6 +1,6 @@
 #include "Gui/InstalledModsModel.hpp"
 #include "ModLibrary/ModMetadata.hpp"
-#include "ResourceItemStyle_p.hpp"
+#include "GameInstance/LoaderDisplayName.hpp"
 #include "InstalledIconLoader_p.hpp"
 #include <QDateTime>
 #include <QFileInfo>
@@ -48,17 +48,17 @@ QString InstalledModsModel::sourceLabel(const InstalledModRecord &record) {
     return QStringLiteral("CurseForge");
   if (!record.sourceId.isEmpty())
     return record.sourceId;
-  return record.libraryEntry.isEmpty() ? tr("本地") : tr("未知");
+  return record.libraryEntry.isEmpty() ? tr("本地文件") : tr("来源未知");
 }
 
 QString InstalledModsModel::storageLabel(ModStorage storage) {
   switch (storage) {
   case ModStorage::LibraryLinked:
-    return tr("共享库硬链接");
+    return tr("与共享资源库共用文件（硬链接）");
   case ModStorage::Local:
     return tr("本地文件");
   case ModStorage::Unknown:
-    return tr("文件身份待确认");
+    return tr("无法确认是否为共享文件");
   }
   return {};
 }
@@ -115,7 +115,7 @@ QVariant InstalledModsModel::data(const QModelIndex &index, int role) const {
     if (!item.warnings.isEmpty() && !rec.version.isEmpty())
       parts << rec.version;
     if (!rec.loader.isEmpty())
-      parts << ResourceItemStyle::loaderName(rec.loader, rec.loader);
+      parts << zml::loaderDisplayName(rec.loader);
     parts << sourceLabel(rec);
     if (!rec.displayName.isEmpty() && rec.displayName != rec.fileName)
       parts << rec.fileName;

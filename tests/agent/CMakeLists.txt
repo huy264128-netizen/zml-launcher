@@ -25,10 +25,17 @@ target_link_libraries(assistant_test_support PUBLIC Qt6::Core Qt6::Gui Qt6::Netw
 file(GLOB update_sources CONFIGURE_DEPENDS ../../src/ModUpdate/*.cpp)
 add_library(instance_test_support STATIC ../../include/Gui/ChatPage.hpp
     ../../include/Gui/AssistantCard.hpp ../../src/Gui/AssistantCard.cpp
+    ../../include/Gui/AssistantTranscript.hpp ../../src/Gui/AssistantTranscript.cpp
+    ../../src/Gui/AssistantToolHistory.cpp
+    ../../include/Gui/AssistantApprovalMenu.hpp ../../src/Gui/AssistantApprovalMenu.cpp
     ../../src/Gui/ChatPage.cpp
+    ../../src/Agent/ChatSessions.cpp
+    ../../src/Gui/ChatSessionList.cpp ../../include/Gui/ChatSessionList.hpp
     ../../src/Gui/MainWindow.cpp ../../src/Gui/TabManager.cpp
     ../../src/Gui/TopBar.cpp ../../include/Gui/TopBar.hpp
     ../../src/Agent/ToolSpec.cpp ../../src/Agent/InstanceTools.cpp
+    ../../src/Agent/InstanceDiagnostics.cpp ../../src/Agent/InstanceCrashEvidence.cpp
+    ../../src/Gui/GameLogParser.cpp
     ../../src/Agent/InstanceAccess.cpp ../../src/Agent/InstanceLogs.cpp
     ../../src/Agent/InstanceFiles.cpp ../../src/ModLibrary/InstanceMods.cpp
     ../../src/ModLibrary/ModMetadata.cpp ../../src/Agent/InstanceModTools.cpp
@@ -44,6 +51,12 @@ else()
     target_sources(instance_test_support PRIVATE ../../src/File/linux/HardLink.cpp)
 endif()
 target_link_libraries(instance_test_support PUBLIC assistant_test_support Qt6::Widgets LibArchive::LibArchive)
+target_sources(instance_test_support PRIVATE
+    ../../src/Agent/ModAssistant.cpp ../../src/Agent/ModAssistantCatalog.cpp
+    ../../src/Agent/ModAssistantImpact.cpp ../../src/Agent/ModAssistantUpdates.cpp
+    ../../src/ModSource/CurseForgeSource.cpp ../../src/File/ResourceZip.cpp
+    ../../src/InstallVersion/PackImport.cpp)
+target_compile_definitions(instance_test_support PUBLIC ZML_RESOURCE_TESTS)
 add_executable(agent_run_test AgentTest.cpp
     ../../include/Gui/SettingsPage.hpp ../../src/Gui/SettingsPage.cpp)
 target_link_libraries(agent_run_test PRIVATE instance_test_support Qt6::Test)
@@ -51,7 +64,13 @@ add_executable(instance_tool_test InstanceToolTest.cpp)
 target_link_libraries(instance_tool_test PRIVATE instance_test_support Qt6::Test)
 add_test(NAME instance_tool_test COMMAND instance_tool_test)
 add_test(NAME agent_run_test COMMAND agent_run_test)
-set_tests_properties(agent_run_test instance_tool_test PROPERTIES TIMEOUT 75
+add_executable(crash_diagnostics_test ../assistant-diagnostics/CrashDiagnosticsTest.cpp)
+target_link_libraries(crash_diagnostics_test PRIVATE instance_test_support Qt6::Test)
+add_test(NAME crash_diagnostics_test COMMAND crash_diagnostics_test)
+add_executable(crash_chat_test ../assistant-diagnostics/ChatDiagnosisTest.cpp)
+target_link_libraries(crash_chat_test PRIVATE instance_test_support Qt6::Test)
+add_test(NAME crash_chat_test COMMAND crash_chat_test)
+set_tests_properties(agent_run_test instance_tool_test crash_diagnostics_test crash_chat_test PROPERTIES TIMEOUT 75
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QPA_PLATFORMTHEME=;QT_STYLE_OVERRIDE=Fusion;QT_IM_MODULE=compose;QT_IM_MODULES=compose")
 
 option(ZML_TEST_KEYCHAIN "Run assistant settings with an isolated Linux Secret Service" OFF)
@@ -65,3 +84,5 @@ if(ZML_TEST_KEYCHAIN)
         ${CMAKE_CURRENT_SOURCE_DIR}/../cloud/keychain.py $<TARGET_FILE:assistant_keychain_test>)
     set_tests_properties(assistant_keychain PROPERTIES TIMEOUT 40)
 endif()
+
+add_subdirectory(../agent-tasks agent-tasks)

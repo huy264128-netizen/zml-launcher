@@ -1,4 +1,5 @@
 #include "ModLibrary/ModMetadata.hpp"
+#include <QCoreApplication>
 
 #include <QByteArray>
 #include <QFile>
@@ -403,7 +404,7 @@ std::expected<ModMetadata, QString> readModMetadata(const QString &jarPath,
   std::unique_ptr<archive, decltype(&archive_read_free)> reader(
       archive_read_new(), &archive_read_free);
   if (!reader)
-    return std::unexpected(QStringLiteral("Cannot initialize archive reader."));
+    return std::unexpected(QCoreApplication::translate("ModLibrary", "无法读取模组压缩包。"));
   archive_read_support_format_zip(reader.get());
   if (openArchiveFile(reader.get(), jarPath) != ARCHIVE_OK) {
     return std::unexpected(
@@ -485,7 +486,7 @@ std::expected<ModMetadata, QString> readModMetadata(const QString &jarPath,
 
   if (!allowUnknown && result.modIds.isEmpty()) {
     return std::unexpected(
-        QStringLiteral("No mod metadata found in %1").arg(jarPath));
+        QCoreApplication::translate("ModLibrary", "在 %1 中未找到可识别的模组说明文件。").arg(jarPath));
   }
   return result;
 }

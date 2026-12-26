@@ -68,21 +68,21 @@ QJsonObject apply(const Plan &plan, std::stop_token token) {
     const bool full = plan.action == "snapshot";
     const auto path =
         full
-            ? lc::createSnapshot(game, QCoreApplication::translate("Agent", "助手 · 全量快照"), *lock)
+            ? lc::createSnapshot(game, QCoreApplication::translate("Agent", "助手 · 实例快照"), *lock)
             : lc::createConfigurationVersion(game,
-                                             QCoreApplication::translate("Agent", "助手 · 配置版本"),
+                                             QCoreApplication::translate("Agent", "助手 · 配置修订版"),
                                              lc::SnapshotSource::Manual, *lock);
     if (!path)
       return fail(
-          QCoreApplication::translate("Agent", "保存失败，请检查可用空间、实例占用及配置，在首页「复制、备份与存档」中核对历史。"));
+          QCoreApplication::translate("Agent", "保存失败。请检查剩余空间和实例配置，关闭正在运行的游戏，再到「首页 → 复制、备份与存档」查看保存记录。"));
     result["ref"] = historyRef(full, *path);
     return result;
   }
   const auto &change = *plan.change;
   const auto backup = lc::restore(change, *lock);
   if (!backup)
-    return fail(QCoreApplication::translate("Agent", "无法提交预览。请检查实例占用、来源、目标和可用空间，在首页「复制、备份与存档」"
-                "中核对实际文件和历史。"));
+    return fail(QCoreApplication::translate("Agent", "无法按预览完成操作。请检查实例是否正在使用、文件是否有变化和磁盘空间是否充足，"
+                "再到「首页 → 复制、备份与存档」核对结果。"));
   if (change.createsTarget())
     result["newName"] = change.instance();
   else if (!backup->isEmpty())
@@ -113,11 +113,11 @@ Review prepare(const Folder &folder, const QJsonObject &args,
     auto preview = lc::previewCopy(game, name, *lock);
     if (!preview)
       return std::unexpected(
-          error(QCoreApplication::translate("Agent", "无法复制，请检查实例内容或名称是否与实例、版本、集合冲突。")));
+          error(QCoreApplication::translate("Agent", "无法复制实例。请检查实例文件，并确认新名称与现有实例、版本或分组均不重名。")));
     title = QCoreApplication::translate("Agent", "复制为独立实例");
     details = QCoreApplication::translate("Agent",
-                  "新实例　%1\n%2\n包含可迁移的游戏数据和存档。不会复制账号、"
-                  "启动参数、自定义客户端或云绑定，也不会切换当前实例。")
+                  "新实例　%1\n%2\n将复制可迁移的游戏数据和存档，保留当前实例的选中状态。账号、"
+                  "启动参数、自定义客户端和云同步设置不会复制。")
                   .arg(name, preview->format());
     plan.change = std::move(*preview);
   } else if (action == "restore") {
@@ -128,7 +128,7 @@ Review prepare(const Folder &folder, const QJsonObject &args,
     const auto item = findSnapshot(game, ref);
     if (!item || token.stop_requested())
       return std::unexpected(
-          error(QCoreApplication::translate("Agent", "未找到本实例的可用快照或配置版本，请重新查询历史。")));
+          error(QCoreApplication::translate("Agent", "没有找到可用的实例快照或配置修订版，请重新查询本实例的备份记录。")));
     auto preview = lc::previewRestore(game, item->path, *lock);
     if (!preview || preview->createsTarget() ||
         preview->configurationOnly() != ref.startsWith('v'))
@@ -138,11 +138,11 @@ Review prepare(const Folder &folder, const QJsonObject &args,
         preview->changed().isEmpty())
       return std::unexpected(
           QJsonObject{{"status", "unchanged"}, {"changed", false}});
-    title = preview->configurationOnly() ? QCoreApplication::translate("Agent", "回滚配置版本") : QCoreApplication::translate("Agent", "恢复全量快照");
+    title = preview->configurationOnly() ? QCoreApplication::translate("Agent", "回滚配置修订版") : QCoreApplication::translate("Agent", "恢复实例快照");
     details =
-        QCoreApplication::translate("Agent", "历史记录　%1　%2\n%3\n会还原模组、Java 和 JVM "
-                       "设置，请只恢复可信来源。"
-                       "恢复前自动保存当前状态，可在首页「复制、备份与存档」中找回。")
+        QCoreApplication::translate("Agent", "恢复来源　%1　%2\n%3\n将还原模组、Java 和 JVM 设置，"
+                       "请只恢复可信的备份。恢复前会自动保存当前状态，可在「首页 → 复制、"
+                       "备份与存档」找回。")
             .arg(item->created.toLocalTime().toString("yyyy-MM-dd HH:mm:ss"),
                  ref,
                  preview->configurationOnly()
@@ -152,7 +152,7 @@ Review prepare(const Folder &folder, const QJsonObject &args,
   } else if (args.size() == 1 &&
              (action == "snapshot" || action == "configuration")) {
     const bool full = action == "snapshot";
-    title = full ? QCoreApplication::translate("Agent", "创建全量快照") : QCoreApplication::translate("Agent", "保存配置版本");
+    title = full ? QCoreApplication::translate("Agent", "创建实例快照") : QCoreApplication::translate("Agent", "创建配置修订版");
     details = full ? QCoreApplication::translate("Agent", "保存当前实例的运行配置、模组、存档、截图等本机数据，会占"
                      "用磁盘空间。")
                    : QCoreApplication::translate("Agent", "保存版本要求、Java 与 JVM "
@@ -165,7 +165,7 @@ Review prepare(const Folder &folder, const QJsonObject &args,
   if (plan.change)
     details += "\n\n" + describe(*plan.change);
   return ToolReview{
-      title, details, QCoreApplication::translate("Agent", "确认") + title,
+      title, details, QCoreApplication::translate("Agent", "确认%1").arg(title),
       [plan = std::move(plan), service,
        refresh](QObject *owner, std::stop_token token, ToolCompletion done) {
         // 已开始的恢复事务会完成提交或回退。对话取消后仍应刷新启动器索引。

@@ -27,7 +27,7 @@ struct Snapshot {
   QDateTime created;
   qsizetype files = 0;
   qint64 bytes = 0;
-  int sequence = 0; // 配置版本从 1 递增，全量或单世界快照为 0
+  int sequence = 0; // 配置修订版从 1 递增，实例快照或世界快照为 0
   bool baseline = true;
   SnapshotSource source = SnapshotSource::Manual;
   ChangeCounts changes{};
@@ -85,10 +85,10 @@ private:
 };
 
 [[nodiscard]] Result<QList<Snapshot>> snapshots(const QDir &game);
-// 全量快照对实例数据独立建清单，不依赖前一个版本或启动器的操作记录。
+// 实例快照对实例数据独立建清单，不依赖前一个版本或启动器的操作记录。
 [[nodiscard]] Result<QString> createSnapshot(const QDir &game, const QString &label,
                                              Reservation reservation = {});
-// 配置版本只跟踪实例运行配置、模组与配置文件。保存后返回可交给 previewRestore 的路径。
+// 配置修订版只跟踪实例运行配置、模组与配置文件。保存后返回可交给 previewRestore 的路径。
 [[nodiscard]] Result<QString> createConfigurationVersion(const QDir &game, const QString &label,
                                                          SnapshotSource source = SnapshotSource::Manual,
                                                          Reservation reservation = {});
@@ -112,7 +112,7 @@ enum class ArchiveKind { Backup, Export, Prism };
 // 导入到游戏根下的新独立实例。支持 ZML ZIP 和 Prism Launcher / MultiMC 目录或 ZIP。
 [[nodiscard]] Result<RestorePreview> previewImport(const QDir &root, const QString &path,
                                                    const QString &newName);
-// 原位恢复本实例的全量快照、配置版本或完整 ZML 备份，预览与提交之间允许释放实例锁。
+// 原位恢复本实例的实例快照、配置修订版或完整 ZML 备份，预览与提交之间允许释放实例锁。
 [[nodiscard]] Result<RestorePreview> previewRestore(const QDir &game, const QString &path,
                                                     Reservation reservation = {});
 // path 可为世界快照、带 level.dat 的文件夹或标准世界 ZIP。允许恢复到新名字。

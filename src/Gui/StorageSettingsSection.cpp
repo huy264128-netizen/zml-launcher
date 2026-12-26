@@ -34,13 +34,13 @@ QString category(Kind kind) {
   case Kind::ManagedVersion:
     return StorageSettingsSection::tr("托管版本");
   case Kind::ModLibrary:
-    return StorageSettingsSection::tr("共享模组与资源");
+    return StorageSettingsSection::tr("共享资源库");
   case Kind::SnapshotObject:
-    return StorageSettingsSection::tr("快照对象");
+    return StorageSettingsSection::tr("快照文件");
   case Kind::Download:
-    return StorageSettingsSection::tr("下载暂存");
+    return StorageSettingsSection::tr("下载临时文件");
   case Kind::CloudHistory:
-    return StorageSettingsSection::tr("云同步副本");
+    return StorageSettingsSection::tr("本地同步副本");
   }
   return {};
 }
@@ -49,14 +49,14 @@ QString disposition(st::State state, bool allowed, bool selected) {
   switch (state) {
   case st::State::Eligible:
     if (allowed)
-      return selected ? StorageSettingsSection::tr("待回收") : StorageSettingsSection::tr("可回收");
-    return StorageSettingsSection::tr("仅报告");
+      return selected ? StorageSettingsSection::tr("已选待删除") : StorageSettingsSection::tr("可清理");
+    return StorageSettingsSection::tr("仅供查看");
   case st::State::Referenced:
-    return StorageSettingsSection::tr("有引用");
+    return StorageSettingsSection::tr("仍需使用");
   case st::State::Uncertain:
-    return StorageSettingsSection::tr("保留");
+    return StorageSettingsSection::tr("待核实，保留");
   case st::State::ReportOnly:
-    return StorageSettingsSection::tr("仅报告");
+    return StorageSettingsSection::tr("仅供查看");
   }
   return {};
 }
@@ -97,8 +97,8 @@ public:
   QVariant headerData(int section, Qt::Orientation orientation, int role) const override {
     if (orientation != Qt::Horizontal || role != Qt::DisplayRole)
       return {};
-    static const QStringList headers{StorageSettingsSection::tr("状态"),     StorageSettingsSection::tr("类别"), StorageSettingsSection::tr("磁盘分配"),
-                                     StorageSettingsSection::tr("逻辑大小"), StorageSettingsSection::tr("路径"), StorageSettingsSection::tr("判定依据")};
+    static const QStringList headers{StorageSettingsSection::tr("状态"),     StorageSettingsSection::tr("类别"), StorageSettingsSection::tr("占用空间"),
+                                     StorageSettingsSection::tr("文件大小"), StorageSettingsSection::tr("路径"), StorageSettingsSection::tr("原因")};
     return headers.value(section);
   }
 
@@ -127,7 +127,7 @@ public:
     if (row < 0 || row >= visible.size())
       return {};
     const auto &item = rows.at(visible.at(row));
-    return StorageSettingsSection::tr("%1\n%2\n%3 个文件 · 分配 %4 字节 · 逻辑 %5 字节")
+    return StorageSettingsSection::tr("%1\n%2\n%3 个文件 · 占用空间 %4 字节 · 文件大小 %5 字节")
         .arg(QDir::toNativeSeparators(item.path), item.reason, QString::number(item.files),
              QString::number(item.allocatedBytes), QString::number(item.logicalBytes));
   }
@@ -193,7 +193,7 @@ st::Request forAudit(std::shared_ptr<const st::Request> source) {
     request.readReferences = [source](const QString &root) -> st::Result<st::References> {
       auto refs = source->readReferences(root);
       if (!refs)
-        return std::unexpected(StorageSettingsSection::tr("无法完整读取保留清单，请检查任务状态后重试。"));
+        return std::unexpected(StorageSettingsSection::tr("无法确认哪些文件需要保留。请等待其他任务结束后重试。"));
       return refs;
     };
   }
@@ -269,17 +269,17 @@ struct StorageSettingsSection::Private {
   QProgressBar *progress = new QProgressBar;
   QPlainTextEdit *roots = readout("storageRoots", tr("各游戏目录的用量"), 3);
   QPlainTextEdit *warnings = readout("storageWarnings", tr("存储检查结果与错误"), 3);
-  QPlainTextEdit *details = readout("storageItemDetails", tr("完整路径、判定依据和文件大小"), 5);
+  QPlainTextEdit *details = readout("storageItemDetails", tr("完整路径、清理原因和文件大小"), 5);
   AuditTable *table = new AuditTable;
   Items *items = new Items(table);
   QMap<Kind, QCheckBox *> choices;
   QMap<Kind, qsizetype> counts;
   QCheckBox *filter = new QCheckBox(tr("只看已选项目"));
-  QCheckBox *byRoot = new QCheckBox(tr("查看各目录用量"));
+  QCheckBox *byRoot = new QCheckBox(tr("按游戏目录查看用量"));
   QPushButton *refresh = button("storageRefresh", tr("重新扫描"));
   QPushButton *cancel = button("storageCancel", tr("取消操作"));
-  QPushButton *review = button("storageReview", tr("核对并回收…"));
-  QPushButton *clear = button("storageDiscard", tr("放弃选择"));
+  QPushButton *review = button("storageReview", tr("查看并确认删除…"));
+  QPushButton *clear = button("storageDiscard", tr("清空选择"));
   QPushButton *lifecycle = button("storageLifecycle", tr("备份与恢复…"));
   QPushButton *automation = button("storageAutomation", tr("自动备份与同步…"));
 
@@ -293,9 +293,11 @@ struct StorageSettingsSection::Private {
     heading->addWidget(refresh);
     heading->addWidget(cancel);
     layout->addLayout(heading);
-    layout->addWidget(reuse);
     byRoot->setObjectName("storageByRoot");
     layout->addWidget(byRoot);
+    reuse->hide();
+    layout->addWidget(reuse);
+    connect(byRoot, &QCheckBox::toggled, reuse, &QWidget::setVisible);
     layout->addWidget(roots);
     connect(byRoot, &QCheckBox::toggled, roots, &QWidget::setVisible);
     progress->setObjectName("storageProgress");
@@ -306,7 +308,7 @@ struct StorageSettingsSection::Private {
     layout->addWidget(warnings);
 
     auto *categories = new QHBoxLayout;
-    categories->addWidget(label("storageCategories", tr("回收类别 · 适用于全部游戏目录"), true), 1);
+    categories->addWidget(label("storageCategories", tr("按类别选择要清理的文件（所有游戏目录）"), true), 1);
     filter->setObjectName("storageOnlySelected");
     categories->addWidget(filter);
     layout->addLayout(categories);
@@ -331,7 +333,7 @@ struct StorageSettingsSection::Private {
     layout->addLayout(total);
 
     table->setObjectName("storageItems");
-    table->setAccessibleName(tr("存储审计明细"));
+    table->setAccessibleName(tr("空间使用详情"));
     table->setModel(items);
     table->setSelectionMode(QAbstractItemView::SingleSelection);
     table->setSelectionBehavior(QAbstractItemView::SelectRows);
@@ -352,8 +354,8 @@ struct StorageSettingsSection::Private {
             [this](const QModelIndex &index) { details->setPlainText(items->description(index.row())); });
 
     layout->addWidget(label("storageScope",
-                            tr("保留存档、回收站、快照清单和云历史。按文件身份去重，实际释放空间可能受压缩、"
-                               "写时复制和文件占用影响。")));
+                            tr("勾选类别会选中其中所有可清理的文件。确认后，标为「已选待删除」的文件将永久删除。"
+                               "存档、回收站中的实例、快照清单和云端历史记录会保留。实际释放的空间可能与估算值不同。")));
     layout->addWidget(label("storageInstanceHeading", tr("实例备份"), true));
     layout->addWidget(instance);
     instancePath->setObjectName("storageInstancePath");
@@ -391,7 +393,7 @@ struct StorageSettingsSection::Private {
     if (!preferred.isEmpty() && !list.contains(QDir::cleanPath(preferred)))
       return std::unexpected(tr("扫描范围缺少默认游戏目录。请检查目录是否离线并重新扫描。"));
     if (list.isEmpty() && context.minecraftDirs.isEmpty())
-      return std::unexpected(tr("尚未配置游戏目录，请先在常规设置中添加目录。"));
+      return std::unexpected(tr("请先到「设置 → 常规」添加游戏目录。"));
     const auto &game = result.snapshot.selectedGame;
     for (const auto &mc : context.minecraftDirs) {
       const auto root = mc.dotMinecraftDirectory.path();
@@ -420,18 +422,18 @@ struct StorageSettingsSection::Private {
 
   QString restriction() const {
     if (!baseline || !plan)
-      return tr("尚无有效预览。");
+      return tr("请先扫描游戏目录。");
     const auto &snapshot = baseline->snapshot;
     if (!snapshot.request.readReferences)
       return tr("无法确认需要保留哪些文件。");
     if (!snapshot.request.reserve)
       return tr("无法锁定游戏目录以防止其他任务写入。");
     if (!snapshot.allowReclaim)
-      return tr("没有回收权限，或相关任务仍在运行。");
+      return tr("暂时无法清理。请检查删除权限并等待相关任务结束。");
     if (!services.afterReclaim)
-      return tr("无法在清理后刷新实例和索引，已暂停清理。");
+      return tr("启动器无法在清理后更新实例和文件清单，已暂停清理。");
     if (!plan->report().warnings.isEmpty())
-      return tr("无法核实全部引用或占用情况。");
+      return tr("无法确认是否有实例或任务仍在使用这些文件。");
     return {};
   }
 
@@ -461,7 +463,7 @@ struct StorageSettingsSection::Private {
     cancel->setEnabled(busy && !stop->load());
     refresh->setVisible(!busy);
     refresh->setEnabled(idle && !pending);
-    refresh->setToolTip(pending ? tr("请先处理或放弃本次选择。") : QString{});
+    refresh->setToolTip(pending ? tr("请先完成清理或点击「清空选择」。") : QString{});
     clear->setEnabled(idle && pending);
     review->setEnabled(idle && pending && reclaim);
     filter->setEnabled(idle && pending && reclaim);
@@ -499,12 +501,13 @@ struct StorageSettingsSection::Private {
     details->hide();
     warnings->clear();
     warnings->hide();
+    reuse->hide();
     reuse->clear();
     estimate->clear();
     const QSignalBlocker pathBlocker(instancePath);
     instancePath->clear();
     instancePath->hide();
-    instance->setText(tr("请先在首页双击选择实例，再刷新本页。"));
+    instance->setText(tr("请在首页双击要备份的实例，然后回到这里点击「重新扫描」。"));
   }
 
   void discard() {
@@ -530,12 +533,13 @@ struct StorageSettingsSection::Private {
     const bool allowed = restriction().isEmpty();
     const auto &report = plan->report();
     if (!allowed) {
-      estimate->setText(tr("本次仅报告，不会删除文件。"));
+      estimate->clear();
     } else if (selected.isEmpty()) {
       qsizetype total = 0;
       for (const auto count : std::as_const(counts))
         total += count;
-      estimate->setText(tr("可回收 %1 项 · 尚未选择").arg(total));
+      estimate->setText(total == 0 ? tr("本次扫描未发现可清理的文件。")
+                                   : tr("可清理 %1 项，尚未选择").arg(total));
     } else {
       const auto amount = report.estimate(selected);
       estimate->setText(tr("已选 %1 项，共 %2 个文件 · 预计释放 %3")
@@ -553,11 +557,10 @@ struct StorageSettingsSection::Private {
   void showReport(const QString &completion) {
     const auto &report = plan->report();
     const auto &usage = report.total;
-    summary->setText(tr("%1 个游戏目录 · 磁盘分配 %2 · 去重逻辑大小 %3")
+    summary->setText(tr("%1 个游戏目录 · 占用空间 %2 · 文件总大小 %3（同一文件的多个硬链接只计一次）")
                          .arg(report.byRoot.size())
                          .arg(sizeText(usage.allocatedBytes), sizeText(usage.logicalBytes)));
-    reuse->setText(tr("按路径合计 %1 · %2 个文件名对应 %3 个文件 · 硬链接预计节省 %4\n"
-                      "可复用 %5 个对象（%6） · 快照复用 %7 逻辑数据")
+    reuse->setText(tr("按路径统计共 %1 · %2 个路径对应 %3 个文件 · 硬链接预计节省 %4\n可共享的文件共 %5 个（%6） · 快照间共享的数据共 %7")
                        .arg(sizeText(usage.pathBytes))
                        .arg(usage.paths)
                        .arg(usage.uniqueFiles)
@@ -566,7 +569,7 @@ struct StorageSettingsSection::Private {
                        .arg(sizeText(usage.reusableBytes), sizeText(usage.snapshotReuseBytes)));
     QStringList lines;
     for (auto it = report.byRoot.cbegin(); it != report.byRoot.cend(); ++it)
-      lines << tr("%1 · 分配 %2 · 逻辑 %3")
+      lines << tr("%1 · 占用空间 %2 · 文件大小 %3")
                    .arg(QDir::toNativeSeparators(it.key()), sizeText(it->allocatedBytes),
                         sizeText(it->logicalBytes));
     roots->setPlainText(lines.join('\n'));
@@ -575,11 +578,9 @@ struct StorageSettingsSection::Private {
     warnings->setVisible(!report.warnings.isEmpty());
     const auto reason = restriction();
     if (!reason.isEmpty())
-      status->setText(completion + tr("仅报告。") + reason);
-    else if (report.items.isEmpty())
-      status->setText(completion + tr("未发现支持的存储对象。"));
+      status->setText(completion + tr("当前只能查看扫描结果，不能删除文件。") + reason);
     else
-      status->setText(completion + tr("扫描完成。选择一行可核对完整路径和判定依据。"));
+      status->setText(completion);
     if (reason.isEmpty()) {
       for (const auto &item : report.items)
         if (item.state == st::State::Eligible && choices.contains(item.kind))
@@ -595,12 +596,12 @@ struct StorageSettingsSection::Private {
       instancePath->show();
       QStringList notes{tr("当前实例：%1").arg(QFileInfo(target->game).fileName())};
       if (!permitted(false))
-        notes << tr("备份服务不可用或未授权。");
+        notes << tr("暂时无法管理备份。");
       if (!permitted(true))
-        notes << tr("自动策略服务不可用或未授权。");
+        notes << tr("暂时无法管理自动任务。");
       instance->setText(notes.join('\n'));
     } else if (!baseline->snapshot.selectedGame.isEmpty()) {
-      instance->setText(tr("选中实例已失效或无法核实身份，请重新选择。"));
+      instance->setText(tr("当前选择已失效。请在首页重新选择实例。"));
     }
     selectionChanged();
   }
@@ -610,19 +611,19 @@ struct StorageSettingsSection::Private {
       return;
     stop->store(true);
     cancel->setEnabled(false);
-    status->setText(tr("正在取消。若已开始永久删除，将等待本次提交结束。"));
+    status->setText(tr("正在取消，已开始的删除操作会继续完成。"));
   }
 
   void stale(const QString &message = {}, const QString &detail = {}) {
     resetReport();
-    summary->setText(tr("此前的预览已失效"));
+    summary->setText(tr("上次扫描结果已失效"));
     status->setText(message.isEmpty() ? tr("目录、实例、服务或权限已有变化，请重新扫描。") : message);
     if (!detail.isEmpty()) {
       warnings->setPlainText(detail);
       warnings->show();
     }
     if (!selection().isEmpty())
-      estimate->setText(tr("已保留原选择。请先放弃选择，再重新扫描并核对。"));
+      estimate->setText(tr("已保留原选择。请点击「清空选择」，再重新扫描并核对文件。"));
     controls(Error::Operation);
   }
 
@@ -651,14 +652,14 @@ struct StorageSettingsSection::Private {
     clearChoices();
     auto next = input();
     if (!next) {
-      summary->setText(tr("未生成预览"));
+      summary->setText(tr("未能完成扫描"));
       status->setText(completion + next.error());
       controls(Error::Load);
       return;
     }
     baseline = std::move(*next);
     sources = std::make_shared<st::Request>(baseline->snapshot.request);
-    summary->setText(tr("正在核对存储占用和引用…"));
+    summary->setText(tr("正在计算占用空间并检查哪些文件仍在使用…"));
     status->setText(completion);
     run(
         [request = forAudit(sources), root = baseline->instanceRoot,
@@ -674,9 +675,9 @@ struct StorageSettingsSection::Private {
           if (cancelled || !result.plan) {
             baseline.reset();
             sources.reset();
-            summary->setText(tr("未生成预览"));
+            summary->setText(tr("未能完成扫描"));
             status->setText(completion +
-                            (cancelled ? tr("已取消扫描。") : tr("检查失败，请修复后重新扫描。")));
+                            (cancelled ? tr("已取消扫描。") : tr("扫描失败。请查看下方原因，处理后重新扫描。")));
             if (!cancelled) {
               warnings->setPlainText(result.plan.error());
               warnings->show();
@@ -707,7 +708,7 @@ struct StorageSettingsSection::Private {
         paths << tr("%1 · %2 · %3")
                      .arg(category(row.kind), sizeText(row.allocatedBytes),
                           QDir::toNativeSeparators(row.path));
-    auto *box = new QMessageBox(QMessageBox::Warning, tr("确认永久回收"),
+    auto *box = new QMessageBox(QMessageBox::Warning, tr("确认永久删除文件"),
                                 tr("永久删除所选 %1 项（%2 个文件），预计释放 %3？")
                                     .arg(amount.items)
                                     .arg(amount.files)
@@ -717,10 +718,10 @@ struct StorageSettingsSection::Private {
     box->setObjectName("storageConfirmation");
     box->setAttribute(Qt::WA_DeleteOnClose);
     box->setTextFormat(Qt::PlainText);
-    box->setInformativeText(tr("请先退出游戏并停止下载。请展开详情核对所有目录下的路径。"
-                               "文件不会进入回收站，删除后无法撤销。"));
+    box->setInformativeText(tr("请先退出游戏并停止下载。展开详情，核对所有游戏目录中要删除的文件。"
+                               "文件不会进入回收站，删除后无法恢复。"));
     box->setDetailedText(paths.join('\n'));
-    auto *proceed = box->addButton(tr("永久回收"), QMessageBox::DestructiveRole);
+    auto *proceed = box->addButton(tr("永久删除"), QMessageBox::DestructiveRole);
     proceed->setObjectName("storageConfirmDelete");
     box->setDefaultButton(QMessageBox::Cancel);
     box->setEscapeButton(QMessageBox::Cancel);
@@ -746,7 +747,7 @@ struct StorageSettingsSection::Private {
   }
 
   void reclaim(const QSet<Kind> &selected) {
-    status->setText(tr("正在锁定目录并重新检查文件路径和使用情况。删除前可以取消。"));
+    status->setText(tr("正在检查文件是否仍在使用，删除前可取消。"));
     run(
         [approved = *plan, selected](st::Cancel token) {
           return st::reclaim(approved, selected, st::Confirmation::DeletePermanently, token);
@@ -760,10 +761,10 @@ struct StorageSettingsSection::Private {
           if (!alive)
             return;
           if (!result)
-            return stale(tr("回收未全部完成。请查看详情并重新扫描。"), result.error());
+            return stale(tr("清理未完成。请查看详情并重新扫描。"), result.error());
           clearChoices();
           scan(
-              tr("已回收 %1 个文件，原分配量 %2。").arg(result->files).arg(sizeText(result->allocatedBytes)));
+              tr("已永久删除 %1 个文件，原占用空间 %2。").arg(result->files).arg(sizeText(result->allocatedBytes)));
         });
   }
 
@@ -778,7 +779,7 @@ struct StorageSettingsSection::Private {
           if (invalidated || !current() || !permitted(automatic) || checked != target)
             return stale(tr("选中实例已变更或目录被替换，请重新选择后扫描。"));
           if (cancelled) {
-            status->setText(tr("已取消打开实例操作。"));
+            status->setText(tr("已取消打开实例设置。"));
             controls();
             return;
           }
@@ -788,11 +789,11 @@ struct StorageSettingsSection::Private {
           if (!alive || !plan)
             return;
           if (!accepted) {
-            status->setText(tr("无法打开实例操作，请检查实例是否被占用以及是否有操作权限。"));
+            status->setText(tr("无法打开此实例的设置。请检查实例是否正在使用，以及你是否有操作权限。"));
             controls(Error::Operation);
             return;
           }
-          status->setText(tr("更改备份或自动策略后，请重新扫描。"));
+          status->setText(tr("更改备份或自动任务设置后，请重新扫描。"));
           controls();
         });
   }

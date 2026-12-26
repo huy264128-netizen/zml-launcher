@@ -1,4 +1,5 @@
 #include "Gui/AssistantSettingsSection.hpp"
+#include "AssistantProviderFields_p.hpp"
 #include "Agent/AssistantSettings.hpp"
 #include "Agent/ModelFetcher.hpp"
 #include "AppContext/AppContext.hpp"
@@ -129,15 +130,14 @@ AssistantSettingsSection::AssistantSettingsSection(AppContext &context,
   column->setContentsMargins(0, 0, 4, 0);
   column->setSpacing(12);
   column->addWidget(
-      hint(tr("对话和查询结果会发送给所选服务。更换服务、模型或密钥会停止回复并"
-              "开始新对话。工具权限在聊天页单独管理。"),
+      hint(tr("消息和工具查询结果会发送给所选模型服务。保存设置时，密钥存入系统钥匙串。选择「仅本次使用」不会保存密钥。"),
            this));
   notice = hint({}, this);
   notice->setObjectName("assistantLoadError");
   column->addWidget(notice);
   auto *recovery = new QHBoxLayout;
-  retry = button(tr("重新读取"), "retryAssistantSettings", this);
-  fallback = button(tr("填写临时配置"), "assistantSessionFallback", this);
+  retry = button(tr("重新读取设置"), "retryAssistantSettings", this);
+  fallback = button(tr("填写临时设置"), "assistantSessionFallback", this);
   recovery->addWidget(retry);
   recovery->addWidget(fallback);
   recovery->addStretch();
@@ -149,13 +149,29 @@ AssistantSettingsSection::AssistantSettingsSection(AppContext &context,
   form->setSpacing(10);
   form->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
   form->setRowWrapPolicy(QFormLayout::WrapLongRows);
+  profiles = new QComboBox(fields);
+  profiles->setObjectName("assistantProfiles");
+  profiles->setAccessibleName(tr("切换模型配置"));
+  profiles->setSizeAdjustPolicy(
+      QComboBox::AdjustToMinimumContentsLengthWithIcon);
+  profiles->setMinimumContentsLength(16);
+  profiles->setPlaceholderText(tr("仅本次使用"));
+  form->addRow(tr("已保存的配置"), profiles);
   protocol = new QComboBox(fields);
   protocol->setObjectName("assistantProtocol");
-  protocol->setAccessibleName(tr("服务商协议"));
+  protocol->setAccessibleName(tr("连接方式"));
   protocol->addItem("OpenAI Responses", int(Protocol::Responses));
   protocol->addItem("Gemini", int(Protocol::Gemini));
   protocol->addItem(tr("ChatGPT 登录"), int(Protocol::ChatGpt));
-  form->addRow(tr("服务商协议"), protocol);
+  protocol->addItem("OpenAI Chat Completions", int(Protocol::ChatCompletions));
+  form->addRow(tr("连接方式"), protocol);
+  presets = new QComboBox(fields);
+  presets->setObjectName("assistantChatPreset");
+  presets->setAccessibleName(tr("服务预设"));
+  presets->setPlaceholderText(tr("自定义地址"));
+  for (const auto &preset : Model::chatPresets())
+    presets->addItem(preset.title, preset.baseUrl);
+  form->addRow(tr("服务预设"), presets);
   modelBox = new QComboBox(fields);
   modelBox->setObjectName("assistantModelCombo");
   modelBox->setEditable(true);
@@ -171,7 +187,7 @@ AssistantSettingsSection::AssistantSettingsSection(AppContext &context,
   name = modelBox->lineEdit();
   name->setObjectName("assistantModelId");
   name->setAccessibleName(tr("模型 ID"));
-  name->setPlaceholderText(tr("输入或从自动获取的列表选择模型 ID"));
+  name->setPlaceholderText(tr("选择或输入模型 ID"));
   form->addRow(tr("模型 ID"), modelBox);
   modelFetchHint = hint({}, fields);
   modelFetchHint->setObjectName("assistantModelFetchHint");
@@ -181,13 +197,11 @@ AssistantSettingsSection::AssistantSettingsSection(AppContext &context,
   url = new QLineEdit(fields);
   url->setObjectName("assistantBaseUrl");
   url->setAccessibleName(tr("API 根地址"));
-  defaults = button(tr("默认地址"), "resetAssistantUrl", fields);
+  defaults = button(tr("恢复默认地址"), "resetAssistantUrl", fields);
   address->addWidget(url, 1);
   address->addWidget(defaults);
   form->addRow(tr("API 根地址"), address);
-  form->addRow(
-      QString{},
-      hint(tr("填写带版本的根地址，例如 http://127.0.0.1:8080/v1"), fields));
+  url->setPlaceholderText(tr("例如 http://127.0.0.1:8080/v1"));
   apiKeyRow = new QWidget(fields);
   auto *credentials = new QHBoxLayout(apiKeyRow);
   credentials->setContentsMargins(0, 0, 0, 0);
@@ -217,17 +231,16 @@ AssistantSettingsSection::AssistantSettingsSection(AppContext &context,
   timeout->setAccessibleName(tr("请求超时"));
   timeout->setRange(1, AssistantConfig::maxTimeoutSeconds);
   timeout->setSuffix(tr(" 秒"));
-  stream = new QCheckBox(tr("流式显示回复"), fields);
+  stream = new QCheckBox(tr("边接收边显示回复"), fields);
   stream->setObjectName("assistantStream");
   options->addWidget(timeout);
   options->addSpacing(8);
   options->addWidget(stream);
   options->addStretch();
   form->addRow(tr("请求超时"), options);
-  form->addRow(
-      QString{},
-      hint(tr("流式按读取空闲时间计时。关闭后使用阻塞模式，等待完整回复。"),
-           fields));
+  timeout->setToolTip(tr("开启边接收边显示后，连续这么长时间未收到新内容才会超时。"));
+  advanced = new AssistantProviderFields(fields, [this] { edited(); });
+  form->addRow(advanced);
   updateHintColors();
   column->addWidget(fields);
 
@@ -239,24 +252,35 @@ AssistantSettingsSection::AssistantSettingsSection(AppContext &context,
   testRow->addWidget(status, 1);
   column->addLayout(testRow);
 
-  column->addWidget(hint(tr("保存时密钥只写入系统钥匙串。仅本次使用会立即切换模"
-                            "型，退出后恢复原设置。"),
-                         this));
-  auto *actions = new QHBoxLayout;
+  // 两组按钮在宽窗口内同排，窄窗口或较长的译文可整组换行。
+  auto *actions = new QFormLayout;
+  actions->setRowWrapPolicy(QFormLayout::WrapLongRows);
+  actions->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
+  auto *persist = new QWidget(this);
+  auto *savedActions = new QHBoxLayout(persist);
+  savedActions->setContentsMargins(0, 0, 0, 0);
+  auto *draftActions = new QHBoxLayout;
   save = button(tr("保存…"), "saveAssistantSettings", this);
   save->setProperty("primary", true);
   useOnce = button(tr("仅本次使用…"), "useAssistantOnce", this);
+  useOnce->setToolTip(tr("立即应用。关闭启动器后失效，下次启动使用原先保存的设置。"));
   cancel = button(tr("取消更改"), "discardAssistantSettings", this);
-  actions->addWidget(save);
-  actions->addWidget(useOnce);
-  actions->addWidget(cancel);
-  actions->addStretch();
+  savedActions->addWidget(save);
+  saveAs = button(tr("另存为新配置…"), "addAssistantProfile", this);
+  savedActions->addWidget(saveAs);
+  draftActions->addWidget(useOnce);
+  draftActions->addWidget(cancel);
+  draftActions->addStretch();
+  actions->addRow(persist, draftActions);
   column->addLayout(actions);
   clearRow = new QWidget(this);
   auto *remove = new QHBoxLayout(clearRow);
   remove->setContentsMargins(0, 8, 0, 0);
-  clear = button(tr("清除配置…"), "clearAssistantSettings", clearRow);
+  clear = button(tr("清除助手设置…"), "clearAssistantSettings", clearRow);
   clearScope = hint({}, clearRow);
+  removeProfile =
+      button(tr("删除当前配置…"), "removeAssistantProfile", clearRow);
+  remove->addWidget(removeProfile);
   remove->addWidget(clear);
   remove->addWidget(clearScope, 1);
   column->addWidget(clearRow);
@@ -278,9 +302,10 @@ AssistantSettingsSection::AssistantSettingsSection(AppContext &context,
               name->setText(models.first());
             }
             modelFetchHint->setText(
-                models.isEmpty()
-                    ? tr("未返回可用模型，请手动输入模型 ID")
-                    : tr("已自动获取 %1 个可用模型").arg(models.size()));
+                models.isEmpty() ? tr("已获取模型列表，但未列出兼容模型。仍可手"
+                                      "动输入模型 ID。")
+                                 : tr("已获取 %1 个模型 ID，可选择或手动输入。")
+                                       .arg(models.size()));
             modelFetchHint->setVisible(true);
             form->setRowVisible(modelFetchHint, true);
           });
@@ -298,7 +323,7 @@ AssistantSettingsSection::AssistantSettingsSection(AppContext &context,
   connect(modelFetcher, &ModelFetcher::failed, this,
           [this](const QString &reason) {
             modelFetchHint->setText(
-                tr("自动获取模型失败（%1），可手动输入模型 ID").arg(reason));
+                tr("模型列表不可用（%1）。仍可手动输入模型 ID。").arg(reason));
             modelFetchHint->setVisible(true);
             form->setRowVisible(modelFetchHint, true);
           });
@@ -330,6 +355,24 @@ AssistantSettingsSection::AssistantSettingsSection(AppContext &context,
             .toString(QUrl::FullyEncoded));
   };
   connect(defaults, &QPushButton::clicked, this, resetAddress);
+  connect(profiles, &QComboBox::currentIndexChanged, this, [this](int index) {
+    const auto id = profiles->itemData(index).toUuid();
+    // 未经确认，表单仍绑定原配置，不能读取或预先使用目标配置的密钥。
+    const QSignalBlocker block(profiles);
+    profiles->setCurrentIndex(profiles->findData(settings.activeProfileId()));
+    if (profiles->isEnabled() && !id.isNull() &&
+        id != settings.activeProfileId()) {
+      switchTo = id;
+      confirm(Action::Switch);
+    }
+  });
+  connect(presets, &QComboBox::currentIndexChanged, this, [this](int index) {
+    if (index < 0 || !presets->isEnabled())
+      return;
+    const auto preset = Model::chatPresets().at(index);
+    url->setText(preset.baseUrl.toString(QUrl::FullyEncoded));
+    name->setText(preset.suggestedModel);
+  });
   connect(protocol, &QComboBox::currentIndexChanged, this,
           [this, resetAddress] {
             if (chatgptAuth->busy())
@@ -371,6 +414,10 @@ AssistantSettingsSection::AssistantSettingsSection(AppContext &context,
           &AssistantSettingsSection::edited);
   connect(stream, &QCheckBox::toggled, this, &AssistantSettingsSection::edited);
   connect(save, &QPushButton::clicked, this, [this] { confirm(Action::Save); });
+  connect(saveAs, &QPushButton::clicked, this,
+          [this] { confirm(Action::SaveAs); });
+  connect(removeProfile, &QPushButton::clicked, this,
+          [this] { confirm(Action::Remove); });
   connect(useOnce, &QPushButton::clicked, this,
           [this] { confirm(Action::Once); });
   connect(clear, &QPushButton::clicked, this,
@@ -441,7 +488,9 @@ AssistantSettingsSection::Baseline AssistantSettingsSection::snapshot() const {
           current.stream,
           settings.temporary(),
           settings.hasSavedConfig(),
-          settings.missingKey()};
+          settings.missingKey(),
+          current.limits,
+          settings.activeProfileId()};
 }
 
 void AssistantSettingsSection::setChatGptAuthEndpoints(
@@ -458,6 +507,15 @@ void AssistantSettingsSection::populate() {
   const QSignalBlocker blockProtocol(protocol), blockUrl(url),
       blockModel(modelBox), blockName(name), blockKey(key), blockNoKey(noKey),
       blockTimeout(timeout), blockStream(stream);
+  const QSignalBlocker blockProfiles(profiles);
+  profiles->clear();
+  for (const auto &entry : settings.profiles())
+    profiles->addItem(QStringLiteral("%1 · %2 · %3 · %4")
+                          .arg(entry.modelId, entry.protocol, entry.baseUrl,
+                               entry.id.toString(QUuid::WithoutBraces).left(8)),
+                      entry.id);
+  profiles->setCurrentIndex(profiles->findData(settings.activeProfileId()));
+  advanced->populate(current.limits, current.model.toolMode);
   protocol->setCurrentIndex(protocol->findData(int(current.model.protocol)));
   url->setText(current.model.baseUrl.toString(QUrl::FullyEncoded));
   modelBox->clear();
@@ -497,7 +555,9 @@ AssistantConfig AssistantSettingsSection::candidate() const {
              sameService(model, old) && baseline == snapshot()) {
     model.apiKey = old.apiKey;
   }
-  return {std::move(model), stream->isChecked(), timeout->value()};
+  model.toolMode = advanced->toolMode();
+  return {std::move(model), stream->isChecked(), timeout->value(),
+          advanced->limits()};
 }
 
 void AssistantSettingsSection::edited() {
@@ -510,7 +570,9 @@ void AssistantSettingsSection::edited() {
           name->text() != model.name || !key->text().isEmpty() ||
           noKey->isChecked() || draftChatGpt.has_value() ||
           stream->isChecked() != baseline.stream ||
-          timeout->value() != baseline.timeout;
+          timeout->value() != baseline.timeout ||
+          advanced->limits() != baseline.limits ||
+          advanced->toolMode() != model.toolMode;
   feedback.clear();
   failure = Error::None;
   updateControls();
@@ -581,8 +643,19 @@ void AssistantSettingsSection::updateControls() {
   const bool missing = same && settings.missingKey();
   auto valid = draft.validate();
   if (valid && missing && draft.model.apiKey.isEmpty() && !noKey->isChecked())
-    valid = std::unexpected(tr("请补填密钥或确认该服务不使用密钥。"));
+    valid = std::unexpected(tr("请填写 API 密钥。若此服务无需密钥，请勾选「不使用密钥」。"));
 
+  const bool chat = draft.model.protocol == Protocol::ChatCompletions;
+  const bool multiple = profiles->count() > 1;
+  form->setRowVisible(profiles, multiple || (temporary && profiles->count()));
+  profiles->setEnabled(editable && loaded && !dirty);
+  form->setRowVisible(presets, chat);
+  presets->setEnabled(chat && editable);
+  {
+    const QSignalBlocker block(presets);
+    presets->setCurrentIndex(presets->findData(draft.model.baseUrl));
+  }
+  advanced->setEnabled(editable);
   form->setRowVisible(apiKeyRow, !isChatGpt);
   form->setRowVisible(chatgptRow, isChatGpt);
   form->setRowVisible(modelFetchHint, !modelFetchHint->text().isEmpty());
@@ -597,11 +670,15 @@ void AssistantSettingsSection::updateControls() {
   noKey->setEnabled(editable);
   key->setEnabled(editable && !noKey->isChecked());
   key->setPlaceholderText(noKey->isChecked()    ? tr("不发送密钥")
-                          : reuse               ? tr("已设置，留空沿用")
+                          : reuse               ? tr("留空沿用当前密钥")
                           : draft.requiresKey() ? tr("请输入 API 密钥")
                                                 : tr("无需认证时可留空"));
   timeout->setEnabled(editable);
   stream->setEnabled(editable);
+  stream->setToolTip(
+      draft.model.capabilities().requiresStream
+          ? tr("ChatGPT 登录始终接收流式响应。取消勾选后一次显示完整回复。")
+          : tr("取消勾选后使用非流式请求。"));
 
   const bool chatGptSignedIn = isChatGpt && !draft.model.apiKey.isEmpty();
   chatgptLogin->setText(loggingIn         ? tr("取消登录")
@@ -617,13 +694,19 @@ void AssistantSettingsSection::updateControls() {
           : tr("使用 ChatGPT 账号登录并自动获取可用模型"));
 
   save->setEnabled(editable && loaded && valid && (dirty || temporary));
+  saveAs->setVisible(settings.hasSavedConfig());
+  saveAs->setEnabled(settings.hasSavedConfig() && save->isEnabled());
+  removeProfile->setVisible(multiple && !temporary);
+  removeProfile->setEnabled(multiple && !temporary && editable && loaded &&
+                            !dirty);
+  clear->setText(multiple ? tr("清除全部配置…") : tr("清除助手设置…"));
   useOnce->setEnabled(editable && dirty && valid);
   cancel->setEnabled(dirty && !busy && !confirmation);
   clearRow->setVisible(settings.hasSavedConfig() || temporary);
   clearScope->setText(dirty ? tr("请先保存或取消更改。")
                       : settings.hasSavedConfig()
-                          ? tr("同时移除已保存的配置和密钥。")
-                          : tr("只移除本次临时配置。"));
+                          ? tr("清除后，本机保存的助手设置和对应密钥也会移除。")
+                          : tr("只清除本次启动器运行期间使用的临时设置。"));
   clear->setEnabled(editable && !dirty);
   check->setText(probe ? tr("停止测试") : tr("测试连接…"));
   check->setEnabled(probe || (editable && valid));
@@ -632,7 +715,7 @@ void AssistantSettingsSection::updateControls() {
                      (temporary && settings.hasSavedConfig())));
   retry->setText(!authorized ? tr("检查权限")
                  : temporary ? tr("恢复已保存配置…")
-                             : tr("重新读取"));
+                             : tr("重新读取设置"));
   retry->setEnabled(!busy && !settings.busy() && !confirmation &&
                     (!authorized || !dirty));
   fallback->setVisible(authorized && readFailed && !sessionOnly && !dirty);
@@ -646,12 +729,12 @@ void AssistantSettingsSection::updateControls() {
                   : tr("无法确认访问权限，暂时不能查看、更改或测试模型设置。");
   } else if (conflict) {
     warning =
-        tr("助手设置已在其他位置更改。草稿已保留，请取消更改后查看最新设置。");
+        tr("助手设置已在其他位置更改。你的输入已保留。点击「取消更改」查看最新设置。");
     error = Error::Save;
   } else if (readFailed) {
     warning = settings.loadError() +
-              (sessionOnly ? tr(" 当前只能临时使用，不能写入文件。")
-                           : tr(" 可重试或填写临时配置。"));
+              (sessionOnly ? tr(" 现在只能选择「仅本次使用」，设置将在关闭启动器后失效。")
+                           : tr(" 可点击「重新读取设置」，或选择「填写临时设置」。"));
     if (!sessionOnly)
       error = Error::Load;
   } else if (settings.missingKey()) {
@@ -678,8 +761,8 @@ void AssistantSettingsSection::updateControls() {
     if (dirty || settings.missingKey())
       error = Error::Validation;
   } else if (writable)
-    message = dirty       ? tr("测试可能计费，不会保存更改。")
-              : temporary ? tr("当前仅本次使用。")
+    message = dirty       ? tr("测试连接可能产生费用。测试不会保存更改。")
+              : temporary ? tr("正在使用临时设置，关闭启动器后失效。")
                           : tr("正在使用已保存配置。");
   status->setText(message);
   setState(
@@ -694,24 +777,43 @@ void AssistantSettingsSection::confirm(Action action) {
   QString title, message, acceptText;
   switch (action) {
   case Action::Save:
-    title = tr("保存助手配置");
-    message = tr("替换本机已保存的模型设置并立即生效。密钥只存入系统钥匙串，原"
-                 "配置不再使用的密钥会被删除。");
+    title = tr("保存助手设置");
+    message = tr("保存并立即应用这些模型设置。密钥只存入系统钥匙串，不再使用的旧密钥会被删除。");
+    if (settings.hasSavedConfig())
+      message += tr("\n将替换已保存的配置 %1。").arg(profiles->itemText(0));
     acceptText = tr("保存");
+    break;
+  case Action::SaveAs:
+    title = tr("另存为新配置");
+    message = tr("保留原配置并切换到新配置。密钥将单独保存在系统钥匙串中。");
+    acceptText = tr("另存并切换");
+    break;
+  case Action::Switch:
+    title = tr("切换模型配置");
+    message = tr("切换到 %1。不会向新服务发送旧对话。")
+                  .arg(profiles->itemText(profiles->findData(switchTo)));
+    acceptText = tr("切换");
+    break;
+  case Action::Remove:
+    title = tr("删除当前配置");
+    message = tr("删除 %1 和对应的钥匙串密钥，并切换到 %2。")
+                  .arg(profiles->itemText(0), profiles->itemText(1));
+    acceptText = tr("删除并切换");
     break;
   case Action::Once:
     title = tr("仅本次使用");
-    message = tr("立即使用这份配置和密钥，退出启动器后失效。已保存的设置和密钥"
-                 "保持不变。");
+    message = tr("立即使用这份配置和密钥，退出启动器后不再保留本次输入。已保存的设置和密钥保持不变。");
     acceptText = tr("仅本次使用");
     break;
   case Action::Clear:
-    title = tr("清除助手配置");
+    title = tr("清除助手设置");
     message = settings.hasSavedConfig()
-                  ? tr("清空当前对话，移除本次及已保存的模型设置，并请求删除对"
-                       "应的系统钥匙串密钥。")
-                  : tr("清空当前对话并移除本次临时使用的配置，不改动磁盘。");
-    acceptText = tr("清除");
+                  ? tr("将清空当前对话，移除临时设置和已保存的模型设置，并尝试从系统钥匙串中删除相应密钥。")
+                  : tr("将清空当前对话并移除临时设置，已保存的设置保持不变。");
+    if (profiles->count() > 1)
+      message +=
+          tr("\n将清除全部 %1 份已保存的模型配置。").arg(profiles->count());
+    acceptText = tr("清除设置");
     break;
   case Action::Restore:
     title = tr("恢复已保存配置");
@@ -722,8 +824,8 @@ void AssistantSettingsSection::confirm(Action action) {
     title = tr("测试助手连接");
     auto origin = candidate().model.baseUrl;
     origin.setPath({});
-    message = tr("将使用当前模型和认证设置向 %1 发送测试消息，要求模型回复 OK。"
-                 "不会发送对话历史、实例信息或工具。服务商可能计费。")
+    message = tr("将使用当前模型和登录信息向 %1 发送一条测试消息，请模型回复 OK。不会发送对话历史、"
+                 "实例信息或工具列表。服务商可能计费。")
                   .arg(origin.toString(QUrl::FullyEncoded));
     acceptText = tr("发送测试请求");
     break;
@@ -731,9 +833,12 @@ void AssistantSettingsSection::confirm(Action action) {
   case Action::None:
     return;
   }
+  if (action == Action::Switch || action == Action::SaveAs ||
+      action == Action::Remove)
+    message += tr("\n将停止回复并清空当前对话。");
   if (action == Action::Save || action == Action::Once ||
       action == Action::Restore)
-    message += tr("\n更换服务、模型或密钥将停止回复并清空当前对话。");
+    message += tr("\n更换服务、模型或密钥会停止正在生成的回复，并清空当前对话。");
 
   auto *box = new QMessageBox(QMessageBox::Question, title, {},
                               QMessageBox::Cancel, this);
@@ -742,9 +847,10 @@ void AssistantSettingsSection::confirm(Action action) {
   box->setText(message);
   box->button(QMessageBox::Cancel)->setText(tr("取消"));
   box->setDefaultButton(QMessageBox::Cancel);
-  auto *accept = box->addButton(acceptText, action == Action::Clear
-                                                ? QMessageBox::DestructiveRole
-                                                : QMessageBox::AcceptRole);
+  const bool destructive = action == Action::Clear || action == Action::Remove;
+  auto *accept =
+      box->addButton(acceptText, destructive ? QMessageBox::DestructiveRole
+                                             : QMessageBox::AcceptRole);
   confirmation = box;
   connect(box, &QDialog::finished, this, [this, box, accept, action] {
     confirmation.clear();
@@ -769,6 +875,10 @@ void AssistantSettingsSection::run(Action action) {
     return;
   }
   if (!canWrite() || (action == Action::Save && !save->isEnabled()) ||
+      (action == Action::SaveAs && !saveAs->isEnabled()) ||
+      (action == Action::Remove && !removeProfile->isEnabled()) ||
+      (action == Action::Switch &&
+       (!profiles->isEnabled() || profiles->findData(switchTo) < 0)) ||
       (action == Action::Once && !useOnce->isEnabled()) ||
       (action == Action::Test && !check->isEnabled()) ||
       (action == Action::Clear &&
@@ -787,10 +897,24 @@ void AssistantSettingsSection::run(Action action) {
   // setState 会同步通知宿主。再次检查基线后才认领接下来的 saveFinished，
   // 不能误认宿主在通知期间完成的另一次提交。apply/clear 也可能同步结束。
   submitted = allowed() && !settings.busy() && baseline == snapshot();
-  const bool accepted =
-      submitted && (action == Action::Clear
-                        ? settings.clear()
-                        : settings.apply(candidate(), action == Action::Once));
+  const auto submit = [&] {
+    switch (action) {
+    case Action::Switch:
+      return settings.selectProfile(switchTo);
+    case Action::Remove:
+      return settings.removeCurrentProfile();
+    case Action::SaveAs:
+      return settings.addProfile(candidate());
+    case Action::Clear:
+      return settings.clear();
+    case Action::Save:
+    case Action::Once:
+      return settings.apply(candidate(), action == Action::Once);
+    default:
+      return false;
+    }
+  };
+  const bool accepted = submitted && submit();
   if (!accepted) {
     submitting = Action::None;
     submitted = false;
@@ -816,9 +940,12 @@ void AssistantSettingsSection::saved(const QString &error) {
       failure = Error::Operation;
       feedback = error;
     } else {
-      feedback = action == Action::Clear  ? tr("助手配置已清除。")
-                 : action == Action::Once ? tr("已应用，仅本次使用。")
-                                          : tr("已保存并应用助手配置。");
+      feedback = action == Action::Clear ? tr("助手配置已清除。")
+                 : action == Action::Once
+                     ? tr("已应用临时设置，关闭启动器后失效。")
+                 : action == Action::Switch ? tr("已切换模型配置。")
+                 : action == Action::Remove ? tr("已删除原配置并切换模型。")
+                                            : tr("已保存并应用助手配置。");
     }
   }
   updateControls();
@@ -842,7 +969,7 @@ void AssistantSettingsSection::testConnection(AssistantConfig draft) {
   connect(probe, &Agent::finished, this,
           [this] { testFinished(tr("连接成功，模型已回复。")); });
   connect(probe, &Agent::failed, this, [this](const QString &error) {
-    testFinished(tr("测试失败，%1").arg(error), Error::Operation);
+    testFinished(tr("连接测试失败。%1").arg(error), Error::Operation);
   });
   connect(probe, &Agent::canceled, this,
           [this] { testFinished(tr("已停止测试。")); });

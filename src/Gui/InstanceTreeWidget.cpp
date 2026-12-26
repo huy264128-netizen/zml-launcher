@@ -24,6 +24,7 @@
 #include <QVariantAnimation>
 #include <QVBoxLayout>
 #include <algorithm>
+#include <utility>
 
 namespace {
 constexpr int nameRole = Qt::UserRole;
@@ -195,11 +196,11 @@ InstanceTreeWidget::InstanceTreeWidget(DotMinecraft &minecraft, QWidget *parent)
     auto *layout = new QVBoxLayout(this);
     layout->setContentsMargins(0, 0, 0, 0);
     layout->setSpacing(8);
-    create = new QAction(tr("创建目录"), this);
-    rename = new QAction(tr("目录重命名"), this);
-    removeEmpty = new QAction(tr("删除空目录"), this);
+    create = new QAction(tr("新建分组…"), this);
+    rename = new QAction(tr("重命名分组…"), this);
+    removeEmpty = new QAction(tr("删除空分组"), this);
     removeEmpty->setObjectName("removeEmptyFolderAction");
-    move = new QAction(tr("移动节点"), this);
+    move = new QAction(tr("移至分组…"), this);
     selection = new QLabel(this);
     selection->setObjectName("selectedInstanceLabel");
     selection->setTextFormat(Qt::PlainText);
@@ -215,7 +216,7 @@ InstanceTreeWidget::InstanceTreeWidget(DotMinecraft &minecraft, QWidget *parent)
     };
     tree->setObjectName("instanceTree");
     tree->setAccessibleName(tr("游戏实例"));
-    tree->setAccessibleDescription(tr("双击或按回车选择实例。使用右键菜单管理分组。"));
+    tree->setAccessibleDescription(tr("双击或按回车选择实例。右键管理分组，调整分组不会移动游戏文件。"));
     tree->setHeaderHidden(true);
     tree->setUniformRowHeights(true);
     tree->setSelectionMode(QAbstractItemView::SingleSelection);
@@ -289,12 +290,13 @@ void InstanceTreeWidget::refresh() {
         showError(valid.error());
         return;
     }
-    auto *root = new QTreeWidgetItem(tree, {tr("根目录")});
+    auto *root = new QTreeWidgetItem(tree, {tr("所有实例")});
     root->setData(0, nameRole, QString{});
     root->setData(0, folderRole, true);
     const QIcon folderIcon(new LauncherIcon(LauncherIcon::Folder));
     const QIcon instanceIcon(new LauncherIcon(LauncherIcon::Instance));
     root->setIcon(0, folderIcon);
+    root->setToolTip(0, tr("右键管理分组，拖到这里可移出分组。"));
     root->setFlags((root->flags() & ~Qt::ItemIsDragEnabled) | Qt::ItemIsDropEnabled);
     items.insert(QString{}, root);
     const auto folderNames = minecraft.instanceFolderNames();
@@ -336,6 +338,7 @@ void InstanceTreeWidget::refresh() {
 void InstanceTreeWidget::updateSelectedInstance() {
     const auto name = minecraft.selectedInstance;
     selection->setText(name.isEmpty() ? tr("双击或按回车选择实例") : tr("当前实例 · %1").arg(name));
+    selection->setVisible(!minecraft.instances.isEmpty());
     for (auto it = items.cbegin(); it != items.cend(); ++it) {
         auto font = it.value()->font(0);
         font.setBold(!name.isEmpty() && it.key() == name);
@@ -397,25 +400,41 @@ void InstanceTreeWidget::promptCreate() {
     const auto parent = selected && selected->data(0, folderRole).toBool() ? currentNode()
         : selected && selected->parent() ? selected->parent()->data(0, nameRole).toString() : QString{};
     bool accepted = false;
-    const auto name = QInputDialog::getText(this, tr("创建目录"), tr("目录名称"), QLineEdit::Normal, {}, &accepted);
+    const auto name = QInputDialog::getText(this, tr("新建分组…"), tr("分组名称"), QLineEdit::Normal, {}, &accepted);
     if (accepted) createFolder(name, parent);
 }
 void InstanceTreeWidget::promptRename() {
     const auto name = currentNode();
     if (name.isEmpty()) return;
     bool accepted = false;
-    const auto newName = QInputDialog::getText(this, tr("目录重命名"), tr("新目录名称"), QLineEdit::Normal, name, &accepted);
+    const auto newName = QInputDialog::getText(this, tr("重命名分组…"), tr("新分组名称"), QLineEdit::Normal, name, &accepted);
     if (accepted) renameFolder(name, newName);
 }
 void InstanceTreeWidget::promptMove() {
     const auto name = currentNode();
-    if (name.isEmpty()) return;
-    QStringList targets{QString{}};
-    targets.append(minecraft.instanceFolderNames());
-    QStringList labels{QStringLiteral("/")};
-    for (qsizetype i = 1; i < targets.size(); ++i) labels.append('/' + targets.at(i));
+    const auto *moving = items.value(name);
+    if (name.isEmpty() || !moving) return;
+    QStringList groups = minecraft.instanceFolderNames();
+    groups.prepend(QString{});
+    QStringList targets, labels;
+    // 展示完整层级，略过当前归属、分组自身和子分组。保存前仍由目录模型校验。
+    for (const auto &group : std::as_const(groups)) {
+        auto *item = items.value(group);
+        if (!item || item == moving->parent()) continue;
+        QStringList path;
+        for (; item && item != moving; item = item->parent())
+            path.prepend(item->text(0));
+        if (item == moving) continue;
+        targets.append(group);
+        labels.append(path.join(" / "));
+    }
+    if (targets.isEmpty()) {
+        showError(tr("没有其他可移入的分组。请右键点击「所有实例」，选择「新建分组…」。"));
+        return;
+    }
     bool accepted = false;
-    const auto chosen = QInputDialog::getItem(this, tr("移动节点"), tr("目标目录（/ 表示根目录）"), labels, 0, false, &accepted);
+    const auto chosen = QInputDialog::getItem(this, tr("移动「%1」").arg(name),
+                                              tr("选择目标分组（不会移动游戏文件）"), labels, 0, false, &accepted);
     const auto index = labels.indexOf(chosen);
     if (accepted && index >= 0) moveNode(name, targets.at(index));
 }

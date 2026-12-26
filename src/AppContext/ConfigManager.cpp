@@ -186,7 +186,7 @@ std::expected<void, QString> KVConfigManager::stage(ConfigWriteBatch &batch) con
 std::expected<void, QString> KVConfigManager::save() const {
   const QDir parent = QFileInfo(File).absoluteDir();
   if (File.isEmpty() || !parent.mkpath("."))
-    return std::unexpected(QStringLiteral("Cannot create configuration directory: %1").arg(parent.absolutePath()));
+    return std::unexpected(QCoreApplication::translate("AppContext", "无法创建配置目录 %1").arg(parent.absolutePath()));
   QSaveFile file(File);
   const auto bytes = makeJson();
   if (!file.open(QIODevice::WriteOnly) || file.write(bytes) != bytes.size() || !file.commit())

@@ -60,12 +60,12 @@ DownloadsSettingsSection::DownloadsSettingsSection(DownloadManager *downloads,
   limitRow = new QWidget(this);
   auto *row = new QHBoxLayout(limitRow);
   row->setContentsMargins(0, 0, 0, 0);
-  auto *caption = label(limitRow, tr("并发上限"), true);
+  auto *caption = label(limitRow, tr("同时下载的文件数"), true);
   limit = new QSpinBox(limitRow);
   limit->setObjectName("settingsDownloadConcurrency");
   limit->setAccessibleName(caption->text());
   limit->setAccessibleDescription(
-      tr("与下载中心同步，立即生效，仅限本次运行。"));
+      tr("与「下载中心」的设置同步，立即生效，关闭启动器后重置。"));
   limit->setRange(1, DownloadManager::maxConcurrency);
   limit->setKeyboardTracking(false);
   caption->setBuddy(limit);
@@ -112,9 +112,9 @@ void DownloadsSettingsSection::refreshAvailability() {
   if (!available)
     accessNotice->setText(tr("下载服务不可用，无法修改本次运行的设置。"));
   else if (!mayWrite)
-    accessNotice->setText(tr("无法确认修改权限，下载设置暂时只读。"));
+    accessNotice->setText(tr("无法确认修改下载设置的权限，暂时只能查看。"));
   else if (!writable)
-    accessNotice->setText(tr("当前无权修改下载设置，权限恢复后可重新检查。"));
+    accessNotice->setText(tr("暂无修改下载设置的权限，请稍后点击「重新检查」。"));
   checkAccess->setVisible(!writable && available && bool(mayWrite));
 
   confirmedLimit = available ? manager->concurrency() : 0;
@@ -130,15 +130,12 @@ void DownloadsSettingsSection::refreshAvailability() {
   limitNotice->setVisible(available);
   if (!supported) {
     limitRejected = false;
-    limitNotice->setText(tr("当前下载后端不支持调整并发上限。"));
+    limitNotice->setText(tr("当前不支持更改同时下载的文件数。"));
   } else if (limitRejected) {
     limitNotice->setText(
-        tr("未能调整本次运行的并发上限，已恢复下载中心的当前值。请重试。"));
+        tr("无法更改同时下载的文件数，请重试。"));
   } else {
-    limitNotice->setText(
-        tr("可同时下载 1–%1 个文件。更改与下载中心同步，"
-           "立即生效，仅限本次运行。调低上限不会中断正在下载的文件。")
-            .arg(DownloadManager::maxConcurrency));
+    limitNotice->setText(tr("仅本次运行有效，关闭启动器后重置。调低上限不会中断正在下载的文件。"));
   }
 
   setState({.writable = writable,

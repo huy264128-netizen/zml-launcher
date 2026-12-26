@@ -51,11 +51,11 @@ bool beneath(const QString &path, const QString &parent) {
 void checkDirectory(const QString &path) {
   require(QDir::isAbsolutePath(path) && QDir::cleanPath(path) == path && !QDir(path).isRoot() &&
               !path.contains(QChar::Null) && !path.startsWith(":/") && !path.startsWith("//"),
-          QCoreApplication::translate("Storage", "目录必须是明确的本机绝对路径：") + path);
+          QCoreApplication::translate("Storage", "目录必须是明确的本机绝对路径：%1").arg(path));
   QDir current(path);
   while (!current.isRoot()) {
     require(directoryIdentity(current.filesystemAbsolutePath()).has_value(),
-            QCoreApplication::translate("Storage", "目录不存在、不可读或包含链接：") + current.absolutePath());
+            QCoreApplication::translate("Storage", "目录不存在、不可读或包含链接：%1").arg(current.absolutePath()));
     current = QFileInfo(current.absolutePath()).dir();
   }
 }
@@ -65,13 +65,13 @@ void verifyParents(const Catalog &catalog, const QString &path) {
   checkDirectory(parent);
   while (catalog.contains(parent)) {
     const auto &expected = *catalog.constFind(parent);
-    require(expected.directory && inspect(parent) == expected, QCoreApplication::translate("Storage", "父目录已被替换：") + parent);
+    require(expected.directory && inspect(parent) == expected, QCoreApplication::translate("Storage", "父目录已被替换：%1").arg(parent));
     parent = QFileInfo(parent).absolutePath();
   }
 }
 
 Stamp inspect(const QString &path) {
-  const auto error = [&] { return QCoreApplication::translate("Storage", "无法读取普通文件或目录的身份和分配量：") + path; };
+  const auto error = [&] { return QCoreApplication::translate("Storage", "无法确认文件或目录是否发生变化，也无法读取其占用空间：%1").arg(path); };
 #ifdef Q_OS_WIN
   const auto native = QFileInfo(path).filesystemFilePath();
   const HANDLE handle = CreateFileW(
@@ -144,7 +144,7 @@ Stamp inspect(const QString &path) {
 namespace {
 void openChecked(QFile &file, const Stamp &expected) {
   const auto path = file.fileName();
-  const auto error = QCoreApplication::translate("Storage", "文件已改变或不可安全读取：") + path;
+  const auto error = QCoreApplication::translate("Storage", "文件已改变或不可安全读取：%1").arg(path);
   require(!expected.directory && inspect(path) == expected, error);
 #ifdef Q_OS_WIN
   require(file.open(QIODevice::ReadOnly), error);
@@ -174,7 +174,7 @@ void openChecked(QFile &file, const Stamp &expected) {
 QByteArray readFile(const QString &path, const Stamp &stamp, const Cancel &cancel, qsizetype limit,
                     QCryptographicHash::Algorithm algorithm) {
   checkCancel(cancel);
-  require(limit == 0 || stamp.size <= limit, QCoreApplication::translate("Storage", "清单过大，无法安全核对：") + path);
+  require(limit == 0 || stamp.size <= limit, QCoreApplication::translate("Storage", "清单过大，无法安全核对：%1").arg(path));
   QFile file(path);
   openChecked(file, stamp);
   QByteArray result;
@@ -183,7 +183,7 @@ QByteArray readFile(const QString &path, const Stamp &stamp, const Cancel &cance
   while (read < stamp.size) {
     checkCancel(cancel);
     const auto block = file.read(qMin<qint64>(512 * 1024, stamp.size - read));
-    require(!block.isEmpty(), QCoreApplication::translate("Storage", "读取文件失败：") + path);
+    require(!block.isEmpty(), QCoreApplication::translate("Storage", "读取文件失败：%1").arg(path));
     read += block.size();
     if (limit)
       result += block;
@@ -191,7 +191,7 @@ QByteArray readFile(const QString &path, const Stamp &stamp, const Cancel &cance
       hash.addData(block);
   }
   require(file.error() == QFileDevice::NoError && file.size() == stamp.size && inspect(path) == stamp,
-          QCoreApplication::translate("Storage", "读取期间文件已改变：") + path);
+          QCoreApplication::translate("Storage", "读取期间文件已改变：%1").arg(path));
   return limit ? result : hash.result().toHex();
 }
 
@@ -211,7 +211,7 @@ void checkSession(const QString &path) {
   const bool free = ::fcntl(file.handle(), F_OFD_GETLK, &request) == 0 && request.l_type == F_UNLCK &&
                     ::flock(file.handle(), LOCK_EX | LOCK_NB) == 0;
 #endif
-  require(free, QCoreApplication::translate("Storage", "检测到占用中的世界，请先退出游戏：") + path);
+  require(free, QCoreApplication::translate("Storage", "检测到占用中的世界，请先退出游戏：%1").arg(path));
 }
 
 Catalog inventory(const Request &request, const Exclusions &ours, const Cancel &cancel,
@@ -225,16 +225,16 @@ Catalog inventory(const Request &request, const Exclusions &ours, const Cancel &
     const auto device = inspect(base);
 #ifdef Q_OS_LINUX
     if (!device.mountId)
-      warnings << QCoreApplication::translate("Storage", "无法确认挂载边界，本次仅报告：") + base;
+      warnings << QCoreApplication::translate("Storage", "无法确认这些文件是否在同一磁盘分区，只显示扫描结果：%1").arg(base);
 #endif
-    require(visited.insert(device.id).second, QCoreApplication::translate("Storage", "游戏根或暂存目录重复：") + base);
+    require(visited.insert(device.id).second, QCoreApplication::translate("Storage", "游戏目录或临时目录重复：%1").arg(base));
     entries.insert(base, device);
     QStringList pending{base};
     while (!pending.isEmpty()) {
       checkCancel(cancel);
       const auto directory = pending.takeLast();
       require(inspect(directory) == entries.value(directory),
-              QCoreApplication::translate("Storage", "目录在扫描期间改变：") + directory);
+              QCoreApplication::translate("Storage", "目录在扫描期间改变：%1").arg(directory));
       const bool atGameRoot = directory == base && request.roots.contains(base);
       std::error_code ec;
       for (fs::directory_iterator it(QDir(directory).filesystemAbsolutePath(), ec), end; !ec && it != end;
@@ -249,18 +249,18 @@ Catalog inventory(const Request &request, const Exclusions &ours, const Cancel &
           require(safeName(QFileInfo(path).fileName()) &&
                       QFileInfo(path).filesystemFilePath() == it->path() &&
                       QFileInfo(path).absolutePath() == directory && path.count('/') - base.count('/') <= 128,
-                  QCoreApplication::translate("Storage", "未识别的路径或目录过深：") + path);
+                  QCoreApplication::translate("Storage", "未识别的路径或目录过深：%1").arg(path));
           const auto stat = inspect(path);
           require(stat.id[0] == device.id[0] && stat.mountId == device.mountId,
-                  QCoreApplication::translate("Storage", "目录内存在独立挂载点或无法确认挂载边界：") + path);
+                  QCoreApplication::translate("Storage", "目录内存在独立挂载点或无法确认挂载边界：%1").arg(path));
           if (ours.contains(path)) {
-            require(ours.value(path) == stat.id, QCoreApplication::translate("Storage", "本次事务的锁或暂存目录已被替换：") + path);
+            require(ours.value(path) == stat.id, QCoreApplication::translate("Storage", "本次清理使用的锁文件或临时目录已被替换：%1").arg(path));
             continue;
           }
           if (stat.directory) {
             if (QFileInfo(path).fileName().startsWith(".zml-storage-") && warnings.size() < 50)
-              warnings << QCoreApplication::translate("Storage", "发现上次未完成的隔离目录，请先检查其中的原文件：") + path;
-            require(visited.insert(stat.id).second, QCoreApplication::translate("Storage", "目录别名或循环：") + path);
+              warnings << QCoreApplication::translate("Storage", "上次清理未完成。请先检查以下临时目录中保留的原文件：%1").arg(path);
+            require(visited.insert(stat.id).second, QCoreApplication::translate("Storage", "目录别名或循环：%1").arg(path));
             pending << path;
           }
           entries.insert(path, stat);
@@ -270,11 +270,11 @@ Catalog inventory(const Request &request, const Exclusions &ours, const Cancel &
         }
       }
       if (ec && warnings.size() < 50)
-        warnings << QCoreApplication::translate("Storage", "无法完整列出目录：") + directory;
+        warnings << QCoreApplication::translate("Storage", "无法完整列出目录：%1").arg(directory);
     }
   }
   for (auto it = ours.cbegin(); it != ours.cend(); ++it)
-    require(inspect(it.key()).id == it.value(), QCoreApplication::translate("Storage", "事务锁或暂存目录已改变。"));
+    require(inspect(it.key()).id == it.value(), QCoreApplication::translate("Storage", "锁文件或临时目录已更改。"));
   return entries;
 }
 } // namespace zml::storage::detail

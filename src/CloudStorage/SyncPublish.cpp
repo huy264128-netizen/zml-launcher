@@ -156,7 +156,7 @@ private:
             const QFileInfo target(game.filePath(it.key()));
             checkFile(target.absoluteFilePath(), false);
             if (target.exists()) fail(QCoreApplication::translate("CloudStorage", "目标模组已存在，请重新预览。"));
-            // 按内容生成来源键，不把账号、服务地址、临时 URL 或令牌写入共享库。
+            // 按内容生成来源键，不把账号、服务地址、临时 URL 或令牌写入共享资源库。
             const ModRef ref{"sync", {}, it->hash};
             const ModFile file{target.fileName(), it->size, {{"sha256", it->hash}},
                                {QUrl("zml-sync://sha256/" + it->hash)}};

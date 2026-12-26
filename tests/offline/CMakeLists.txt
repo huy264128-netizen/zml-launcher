@@ -39,6 +39,7 @@ add_executable(offline_test OfflineTest.cpp ${storage_sources}
     ../../src/Agent/ChatGptAuth.cpp ../../src/Agent/ModelFetcher.cpp
     ../../src/Agent/Stream.cpp ../../src/Agent/Context.cpp ../../src/Agent/Model.cpp
     ../../src/Agent/InstanceCatalog.cpp ../../src/Agent/InstanceTools.cpp
+    ../../src/Agent/InstanceDiagnostics.cpp ../../src/Agent/InstanceCrashEvidence.cpp
     ../../src/Agent/InstanceAccess.cpp ../../src/Agent/InstanceLogs.cpp
     ../../src/Agent/InstanceInventory.cpp ../../src/Agent/InstanceModTools.cpp
     ../../src/Agent/InstanceActions.cpp ../../src/Agent/InstanceRuntime.cpp
@@ -121,7 +122,12 @@ target_sources(offline_test PRIVATE ${integration_sources}
     ../../src/Gui/StorageSettingsSection.cpp ../../include/Gui/StorageSettingsSection.hpp
     ../../src/Gui/UpdatesSettingsSection.cpp ../../include/Gui/UpdatesSettingsSection.hpp
     ../../src/Gui/ChatPage.cpp ../../include/Gui/ChatPage.hpp
+    ../../src/Agent/ChatSessions.cpp
+    ../../src/Gui/ChatSessionList.cpp ../../include/Gui/ChatSessionList.hpp
     ../../src/Gui/AssistantCard.cpp ../../include/Gui/AssistantCard.hpp
+    ../../include/Gui/AssistantTranscript.hpp ../../src/Gui/AssistantTranscript.cpp
+    ../../src/Gui/AssistantToolHistory.cpp
+    ../../include/Gui/AssistantApprovalMenu.hpp ../../src/Gui/AssistantApprovalMenu.cpp
     ../../src/Gui/DownloadCenterWidget.cpp ../../include/Gui/DownloadCenterWidget.hpp
     ../../src/Gui/InstanceOperationsMenu.cpp
     ../../src/Gui/InstanceAutomationDialog.cpp ../../include/Gui/InstanceAutomationDialog.hpp
@@ -139,6 +145,9 @@ if(WIN32)
 else()
     target_sources(offline_test PRIVATE ../../src/File/linux/HardLink.cpp)
 endif()
+target_sources(offline_test PRIVATE
+    ../../src/Agent/ModAssistant.cpp ../../src/Agent/ModAssistantCatalog.cpp
+    ../../src/Agent/ModAssistantImpact.cpp ../../src/Agent/ModAssistantUpdates.cpp)
 target_include_directories(offline_test PRIVATE ../../include)
 target_link_libraries(offline_test PRIVATE Qt6::Core Qt6::Concurrent Qt6::Gui Qt6::Network Qt6::NetworkAuth Qt6::Widgets Qt6::Test
     Qt6Keychain::Qt6Keychain LibArchive::LibArchive)
@@ -157,13 +166,26 @@ add_custom_command(OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/fixture.jar"
     DEPENDS OfflineFixture.java VERBATIM)
 add_custom_target(offline_fixture DEPENDS "${CMAKE_CURRENT_BINARY_DIR}/fixture.jar")
 add_dependencies(offline_test offline_fixture)
+# 使用和启动器相同的资源路径与 LauncherTranslations，不修改源词表。
+find_program(ZML_OFFLINE_LRELEASE NAMES lrelease6 lrelease-qt6 lrelease)
+if(ZML_OFFLINE_LRELEASE)
+    set(assistant_ts "${CMAKE_CURRENT_SOURCE_DIR}/../../translations/zml_en.ts")
+    set(assistant_qm "${CMAKE_CURRENT_BINARY_DIR}/zml_en.qm")
+    add_custom_command(OUTPUT "${assistant_qm}"
+        COMMAND "${ZML_OFFLINE_LRELEASE}" -nounfinished "${assistant_ts}" -qm "${assistant_qm}"
+        DEPENDS "${assistant_ts}" VERBATIM)
+    qt_add_resources(offline_test offline_translations PREFIX "/i18n"
+        BASE "${CMAKE_CURRENT_BINARY_DIR}" FILES "${assistant_qm}")
+    target_compile_definitions(offline_test PRIVATE ZML_OFFLINE_TRANSLATIONS)
+endif()
 foreach(case integrationInstances integrationStorage integrationDownloads integrationAutomation
     integrationSessions integrationResourceInstall integrationRecovery integrationModProtection
     integrationPinnedMigration integrationPacks integrationSources integrationSettings
     resourceStorage resourcePage resourceCards modDependencyCards curseModPage quiltInstall cursePackImport modpackImport installedMods modHashIndex microsoftAuthChain autoJavaSelection instanceManagement managementInstallation managedVersions homeLayout runtimeMonitor nestedTabs instanceTreeDragDrop instanceTreeSelection instanceTreeWidget instanceTreeDialogs instanceNodeEdits instanceFolders invalidInstanceFolders launchInstance accountsAndInstances settingsPersistence controllerLifecycle cancelPreparation preparationErrors
-    instanceLifecycleCopyUi instanceSyncUi uiLaunch uiMissingFiles uiInstanceDirectory windowControls jniLaunch serverBookmarks quickPlay launchDiagnostics
-    launcherSettings assistantSettings assistantDiagnostics assistantInstances assistantRuntime
-    editJvmArguments settingsFailures instanceGraalVM nativeImageModes nativeImageErrors
+    instanceLifecycleUi instanceLifecycleCopyUi instanceSyncUi uiLaunch uiMissingFiles uiInstanceDirectory windowControls jniLaunch serverBookmarks quickPlay launchDiagnostics
+    launcherSettings assistantSettings assistantDiagnostics assistantInstances assistantRuntime assistantMods
+    assistantSessions assistantWorkflow assistantTaskResults
+    editJvmArguments settingsFailures instanceGraalVM nativeImageModes nativeImageDependencies nativeImageNetty nativeImageNeoForge nativeImageErrors
     playerServices
     javaRuntimeSettings javaRuntimeConsent javaRuntimeLaunch refreshDuringPreparation cancelOnlineLaunch)
     add_test(NAME offline_${case} COMMAND offline_test ${case})
@@ -174,7 +196,8 @@ set_tests_properties(offline_integrationInstances offline_integrationStorage off
     offline_integrationAutomation offline_integrationSessions offline_integrationResourceInstall
     offline_integrationRecovery offline_integrationModProtection
     offline_integrationPinnedMigration offline_integrationPacks offline_integrationSources
-    offline_integrationSettings PROPERTIES TIMEOUT 90 LABELS "integration")
+    offline_integrationSettings offline_assistantMods offline_assistantSessions
+    offline_assistantWorkflow offline_assistantTaskResults PROPERTIES TIMEOUT 90 LABELS "integration")
 set_property(TEST offline_nativeImageErrors offline_instanceGraalVM APPEND PROPERTY ENVIRONMENT "GRAALVM_HOME=" "JAVA_HOME=")
 set_tests_properties(offline_javaRuntimeLaunch PROPERTIES TIMEOUT 120)
 option(ZML_TEST_KEYCHAIN "Use an isolated Linux Secret Service for Microsoft account tests" OFF)

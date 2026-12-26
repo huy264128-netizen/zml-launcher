@@ -52,27 +52,29 @@ void configureCurseForge(QWidget *parent) {
   dialog.resize(460, 200);
   auto *layout = new QVBoxLayout(&dialog);
   auto *prompt = new QLabel(
-      QObject::tr("输入获授权的 CurseForge API "
-                  "Key。密钥仅在本次启动有效，只发送给 api.curseforge.com。"
+      QObject::tr("请输入获授权的 CurseForge API 密钥（API Key）。启动器只将密钥发送给 "
+                  "api.curseforge.com，退出后不保留密钥。"
                   "请勿输入账号密码或其他应用的密钥。<br><a "
                   "href=\"https://docs.curseforge.com/rest-api/"
-                  "\">查看官方第三方服务申请说明</a>"),
+                  "\">查看官方申请说明</a>"),
       &dialog);
   prompt->setOpenExternalLinks(true);
   prompt->setWordWrap(true);
   layout->addWidget(prompt);
   auto *input = new QLineEdit(&dialog);
   input->setObjectName("curseForgeSessionKey");
-  input->setAccessibleName(QObject::tr("CurseForge API Key"));
+  input->setAccessibleName(QObject::tr("CurseForge API 密钥"));
   input->setEchoMode(QLineEdit::Password);
   input->setPlaceholderText(CurseForgeSource::configured()
-                                ? QObject::tr("本次已设置，输入新密钥可更换")
-                                : QObject::tr("本次会话的 API Key"));
+                                ? QObject::tr("已设置密钥，输入新密钥可替换")
+                                : QObject::tr("输入本次运行要使用的 API 密钥"));
   layout->addWidget(input);
   auto *status = new QLabel(&dialog);
   layout->addWidget(status);
   auto *buttons = new QDialogButtonBox(
       QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dialog);
+  buttons->button(QDialogButtonBox::Ok)->setText(QObject::tr("仅本次使用"));
+  buttons->button(QDialogButtonBox::Cancel)->setText(QObject::tr("取消"));
   auto *clear =
       buttons->addButton(QObject::tr("清除密钥"), QDialogButtonBox::ResetRole);
   clear->setEnabled(CurseForgeSource::configured());
@@ -89,7 +91,7 @@ void configureCurseForge(QWidget *parent) {
     const auto key = input->text().trimmed().toUtf8();
     if (key.isEmpty() || !CurseForgeSource::setSessionKey(key)) {
       status->setText(
-          QObject::tr("请输入有效的 API Key，不能包含空格或换行。"));
+          QObject::tr("请输入有效的 API 密钥，不能包含空格或换行。"));
       return;
     }
     notifyExternalKeyChanged();

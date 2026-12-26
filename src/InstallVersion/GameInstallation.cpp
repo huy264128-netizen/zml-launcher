@@ -61,26 +61,26 @@ Result<void> destination(const QDir &root, const QString &path, bool create) {
     const auto parts = relative.split('/');
     if (relative.isEmpty() || QDir::isAbsolutePath(relative) || relative.contains('\\') ||
         relative.contains(':') || relative.contains(QChar::Null))
-        return std::unexpected(QStringLiteral("Invalid installation path: %1").arg(path));
+        return std::unexpected(QCoreApplication::translate("InstallVersion", "安装路径无效：%1").arg(path));
     for (const auto &part : parts)
         if (part.isEmpty() || part == "." || part == "..")
-            return std::unexpected(QStringLiteral("Installation path escapes its root: %1").arg(path));
+            return std::unexpected(QCoreApplication::translate("InstallVersion", "以下文件的安装路径超出了目标目录：%1").arg(path));
     QDir current(root.absolutePath());
     for (qsizetype i = 0; i < parts.size(); ++i) {
         const auto target = current.absoluteFilePath(parts[i]);
         const QFileInfo entry(target);
         const bool parent = i + 1 < parts.size();
         if (entry.isSymLink() || entry.isJunction() || (entry.exists() && (parent ? !entry.isDir() : !entry.isFile())))
-            return std::unexpected(QStringLiteral("Installation path contains a link or incompatible entry: %1").arg(target));
+            return std::unexpected(QCoreApplication::translate("InstallVersion", "安装路径中有链接或类型不匹配的文件：%1").arg(target));
         if (parent && create && !current.mkpath(parts[i]))
-            return std::unexpected(QStringLiteral("Cannot create installation directory: %1").arg(target));
+            return std::unexpected(QCoreApplication::translate("InstallVersion", "无法创建安装目录：%1").arg(target));
         current = QDir(target);
     }
     return {};
 }
 
 Result<bool> verified(const QString &path, const File &expected, const Cancel &cancelled) {
-    if (*cancelled) return std::unexpected(QStringLiteral("Installation was interrupted"));
+    if (*cancelled) return std::unexpected(QCoreApplication::translate("InstallVersion", "安装已中断。"));
     const QFileInfo info(path);
     if (!info.isFile() || info.isSymLink()) return false;
     if (expected.size >= 0 && info.size() != expected.size) return false;
@@ -90,7 +90,7 @@ Result<bool> verified(const QString &path, const File &expected, const Cancel &c
     if (!expected.sha1.isEmpty()) {
         QCryptographicHash hash(QCryptographicHash::Sha1);
         while (!input.atEnd()) {
-            if (*cancelled) return std::unexpected(QStringLiteral("Installation was interrupted"));
+            if (*cancelled) return std::unexpected(QCoreApplication::translate("InstallVersion", "安装已中断。"));
             const auto bytes = input.read(1024 * 1024);
             if (input.error() != QFileDevice::NoError) return false;
             hash.addData(bytes);
@@ -104,21 +104,21 @@ Result<void> promote(const QDir &root, const QString &source, const File &file, 
     auto check = verified(source, file, cancelled);
     if (!check) return std::unexpected(check.error());
     if (!*check)
-        return std::unexpected(QStringLiteral("Downloaded file failed size/SHA-1 verification: %1").arg(file.path));
+        return std::unexpected(QCoreApplication::translate("InstallVersion", "下载的文件大小或 SHA-1 校验值不符：%1").arg(file.path));
     auto safe = destination(root, file.path, true);
     if (!safe) return safe;
     QFile input(source);
     QSaveFile output(file.path);
     if (!input.open(QIODevice::ReadOnly) || !output.open(QIODevice::WriteOnly))
-        return std::unexpected(QStringLiteral("Cannot publish downloaded file: %1").arg(file.path));
+        return std::unexpected(QCoreApplication::translate("InstallVersion", "无法将下载的文件保存到目标位置：%1").arg(file.path));
     while (!input.atEnd()) {
-        if (*cancelled) return std::unexpected(QStringLiteral("Installation was interrupted"));
+        if (*cancelled) return std::unexpected(QCoreApplication::translate("InstallVersion", "安装已中断。"));
         const auto bytes = input.read(1024 * 1024);
         if (input.error() != QFileDevice::NoError || output.write(bytes) != bytes.size())
-            return std::unexpected(QStringLiteral("Cannot copy downloaded file: %1").arg(file.path));
+            return std::unexpected(QCoreApplication::translate("InstallVersion", "无法复制下载的文件：%1").arg(file.path));
     }
     if (*cancelled || !output.commit())
-        return std::unexpected(QStringLiteral("Cannot commit downloaded file: %1").arg(file.path));
+        return std::unexpected(QCoreApplication::translate("InstallVersion", "无法保存下载的文件：%1").arg(file.path));
     return {};
 }
 
@@ -127,11 +127,11 @@ Result<QList<File>> uniqueFiles(const QList<File> &files, QHash<QString, File> &
     QList<File> unique;
     for (const auto &file : files) {
         if ((!file.sha1.isEmpty() && !validHash(file.sha1)) || file.size < -1)
-            return std::unexpected(QStringLiteral("Invalid download checksum or size: %1").arg(file.path));
+            return std::unexpected(QCoreApplication::translate("InstallVersion", "下载记录中的文件大小或校验值无效：%1").arg(file.path));
         const auto key = identity(file.path);
         if (const auto previous = knownPaths.constFind(key); previous != knownPaths.cend()) {
             if (previous->sha1.compare(file.sha1, Qt::CaseInsensitive) != 0 || previous->size != file.size)
-                return std::unexpected(QStringLiteral("Conflicting download metadata for one path: %1").arg(file.path));
+                return std::unexpected(QCoreApplication::translate("InstallVersion", "同一文件有多条相互冲突的下载记录：%1").arg(file.path));
             continue;
         }
         knownPaths.insert(key, file);
@@ -158,17 +158,17 @@ Result<QList<File>> assetFiles(const QDir &root, const QString &path, const Canc
     if (path.isEmpty()) return result;
     QFile input(path);
     if (!input.open(QIODevice::ReadOnly) || input.size() > 64 * 1024 * 1024)
-        return std::unexpected(QStringLiteral("Cannot read asset index or index exceeds 64 MiB: %1").arg(path));
+        return std::unexpected(QCoreApplication::translate("InstallVersion", "无法读取游戏资源索引，或文件超过 64 MiB：%1").arg(path));
     QJsonParseError error;
     const auto document = QJsonDocument::fromJson(input.readAll(), &error);
     if (error.error != QJsonParseError::NoError || !document.isObject() || !document.object()["objects"].isObject())
-        return std::unexpected(QStringLiteral("Invalid asset index: %1").arg(path));
+        return std::unexpected(QCoreApplication::translate("InstallVersion", "游戏资源索引无效：%1").arg(path));
     for (const auto &key : {"virtual", "map_to_resources"})
         if (document.object().contains(key) && !document.object()[key].isBool())
-            return std::unexpected(QStringLiteral("Invalid legacy asset mapping flag: %1").arg(path));
+            return std::unexpected(QCoreApplication::translate("InstallVersion", "游戏资源索引中的旧版路径设置无效：%1").arg(path));
     const auto objects = document.object()["objects"].toObject();
     for (auto i = objects.begin(); i != objects.end(); ++i) {
-        if (*cancelled) return std::unexpected(QStringLiteral("Installation was interrupted"));
+        if (*cancelled) return std::unexpected(QCoreApplication::translate("InstallVersion", "安装已中断。"));
         const auto object = i.value().toObject();
         const auto hash = object["hash"].toString().toLower();
         const auto size = object["size"].toInteger(-1);
@@ -176,7 +176,7 @@ Result<QList<File>> assetFiles(const QDir &root, const QString &path, const Canc
         if (name.isEmpty() || QDir::isAbsolutePath(name) || name.contains('\\') || name.contains(':') ||
             name.contains(QChar::Null) || name.split('/').contains("..") || name.split('/').contains(".") ||
             !validHash(hash) || !object["size"].isDouble() || size < 0 || object["size"].toDouble() != double(size))
-            return std::unexpected(QStringLiteral("Invalid asset object in index: %1").arg(path));
+            return std::unexpected(QCoreApplication::translate("InstallVersion", "游戏资源索引中的文件记录无效：%1").arg(path));
         File file;
         file.kind = File::Kind::Asset;
         const auto suffix = hash.left(2) + '/' + hash;
@@ -197,10 +197,10 @@ Result<void> publishVersion(const QDir &root, const QString &versionName, const 
     if (QFileInfo::exists(configPath)) {
         QFile input(configPath);
         if (!input.open(QIODevice::ReadOnly) || input.size() > 64 * 1024)
-            return std::unexpected(QStringLiteral("Cannot read version configuration: %1").arg(configPath));
+            return std::unexpected(QCoreApplication::translate("InstallVersion", "无法读取游戏版本配置：%1").arg(configPath));
         const auto document = QJsonDocument::fromJson(input.readAll());
         if (!document.isObject())
-            return std::unexpected(QStringLiteral("Invalid version configuration: %1").arg(configPath));
+            return std::unexpected(QCoreApplication::translate("InstallVersion", "游戏版本配置无效：%1").arg(configPath));
         configuration = document.object();
     }
     for (auto it = loader.begin(); it != loader.end(); ++it) configuration.insert(it.key(), it.value());
@@ -273,8 +273,8 @@ public:
         connect(manager, &DownloadManager::taskChanged, this, [this](const DownloadTaskPtr &task) {
             if (const auto transfer = transfers.value(task.data())) inspect(transfer);
         });
-        connect(&owner, &QObject::destroyed, this, [this] { failure(QStringLiteral("Installer was destroyed")); });
-        connect(manager, &QObject::destroyed, this, [this] { failure(QStringLiteral("Download manager was destroyed")); });
+        connect(&owner, &QObject::destroyed, this, [this] { failure(QCoreApplication::translate("InstallVersion", "安装服务已关闭，安装已停止。")); });
+        connect(manager, &QObject::destroyed, this, [this] { failure(QCoreApplication::translate("InstallVersion", "下载服务已关闭，安装已停止。")); });
     }
     ~GameInstallOperation() override { *cancelled = true; }
 
@@ -288,19 +288,19 @@ public:
     void startVanilla(const VanillaVersion &source) {
         if (!begin()) return;
         if (!identifier(source.id) || !validUrl(source.url) || (!source.sha1.isEmpty() && !validHash(source.sha1))) {
-            failure(QStringLiteral("Invalid vanilla version source"));
+            failure(QCoreApplication::translate("InstallVersion", "原版游戏下载来源无效，请刷新版本列表。"));
             return;
         }
         const auto existingPath = root.filePath("versions/" + name + '/' + name + ".json");
         if (QFileInfo::exists(existingPath)) {
             QFile input(existingPath);
             if (!input.open(QIODevice::ReadOnly) || input.size() > 16 * 1024 * 1024) {
-                failure(QStringLiteral("Cannot inspect existing version JSON: %1").arg(existingPath));
+                failure(QCoreApplication::translate("InstallVersion", "无法读取已有版本的 JSON 文件：%1").arg(existingPath));
                 return;
             }
             const auto existing = QJsonDocument::fromJson(input.readAll()).object();
             if (!existing.isEmpty() && (existing["id"] != source.id || existing.contains("inheritsFrom"))) {
-                failure(QStringLiteral("Target name belongs to a different version: %1").arg(existingPath));
+                failure(QCoreApplication::translate("InstallVersion", "该名称已被其他游戏版本使用：%1").arg(existingPath));
                 return;
             }
         }
@@ -343,14 +343,14 @@ public:
         clean.minecraftVersion = spec.minecraftVersion;
         clean.managed = spec.managed;
         if (spec != clean) {
-            failure(QStringLiteral("Install into a clean vanilla target; a loader is already present"));
+            failure(QCoreApplication::translate("InstallVersion", "该版本已安装加载器。请选择尚未安装加载器的原版游戏。"));
             return;
         }
         const auto &mc = spec.minecraftVersion;
         static const QRegularExpression safe(QStringLiteral("^[A-Za-z0-9_][A-Za-z0-9._+-]*$"));
         if (!safe.match(loaderVersion).hasMatch() || !identifier(mc) ||
             (type != GameInstaller::Fabric && type != GameInstaller::Quilt && !safe.match(mc).hasMatch())) {
-            failure(QStringLiteral("Invalid loader or Minecraft version"));
+            failure(QCoreApplication::translate("InstallVersion", "加载器或 Minecraft 版本无效，请重新选择。"));
             return;
         }
         loaderBase = version;
@@ -460,7 +460,7 @@ private:
     bool begin() {
         if (reported || !owner || !manager) return false;
         if (!identifier(name) || !workspace->isValid() || !root.mkpath(".")) {
-            failure(QStringLiteral("Invalid version name or cannot create installation directories"));
+            failure(QCoreApplication::translate("InstallVersion", "版本名称无效，或无法创建安装目录。请检查名称和写入权限。"));
             return false;
         }
         // 用规范根目录统一同一路径的锁和目标文件身份。
@@ -473,7 +473,7 @@ private:
         lock = std::make_unique<QLockFile>(lockPath);
         lock->setStaleLockTime(0);
         if (!lock->tryLock(0)) {
-            failure(QStringLiteral("Another installation is using this game directory"));
+            failure(QCoreApplication::translate("InstallVersion", "此游戏目录中有其他安装任务，请等待任务结束后重试。"));
             return false;
         }
         if (owner) emit owner->installationStarted(name);
@@ -567,12 +567,12 @@ private:
         while (transfers.size() < concurrency && cursor < queue.size()) {
             const auto file = queue[cursor++];
             if (!validUrl(file.url)) {
-                failure(QStringLiteral("Missing or unsupported download URL: %1").arg(file.path));
+                failure(QCoreApplication::translate("InstallVersion", "缺少下载地址，或地址格式不受支持：%1").arg(file.path));
                 return;
             }
             const auto directory = QDir(workspace->path()).filePath("requests/" + QString::number(sequence++));
             if (!QDir().mkpath(directory)) {
-                failure(QStringLiteral("Cannot create download staging directory"));
+                failure(QCoreApplication::translate("InstallVersion", "无法创建下载临时目录，请检查写入权限。"));
                 return;
             }
             auto transfer = std::make_shared<Transfer>();
@@ -592,7 +592,7 @@ private:
             --workers;
             if (!transfer->task) {
                 if (reported) cleanup();
-                else failure(QStringLiteral("DownloadManager did not create an installation task"));
+                else failure(QCoreApplication::translate("InstallVersion", "无法创建安装所需的下载任务，请检查下载服务。"));
                 return;
             }
             transfer->activity.start();
@@ -644,7 +644,7 @@ private:
             else if (loaderType == GameInstaller::Rift && transfer->file.url.host() == "www.dimdev.org")
                 failure(tr("Rift 历史依赖下载失败。请从可信的同版本安装中恢复此文件后重试。\n%1\n%2")
                         .arg(transfer->file.path, transfer->task->error()));
-            else failure(QStringLiteral("Download failed: %1: %2").arg(transfer->file.path, transfer->task->error()));
+            else failure(QCoreApplication::translate("InstallVersion", "下载失败：%1。%2").arg(transfer->file.path, transfer->task->error()));
             return;
         }
         if (state != DownloadTask::State::Complete) {
@@ -652,7 +652,7 @@ private:
                 transfer->bytes = transfer->task->completedBytes();
                 transfer->activity.restart();
             } else if (transfer->activity.elapsed() > stallTimeoutMs) {
-                failure(QStringLiteral("Download stalled for three minutes: %1").arg(transfer->file.path));
+                failure(QCoreApplication::translate("InstallVersion", "下载已连续 3 分钟没有进度：%1").arg(transfer->file.path));
             }
             return;
         }
@@ -664,9 +664,9 @@ private:
                     file = transfer->file, cancel = cancelled, metadata, completedStage]() -> Result<void> {
             if ((completedStage == Stage::LoaderChecksum && QFileInfo(source).size() > 1024) ||
                 (completedStage == Stage::LoaderArchive && QFileInfo(source).size() > 256LL * 1024 * 1024))
-                return std::unexpected(QStringLiteral("Loader installer or checksum exceeds size limit"));
+                return std::unexpected(QCoreApplication::translate("InstallVersion", "加载器安装包或校验文件过大。"));
             if ((metadata || completedStage == Stage::LoaderProfile) && QFileInfo(source).size() > 16 * 1024 * 1024)
-                return std::unexpected(QStringLiteral("Version JSON exceeds 16 MiB"));
+                return std::unexpected(QCoreApplication::translate("InstallVersion", "游戏版本 JSON 文件超过 16 MiB。"));
             return promote(root, source, file, cancel);
         }, [this, transfer, metadata, completedStage](Result<void> result) {
             transfers.remove(transfer->task.data());
@@ -697,9 +697,9 @@ private:
 
     void loaderChecksumReady(const QString &path) {
         QFile input(path);
-        if (!input.open(QIODevice::ReadOnly)) { failure(QStringLiteral("Cannot read loader checksum")); return; }
+        if (!input.open(QIODevice::ReadOnly)) { failure(QCoreApplication::translate("InstallVersion", "无法读取加载器安装包的校验值。")); return; }
         const auto hash = QString::fromLatin1(input.readAll()).trimmed().section(' ', 0, 0);
-        if (!validHash(hash)) { failure(QStringLiteral("Invalid official loader installer SHA-1")); return; }
+        if (!validHash(hash)) { failure(QCoreApplication::translate("InstallVersion", "官方提供的加载器安装包 SHA-1 校验值无效。")); return; }
         getMetadata(Stage::LoaderArchive, loaderUrl, "installer.jar", hash);
     }
 
@@ -747,11 +747,11 @@ private:
     }
 
     static Result<void> saveStage(const QString &path, const QJsonObject &json) {
-        if (!QDir().mkpath(QFileInfo(path).absolutePath())) return std::unexpected(QStringLiteral("Cannot create loader metadata staging directory"));
+        if (!QDir().mkpath(QFileInfo(path).absolutePath())) return std::unexpected(QCoreApplication::translate("InstallVersion", "无法创建保存加载器版本信息的临时目录。"));
         QSaveFile output(path);
         const auto bytes = QJsonDocument(json).toJson();
         if (!output.open(QIODevice::WriteOnly) || output.write(bytes) != bytes.size() || !output.commit())
-            return std::unexpected(QStringLiteral("Cannot stage loader metadata"));
+            return std::unexpected(QCoreApplication::translate("InstallVersion", "无法保存加载器版本信息的临时文件。"));
         return {};
     }
 
@@ -870,9 +870,14 @@ private:
             if ((!p.contains("sides") || p["sides"].toArray().contains("client")) &&
                 !p["args"].toArray().contains("DOWNLOAD_MOJMAPS")) needsJava = true;
         }
-        const auto java = needsJava ? ForgeInstall::javaExecutable(loaderJava, loaderBase->appContext.get(),
-            std::max(8, loaderBase->requiredJavaMajorVersion())) : QString{};
-        if (needsJava && java.isEmpty()) { failure(QStringLiteral("No compatible Java for loader processors; set GameInstaller::javaHome")); return; }
+        const auto minimumJava = std::max(8, loaderBase->requiredJavaMajorVersion());
+        const auto java = needsJava ? ForgeInstall::javaExecutable(loaderJava, loaderBase->appContext.get(), minimumJava)
+                                    : QString{};
+        if (needsJava && java.isEmpty()) {
+            failure(tr("安装此加载器需要 Java %1 或更高版本。请在「设置 → Java 运行时」中添加或安装兼容的 Java，然后重试。")
+                        .arg(minimumJava));
+            return;
+        }
         const auto files = knownPaths.values();
         background([root = root, files, runtime = loaderRuntimeFiles, context = processorContext,
                     client = loaderClient, java, cancel = cancelled]() -> Result<void> {
@@ -881,10 +886,10 @@ private:
                 if (!relative.startsWith("libraries/")) continue;
                 const auto target = context.root.filePath(relative);
                 if (!QDir().mkpath(QFileInfo(target).absolutePath()) || !QFile::copy(file.path, target))
-                    return std::unexpected(QStringLiteral("Cannot stage processor dependency: %1").arg(file.path));
+                    return std::unexpected(QCoreApplication::translate("InstallVersion", "无法准备安装加载器所需的依赖文件：%1").arg(file.path));
             }
             if (!QFile::copy(client, context.minecraftJar))
-                return std::unexpected(QStringLiteral("Cannot stage vanilla client JAR"));
+                return std::unexpected(QCoreApplication::translate("InstallVersion", "无法准备原版 Minecraft 客户端 JAR 文件。"));
             auto result = ForgeInstall::runProcessors(context, java, cancel);
             if (!result) return result;
             // 先验证处理器生成的运行依赖，再发布所有生成的库文件；不发布失败的产物。
@@ -892,7 +897,7 @@ private:
                 const auto relative = root.relativeFilePath(file.path);
                 if (!relative.startsWith("libraries/")) continue;
                 auto checked = verified(context.root.filePath(relative), file, cancel);
-                if (!checked || !*checked) return std::unexpected(QStringLiteral("Generated loader dependency failed validation: %1").arg(file.path));
+                if (!checked || !*checked) return std::unexpected(QCoreApplication::translate("InstallVersion", "安装程序生成的依赖文件未通过校验：%1").arg(file.path));
             }
             QDirIterator iterator(context.root.filePath("libraries"), QDir::Files | QDir::NoDotAndDotDot, QDirIterator::Subdirectories);
             while (iterator.hasNext()) {
@@ -957,11 +962,11 @@ private:
 
     void metadataReady(const QString &path) {
         QFile input(path);
-        if (!input.open(QIODevice::ReadOnly)) { failure(QStringLiteral("Cannot read downloaded version JSON")); return; }
+        if (!input.open(QIODevice::ReadOnly)) { failure(QCoreApplication::translate("InstallVersion", "无法读取下载的游戏版本 JSON 文件。")); return; }
         sourceJson = input.readAll();
         const auto document = QJsonDocument::fromJson(sourceJson);
         if (!document.isObject() || document.object()["id"] != expectedId || document.object().contains("inheritsFrom")) {
-            failure(QStringLiteral("Downloaded JSON is not the requested vanilla version"));
+            failure(QCoreApplication::translate("InstallVersion", "下载的版本 JSON 与所选原版游戏不匹配，请刷新版本列表。"));
             return;
         }
         version.directory = QFileInfo(path).dir();
@@ -1020,7 +1025,7 @@ void GameInstaller::installVanilla(DotMinecraft &minecraft, const VanillaVersion
                                     const QString &versionName, bool managed) {
     if (isInstalling() || !minecraft.dotMinecraftDirectory.isAbsolute() || !identifier(versionName)) {
         QTimer::singleShot(0, this, [this, versionName] {
-            emit installationFailed(versionName, QStringLiteral("Installation is busy, or game directory/version name is invalid"));
+            emit installationFailed(versionName, QCoreApplication::translate("InstallVersion", "另一项安装尚未完成，或游戏目录、版本名称无效。请检查后重试。"));
         });
         return;
     }
@@ -1035,7 +1040,7 @@ void GameInstaller::installJson(DotMinecraft &minecraft, Version &version, bool 
     if (isInstalling() || !minecraft.dotMinecraftDirectory.isAbsolute() || !version.directory.isAbsolute() ||
         !identifier(name) || identity(version.directory.absolutePath()) != identity(expected)) {
         QTimer::singleShot(0, this, [this, name] {
-            emit installationFailed(name, QStringLiteral("Installation is busy, or version is not inside the selected game's versions directory"));
+            emit installationFailed(name, QCoreApplication::translate("InstallVersion", "另一项安装尚未完成，或所选版本不在此游戏目录的 versions 文件夹中。"));
         });
         return;
     }
@@ -1049,7 +1054,7 @@ void GameInstaller::installLoader(DotMinecraft &minecraft, Version &version, Man
     const auto name = version.directory.dirName();
     if (isInstalling() || !minecraft.dotMinecraftDirectory.isAbsolute() || !version.directory.isAbsolute() ||
         !identifier(name) || identity(version.directory.absolutePath()) != identity(minecraft.dotMinecraftDirectory.absoluteFilePath("versions/" + name))) {
-        QTimer::singleShot(0, this, [this, name] { emit installationFailed(name, QStringLiteral("Invalid loader target or installation is busy")); });
+        QTimer::singleShot(0, this, [this, name] { emit installationFailed(name, QCoreApplication::translate("InstallVersion", "另一项安装尚未完成，或目标版本无法安装此加载器。")); });
         return;
     }
     auto *operation = new GameInstallOperation(*this, minecraft, name, managed);

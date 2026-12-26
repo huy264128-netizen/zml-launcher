@@ -16,19 +16,11 @@ DownloadListWidget::DownloadListWidget(DownloadManager *manager,
   auto *layout = new QVBoxLayout(this);
   layout->setContentsMargins(16, 16, 16, 16);
   layout->setSpacing(12);
-  auto *heading = new QHBoxLayout;
-  auto *title = new QLabel(tr("下载"), this);
-  QFont titleFont = title->font();
-  titleFont.setBold(true);
-  titleFont.setPointSize(titleFont.pointSize() + 2);
-  title->setFont(titleFont);
   count_ = new QLabel(this);
   count_->setObjectName(QStringLiteral("downloadTaskCount"));
-  heading->addWidget(title, 1);
-  heading->addWidget(count_);
-  layout->addLayout(heading);
+  layout->addWidget(count_, 0, Qt::AlignRight);
 
-  empty_ = new QLabel(tr("暂无下载任务\n安装实例或下载资源时，可在这里查看进度。"), this);
+  empty_ = new QLabel(tr("暂无下载任务"), this);
   empty_->setObjectName("downloadEmpty");
   empty_->setWordWrap(true);
   empty_->setAlignment(Qt::AlignCenter);
@@ -164,12 +156,13 @@ void DownloadListWidget::setFilter(std::function<bool(const DownloadTask &)> fil
 
 void DownloadListWidget::updateSummary() {
   const int visible = visibleTaskCount();
+  count_->setVisible(!cards_.isEmpty());
   count_->setText(visible == cards_.size()
                       ? tr("%1 个任务").arg(visible)
                       : tr("显示 %1 / %2 个任务").arg(visible).arg(cards_.size()));
   empty_->setText(cards_.isEmpty()
-                      ? tr("暂无下载任务\n安装实例或下载资源时，可在这里查看进度。")
-                      : tr("没有匹配的任务，请调整筛选条件。"));
+                      ? tr("暂无下载任务")
+                      : tr("没有匹配的任务，请更改筛选条件或清空搜索框。"));
   empty_->setVisible(!visible);
   scroll_->setVisible(visible > 0);
   if (manager_ && !manager_->ownsPolling() && hasActiveDownloads()) {

@@ -84,10 +84,12 @@ QString playerName(const MicrosoftOnlineProfile &entry) {
              : AccountsSettingsSection::tr("玩家 %1").arg(key(entry.uuid).left(8));
 }
 
-bool confirmed(QWidget *parent, const QString &title, const QString &prompt) {
+bool confirmed(QWidget *parent, const QString &title, const QString &prompt, const QString &action) {
   QMessageBox box(QMessageBox::Question, title, prompt,
                   QMessageBox::Yes | QMessageBox::No, parent);
   box.setTextFormat(Qt::PlainText);
+  box.button(QMessageBox::Yes)->setText(action);
+  box.button(QMessageBox::No)->setText(AccountsSettingsSection::tr("取消"));
   box.setDefaultButton(QMessageBox::No);
   return box.exec() == QMessageBox::Yes;
 }
@@ -245,7 +247,7 @@ void AccountsSettingsSection::Form::build() {
   column->addLayout(accountActions);
   login = button("signInMicrosoft", tr("登录微软账号"));
   refresh = button("refreshMicrosoft", tr("刷新登录"));
-  cancel = button("cancelMicrosoft", tr("取消认证"));
+  cancel = button("cancelMicrosoft", tr("取消登录验证"));
   remove = button("removeMicrosoft", tr("移除账号…"));
   retry = button("retryProfiles", tr("重新读取账号"));
   for (auto *b : {login, refresh, cancel, remove, retry})
@@ -257,7 +259,7 @@ void AccountsSettingsSection::Form::build() {
   auto *options = new QVBoxLayout(box);
   options->addWidget(label(
       "defaultAccountScope",
-      tr("仅用于没有绑定账号的实例。登录、刷新或浏览列表不会更改默认账号。")));
+      tr("未单独指定账号的实例会优先使用此账号。")));
   defaultActions = new QHBoxLayout;
   options->addLayout(defaultActions);
   defaults = new QComboBox(box);
@@ -268,7 +270,7 @@ void AccountsSettingsSection::Form::build() {
   defaults->setMinimumContentsLength(8);
   defaultActions->addWidget(defaults, 1);
   saveDefault = button("saveDefaultAccount", tr("保存默认账号"));
-  discardDefault = button("discardDefaultAccount", tr("放弃更改"));
+  discardDefault = button("discardDefaultAccount", tr("取消更改"));
   defaultActions->addWidget(saveDefault);
   defaultActions->addWidget(discardDefault);
   defaultStatus = label("defaultAccountStatus");
@@ -310,7 +312,7 @@ void AccountsSettingsSection::Form::build() {
   variant->setAccessibleName(tr("本地皮肤模型"));
   variant->addItems({tr("经典 · 宽手臂"), tr("纤细 · 窄手臂")});
   right->addWidget(variant);
-  choose = button("chooseSkin", tr("选择 PNG…"));
+  choose = button("chooseSkin", tr("选择皮肤文件…"));
   upload = button("uploadSkin", tr("上传并使用…"));
   discardSkin = button("discardSkin", tr("放弃预览"));
   for (auto *b : {choose, upload, discardSkin})
@@ -410,7 +412,7 @@ void AccountsSettingsSection::Form::connectActions() {
               if (!entry || target != selected || !entry->launchAccount() ||
                   !now.writable || now.savingProfiles)
                 return finishSkin(Error::Operation,
-                                  tr("账号或权限已变化，请重新验证后读取。"));
+                                  tr("账号或权限已更改，请刷新登录后重新读取皮肤。"));
               current = image;
               if (image.isNull()) {
                 remote->setText(tr("当前没有自定义皮肤"));
@@ -421,7 +423,7 @@ void AccountsSettingsSection::Form::connectActions() {
               }
               finishSkin(Error::None,
                          image.isNull() ? tr("没有可另存的皮肤。")
-                                        : tr("已读取当前皮肤，可另存为 PNG。"));
+                                        : tr("已读取当前皮肤。"));
             });
     connect(skins, &SkinService::changed, page, [this](bool restored) {
       if (action != (restored ? Action::Reset : Action::Upload))
@@ -430,7 +432,7 @@ void AccountsSettingsSection::Form::connectActions() {
       if (!restored)
         clearCandidate();
       finishSkin(Error::None, restored
-                                  ? tr("已恢复默认皮肤。可重新读取确认。")
+                                  ? tr("已恢复默认皮肤。")
                                   : tr("上传成功。游戏内显示可能稍有延迟。"));
     });
     connect(skins, &SkinService::failed, page, [this](const QString &message) {
@@ -443,7 +445,7 @@ void AccountsSettingsSection::Form::connectActions() {
       clearRemote();
       if (skinActive())
         finishSkin(Error::Operation,
-                   tr("皮肤服务已断开。已发出的更改请重新读取确认。"));
+                   tr("皮肤服务已断开。重新连接后，请点击「读取当前皮肤」核对更改是否生效。"));
       else
         update();
     });
@@ -455,7 +457,7 @@ void AccountsSettingsSection::Form::connectActions() {
         if (services.skins)
           services.skins->cancel();
         return finishSkin(Error::Operation,
-                          tr("账号服务已断开。已发出的更改请重新读取确认。"));
+                          tr("账号服务已断开。请重新读取皮肤，确认更改是否生效。"));
       }
       if (action != Action::Idle) {
         if (action == Action::SaveDefault)
@@ -545,7 +547,7 @@ void AccountsSettingsSection::Form::synchronize(QUuid prefer) {
         now.savingProfiles) {
       services.skins->cancel();
       return finishSkin(Error::Operation,
-                        tr("账号或权限已变化，请重新验证后读取。"));
+                        tr("账号或权限已更改，请刷新登录后重新读取皮肤。"));
     }
   }
   // 共享页面可能正在暂存列表。等钥匙串写入或回滚完成后再展示。
@@ -570,7 +572,7 @@ void AccountsSettingsSection::Form::synchronize(QUuid prefer) {
     const bool verified = entry.launchAccount().has_value();
     const auto status = verified                       ? tr("已验证")
                         : entry.refreshToken.isEmpty() ? tr("需重新登录")
-                                                       : tr("需刷新");
+                                                       : tr("需刷新登录");
     const auto name = playerName(entry);
     auto *item = new QListWidgetItem(tr("%1 · %2").arg(name, status) +
                                          (saved ? tr(" · 默认") : QString{}),
@@ -638,25 +640,25 @@ void AccountsSettingsSection::Form::update() {
   if (loading || (!loaded && !loadFailed)) {
     reasons << tr("正在读取微软账号…");
   } else if (loadFailed) {
-    reasons << tr("账号读取失败，请检查在线账号配置和系统钥匙串。");
+    reasons << tr("账号读取失败。请检查账号配置文件 onlineProfiles.json 和系统钥匙串后重试。");
     if (!services.retryLoad || !hasAccess())
-      reasons << tr("当前无法单独重读账号，请在修复后重启启动器。");
+      reasons << tr("暂时无法重新读取账号。解决问题后请重启启动器。");
     else if (!now.canRetryLoad)
       reasons << tr("请等启动器空闲后重试。");
   } else if (!hasAccess()) {
     reasons << tr("账号服务未连接，当前仅可浏览。");
   } else if (now.savingProfiles) {
-    reasons << tr("正在保存账号到系统钥匙串，请稍候。");
+    reasons << tr("正在保存账号，登录凭据将存入系统钥匙串。");
   } else if (!now.writable && idle) {
     reasons << tr(
-        "启动器忙碌或没有修改权限，请等待游戏、安装、修复或认证结束。");
+        "当前无法更改账号，请稍后再试。");
   } else if (idle) {
     if (!accounts->count())
-      reasons << tr("尚未添加微软账号。登录后需验证 Java 版游戏所有权。");
+      reasons << tr("请使用拥有 Minecraft Java 版的微软账号登录。");
     else if (entry && !valid)
       reasons << (entry->refreshToken.isEmpty()
-                      ? tr("请重新登录。未验证的账号不能启动游戏。")
-                      : tr("请刷新登录或重新登录。未验证的账号不能启动游戏。"));
+                      ? tr("请重新登录后再启动游戏。")
+                      : tr("请点击「刷新登录」验证此账号，或重新登录。"));
     if (!canAuth)
       reasons << tr("暂时无法登录或刷新微软账号。");
     if (!services.remove)
@@ -680,11 +682,11 @@ void AccountsSettingsSection::Form::update() {
   QString defaultHint = defaultMessage;
   if (conflict)
     defaultHint =
-        tr("其他页面已更改默认账号。草稿已保留，请放弃更改后重新选择。");
+        tr("其他页面已更改默认账号。点击「取消更改」查看最新设置，再重新选择。");
   else if (!canSaveDefault())
     defaultHint = tr("请先在「常规」中完成首次设置，再保存默认账号。");
   else if (missing)
-    defaultHint = tr("此账号已不在列表中，请重新选择或取消指定。");
+    defaultHint = tr("此账号已移除。请选择其他账号，或选择「不指定默认账号」。");
   defaultStatus->setText(defaultHint);
   defaultStatus->setVisible(!defaultHint.isEmpty());
 
@@ -701,15 +703,14 @@ void AccountsSettingsSection::Form::update() {
   if (!services.skins)
     hint = tr("皮肤服务未连接。");
   else if (skinDraft && (!entry || selected != candidateOwner))
-    hint = tr("预览对应的账号不可用。请恢复该账号或放弃预览。");
-  else if (!valid)
-    hint = tr("读取和更改 Java 版皮肤需要已验证的微软账号。");
-  else
+    hint = tr("预览皮肤所用的账号已不可用。请重新登录该账号或放弃预览。");
+  else if (valid)
     hint = tr("更改「%1」的 Java 版皮肤会影响使用此账号的所有实例。")
                .arg(playerName(*entry));
   if (skinDraft)
     hint += tr(" 上传或放弃预览后可以切换账号。");
   skinHint->setText(hint);
+  skinHint->setVisible(!hint.isEmpty());
   skinStatus->setVisible(!skinStatus->text().isEmpty());
   const auto error = loadFailed                    ? Error::Load
                      : invalid                     ? Error::Validation
@@ -808,7 +809,7 @@ void AccountsSettingsSection::Form::finishAuth(AuthResult result,
   case AuthResult::SaveFailed:
     accountError = Error::Save;
     accountStatus->setText(
-        tr("账号保存失败。请检查系统钥匙串后重试，凭据不会改存明文。"));
+        tr("无法保存账号。请检查系统钥匙串后重试。登录凭据不会以明文保存。"));
     break;
   }
   synchronize(result == AuthResult::Saved ? actual : QUuid{});
@@ -842,14 +843,14 @@ void AccountsSettingsSection::Form::removeSelected() {
   const auto previousDefault = context.settings.defaultAccount;
   const bool clear =
       previousDefault == key(id) && !dirtyDefault() && canSaveDefault();
-  auto prompt = tr("从此启动器移除「%1」及其已保存的登录信息？\n"
-                   "实例绑定不会改变。再次使用此账号前需重新登录。")
+  auto prompt = tr("从此启动器移除「%1」及其已保存的登录信息？\n使用此账号的实例仍保留原选择。"
+                   "下次启动时，请重新登录或选择其他账号。")
                     .arg(name);
   if (clear)
-    prompt += tr("\n移除成功后也会清除全局默认选择。");
+    prompt += tr("\n同时会清除默认账号设置。");
   else if (previousDefault == key(id))
     prompt += tr("\n请单独保存新的默认账号。");
-  if (!confirmed(page, tr("移除微软账号"), prompt))
+  if (!confirmed(page, tr("移除微软账号"), prompt, tr("移除账号")))
     return;
   // 确认框有嵌套事件循环，不能沿用进入确认框前的权限或列表引用。
   entry = profile(context, id);
@@ -875,11 +876,11 @@ void AccountsSettingsSection::Form::removeSelected() {
           tr("移除未完成。请检查账号列表与系统钥匙串后重试。"));
       return synchronize();
     }
-    accountStatus->setText(tr("已移除所选账号，实例绑定保持不变。"));
+    accountStatus->setText(tr("已移除账号。使用此账号的实例需重新登录或选择其他账号。"));
     if (clear && context.settings.defaultAccount == key(id) &&
         baseline == key(id)) {
       draft.clear();
-      defaultMessage = tr("账号已移除，请保存以清除默认选择。");
+      defaultMessage = tr("该账号已移除。请点击「保存默认账号」清除原来的选择。");
       synchronize();
       if (permitted() && canSaveDefault())
         commitDefault();
@@ -920,18 +921,18 @@ void AccountsSettingsSection::Form::commitDefault() {
       context.settings.initialized != initialized) {
     defaultError = Error::Save;
     defaultMessage =
-        tr("默认账号保存失败。请检查配置目录权限后重试，或放弃更改。");
+        tr("默认账号保存失败。请检查配置目录的写入权限后重试，或点击「取消更改」。");
     return synchronize();
   }
   baseline = draft;
-  defaultMessage = tr("默认选择已保存。已绑定账号的实例不受影响。");
+  defaultMessage = tr("已保存默认账号。");
   synchronize();
   emit page->defaultAccountSaved();
 }
 
 void AccountsSettingsSection::Form::clearRemote() {
   current = {};
-  remote->setText(tr("读取后在这里查看正面和背面"));
+  remote->setText(tr("暂无皮肤预览"));
   model->clear();
 }
 
@@ -954,7 +955,7 @@ void AccountsSettingsSection::Form::chooseFile() {
   const auto id = selected;
   const auto *before = profile(context, id);
   if (!permitted() || !services.skins || !before || !before->launchAccount())
-    return failSkin(tr("请先验证所选账号并检查操作权限。"));
+    return failSkin(tr("请先登录或刷新所选账号的登录状态，再管理皮肤。"));
   const auto path = QFileDialog::getOpenFileName(page, tr("选择皮肤"), {},
                                                  tr("PNG 图片 (*.png *.PNG)"));
   if (path.isEmpty())
@@ -1014,7 +1015,7 @@ void AccountsSettingsSection::Form::startSkin(Action next) {
   const auto id = selected;
   const auto *entry = profile(context, id);
   if (!permitted() || !services.skins || !entry || !entry->launchAccount())
-    return failSkin(tr("请先验证账号并检查操作权限。"));
+    return failSkin(tr("请先登录或刷新所选账号的登录状态。"));
   const auto name = playerName(*entry);
   const bool slim = variant->currentIndex() == 1;
   const auto imageKey = candidate.cacheKey();
@@ -1027,7 +1028,8 @@ void AccountsSettingsSection::Form::startSkin(Action next) {
                             : tr("将这张 PNG 上传到 Minecraft "
                                  "Services，替换「%1」的皮肤？\n模型为%2。")
                                   .arg(name, variant->currentText());
-    if (!confirmed(page, tr("确认更改皮肤"), prompt))
+    if (!confirmed(page, tr("确认更改皮肤"), prompt,
+                   next == Action::Reset ? tr("恢复默认皮肤") : tr("上传并使用")))
       return;
   }
   entry = profile(context, id);
@@ -1040,7 +1042,7 @@ void AccountsSettingsSection::Form::startSkin(Action next) {
   skinError = Error::None;
   skinStatus->setText(next == Action::Read
                           ? tr("正在读取当前皮肤…")
-                          : tr("正在提交更改。网络中断后请重新读取确认。"));
+                          : tr("正在更改皮肤。若网络中断，请重新读取皮肤，确认更改是否生效。"));
   if (!begin(next, id))
     return;
   // 令牌只存在于这次同步交给 SkinService 的快照中。
@@ -1049,7 +1051,7 @@ void AccountsSettingsSection::Form::startSkin(Action next) {
     return finishSkin(Error::Operation, tr("账号或权限已变化，请稍后重试。"));
   const auto account = entry->launchAccount();
   if (!account || account->uuid != id)
-    return finishSkin(Error::Operation, tr("会话已失效，请先刷新登录。"));
+    return finishSkin(Error::Operation, tr("登录已失效，请点击「刷新登录」。"));
   if (next == Action::Read) {
     clearRemote();
     services.skins->load(*account);

@@ -1,4 +1,5 @@
 #include "Gui/ResourceDownloadPage.hpp"
+#include "GameInstance/LoaderDisplayName.hpp"
 #include "AppContext/AppContext.hpp"
 #include "Download/MirrorSources.hpp"
 #include "Gui/ModDependencyView.hpp"
@@ -73,7 +74,7 @@ QString releaseChannel(ModRelease::Channel channel) {
 }
 
 QString loaderDisplayName(const QString &loader) {
-  return ResourceItemStyle::loaderName(loader, QObject::tr("原版"));
+  return loader.isEmpty() ? QObject::tr("原版") : zml::loaderDisplayName(loader);
 }
 
 QString formatFileSize(qint64 bytes) {
@@ -507,7 +508,7 @@ ResourceDownloadPage::ResourceDownloadPage(
   instanceLabel->setBuddy(instancePicker);
   instancePicker->setObjectName("resourceInstancePicker");
   instancePicker->setAccessibleName(tr("目标实例"));
-  auto *refreshInstancesButton = new QPushButton(tr("刷新实例"), controls);
+  auto *refreshInstancesButton = new QPushButton(tr("刷新实例列表"), controls);
   targetRow->addWidget(instanceLabel);
   targetRow->addWidget(instancePicker, 1);
   worldPicker->setObjectName("resourceWorldPicker");
@@ -592,9 +593,9 @@ ResourceDownloadPage::ResourceDownloadPage(
   auto *cardActions = new QHBoxLayout;
   cardActions->setSpacing(6);
   openProjectPage->setToolTip(tr("在浏览器中打开项目主页"));
-  toggleDetails->setText(tr("详情"));
+  toggleDetails->setText(tr("版本详情"));
   toggleDetails->setCheckable(true);
-  toggleDetails->setToolTip(tr("展开或收起技术详情与依赖信息"));
+  toggleDetails->setToolTip(tr("展开或收起版本信息、文件校验值和依赖列表"));
   cardActions->addWidget(openProjectPage);
   cardActions->addWidget(toggleDetails);
   cardLayout->addWidget(projectIcon, 0, Qt::AlignVCenter);
@@ -646,6 +647,8 @@ ResourceDownloadPage::ResourceDownloadPage(
   body->addLayout(actions);
 
   confirmModDependencies->setObjectName("confirmModDependencies");
+  confirmModDependencies->setToolTip(
+      tr("勾选后可在安装前查看前置、可选依赖和文件变更。取消勾选仍会检查依赖，涉及已禁用的模组时仍需确认。"));
   confirmModDependencies->setChecked(
       QSettings().value("mods/confirmModDependencies", true).toBool());
   connect(confirmModDependencies, &QCheckBox::toggled, this, [](bool checked) {
@@ -827,11 +830,7 @@ void ResourceDownloadPage::applyLoadedIcon(const QUrl &url,
 void ResourceDownloadPage::updateProjectHeader() {
   const int row = projects->currentRow();
   if (row < 0 || row >= projectResults.size()) {
-    projectIcon->setPixmap(fallbackIcon({}, kind()));
-    projectTitle->setText(tr("选择左侧项目以浏览版本"));
-    projectSummary->setText(
-        tr("搜索并点击左侧的%1，右侧将列出所有可用版本。双击版本即可快速安装。")
-            .arg(InstanceResources::label(kind())));
+    projectCard->hide();
     openProjectPage->setVisible(false);
     toggleDetails->setEnabled(false);
     return;
@@ -843,9 +842,10 @@ void ResourceDownloadPage::updateProjectHeader() {
   else
     projectIcon->setPixmap(fallbackIcon(project.name, project.kind));
 
+  projectCard->show();
   projectTitle->setText(project.name);
-  projectSummary->setText(project.summary.isEmpty() ? tr("暂无项目简介。")
-                                                    : project.summary);
+  projectSummary->setText(project.summary);
+  projectSummary->setVisible(!project.summary.isEmpty());
   projectSummary->setToolTip(project.summary);
   openProjectPage->setVisible(project.projectUrl.isValid());
   toggleDetails->setEnabled(true);
@@ -900,7 +900,7 @@ void ResourceDownloadPage::rebuildVersionList(int preferredReleaseIndex) {
     QStringList metaParts;
     if (!release.minecraftVersions.isEmpty())
       metaParts.append(
-          tr("MC %1").arg(summarizeList(release.minecraftVersions, 3)));
+          tr("Minecraft %1").arg(summarizeList(release.minecraftVersions, 3)));
     if (!release.loaders.isEmpty()) {
       QStringList prettyLoaders;
       for (const auto &loader : release.loaders) {
@@ -921,13 +921,13 @@ void ResourceDownloadPage::rebuildVersionList(int preferredReleaseIndex) {
           ++optCount;
       }
       if (reqCount > 0 && optCount > 0)
-        metaParts.append(tr("必需依赖 %1 · 可选 %2").arg(reqCount).arg(optCount));
+        metaParts.append(tr("必需前置 %1 · 可选依赖 %2").arg(reqCount).arg(optCount));
       else if (reqCount > 0)
-        metaParts.append(tr("必需依赖 %1").arg(reqCount));
+        metaParts.append(tr("必需前置 %1").arg(reqCount));
       else if (optCount > 0)
         metaParts.append(tr("可选依赖 %1").arg(optCount));
       else
-        metaParts.append(tr("无依赖"));
+        metaParts.append(tr("无必需或可选依赖"));
     }
     item->setData(ReleaseMetaLineRole, metaParts.join(QStringLiteral(" · ")));
 
@@ -945,7 +945,7 @@ void ResourceDownloadPage::rebuildVersionList(int preferredReleaseIndex) {
     if (!isReleaseCompatible(release))
       warning = tr("不兼容当前实例");
     else if (downloadableCount == 0)
-      warning = tr("需官网下载");
+      warning = tr("无法自动安装");
     item->setData(ReleaseWarningRole, warning);
 
     QStringList tip;
@@ -1054,6 +1054,7 @@ void ResourceDownloadPage::resetQuery() {
     sourcePicker->setCurrentIndex(sourcePicker->findData("curseforge"));
   }
   sourcePicker->setEnabled(!isWorld);
+  sourcePicker->setToolTip(isWorld ? tr("地图目前只支持从 CurseForge 下载。") : QString{});
   confirmModDependencies->setVisible(isMod);
   filePickerRow->setVisible(!isMod);
   worldLabel->setVisible(selected == ResourceKind::DataPack);
@@ -1062,7 +1063,7 @@ void ResourceDownloadPage::resetQuery() {
       tr("搜索%1").arg(InstanceResources::label(selected)));
   if (sourcePicker->currentData() == "curseforge" &&
       !CurseForgeSource::available())
-    status->setText(tr("请点击「镜像源」为 CurseForge 设置 API Key 或启用 MCIM。"));
+    status->setText(tr("请点击「镜像源」，设置 CurseForge API 密钥或启用 MCIM 镜像。"));
   reloadWorlds();
   updateInstanceInfo();
   updateProjectHeader();
@@ -1141,7 +1142,7 @@ void ResourceDownloadPage::installArchive() {
   setBusy(true);
   auto start = [this, resources = std::move(resources), game, destination,
                 ref](ModFile selected) {
-    status->setText(tr("正在检查共享库并安装%1…")
+    status->setText(tr("正在安装%1…")
                         .arg(InstanceResources::label(destination.kind)));
     const QPointer<ResourceDownloadPage> page(this);
     installResource(
@@ -1162,7 +1163,7 @@ void ResourceDownloadPage::installArchive() {
     return start(file);
 
   // 搜索后作者可能关闭分发。命中本地库前也要重新核对精确发布，只使用最新直链。
-  status->setText(tr("正在核对 CurseForge 分发权限和文件信息…"));
+  status->setText(tr("正在检查 CurseForge 文件和下载权限…"));
   (void)curseForge.getModInfo({ref, {}, {}}).then(
       this,
       [this, start = std::move(start), minecraft, file,
@@ -1180,7 +1181,7 @@ void ResourceDownloadPage::installArchive() {
             current.fileName != file.fileName || current.size != file.size ||
             current.hashes.value("sha1") != file.hashes.value("sha1")) {
           status->setText(
-              tr("该发布的分发权限、版本或文件已变更。请重新搜索并确认。"));
+              tr("此版本的文件或下载权限已变更。请重新搜索并核对后再安装。"));
           setBusy(false);
           return;
         }
@@ -1284,38 +1285,38 @@ void ResourceDownloadPage::reloadInstances() {
 
 void ResourceDownloadPage::updateInstanceInfo() {
   const auto *target = selectedInstance();
+  instancePicker->setToolTip({});
+  instanceSummary->show();
   if (!target) {
     instanceSummary->setText(
-        tr("请先在首页创建并配置实例，再按实例搜索和安装资源。"));
+        tr("请先在「首页」新建实例，再回到这里刷新实例列表。"));
     return;
   }
-  const QString modsPath = target->gameDir.filePath(QStringLiteral("mods"));
-  const QString mcVersion = target->filter.minecraftVersion.isEmpty()
-                                ? tr("未指定")
-                                : target->filter.minecraftVersion;
-  if (kind() != ResourceKind::Mod) {
+  if (kind() == ResourceKind::DataPack && worldPicker->currentIndex() < 0) {
+    instanceSummary->setText(worldPicker->count()
+        ? tr("请选择要安装数据包的存档。")
+        : tr("此实例还没有存档。请先在游戏中创建世界，或在「首页 → 地图」中导入存档。"));
+    return;
+  }
+  QString path;
+  if (kind() == ResourceKind::Mod) {
+    path = target->gameDir.filePath(QStringLiteral("mods"));
+  } else {
     auto dir = InstanceResources::directory(
         target->gameDir, {kind(), worldPicker->currentText()});
     if (!dir) {
       instanceSummary->setText(dir.error());
       return;
     }
-    auto message =
-        tr("Minecraft %1 · %2 · %3")
-            .arg(mcVersion, InstanceResources::label(kind()),
-                 QDir::toNativeSeparators(dir->path()));
-    if (kind() == ResourceKind::ShaderPack)
-      message += tr(" · 请在游戏中选择兼容的光影加载器。");
-    instanceSummary->setText(message);
-  } else if (target->filter.loader.isEmpty()) {
-    instanceSummary->setText(
-        tr("筛选：Minecraft %1 · 原版（未配置模组加载器，无法安装模组） · 目录：%2")
-            .arg(mcVersion, modsPath));
-  } else {
-    instanceSummary->setText(
-        tr("筛选：Minecraft %1 · %2 · 安装目录：%3")
-            .arg(mcVersion, loaderDisplayName(target->filter.loader), modsPath));
+    path = dir->path();
   }
+  instancePicker->setToolTip(QDir::toNativeSeparators(path).toHtmlEscaped());
+  if (kind() == ResourceKind::Mod && target->filter.loader.isEmpty())
+    instanceSummary->setText(tr("此实例未配置支持的模组加载器。请选择其他实例，或在「首页 → 基本设置」中配置加载器。"));
+  else if (kind() == ResourceKind::ShaderPack)
+    instanceSummary->setText(tr("使用光影包需要兼容的光影加载器。"));
+  else
+    instanceSummary->hide();
 }
 
 void ResourceDownloadPage::setBusy(bool busy) {
@@ -1348,7 +1349,7 @@ void ResourceDownloadPage::search(bool nextPage) {
     return;
   const auto *target = selectedInstance();
   if (!target) {
-    status->setText(tr("请先在首页创建实例。"));
+    status->setText(tr("请先在「首页」新建实例，再回到这里刷新实例列表。"));
     return;
   }
   if (!nextPage) {
@@ -1402,8 +1403,7 @@ void ResourceDownloadPage::search(bool nextPage) {
           status->setText(
               projectResults.isEmpty()
                   ? tr("没有匹配的%1。").arg(InstanceResources::label(kind()))
-                  : tr("已加载 %1 个项目，点击左侧项目查看可用版本。")
-                        .arg(projectResults.size()));
+                  : QString{});
         } else {
           status->setText(result.error().message);
         }
@@ -1442,7 +1442,7 @@ void ResourceDownloadPage::loadVersions(bool nextPage) {
           status->setText(
               releaseResults.isEmpty()
                   ? tr("此项目没有符合筛选条件的版本。")
-                  : tr("已加载 %1 个版本").arg(releaseResults.size()));
+                  : QString{});
         } else {
           status->setText(result.error().message);
         }
@@ -1480,10 +1480,10 @@ void ResourceDownloadPage::showVersion(int releaseIndex) {
       projectResults.at(project).projectUrl.isValid())
     lines << projectResults.at(project).projectUrl.toString();
   if (kind() != ResourceKind::Mod && !filePicker->count())
-    lines << tr("此发布没有可自动安装并校验的 ZIP 文件。");
+    lines << tr("此版本没有可供启动器下载并校验的 ZIP 文件。");
   lines << tr("Minecraft：%1").arg(release.minecraftVersions.join(", "))
         << tr("发布渠道：%1").arg(releaseChannel(release.channel))
-        << tr("发布 ID：%1").arg(release.releaseId) << QString{} << tr("文件");
+        << tr("版本 ID：%1").arg(release.releaseId) << QString{} << tr("文件");
   for (int i = 0; i < release.files.size(); ++i) {
     if (kind() != ResourceKind::Mod && filePicker->count() &&
         i != filePicker->currentData().toInt())
@@ -1495,33 +1495,33 @@ void ResourceDownloadPage::showVersion(int releaseIndex) {
       lines << url.toString(QUrl::RemoveQuery | QUrl::RemoveFragment |
                             QUrl::RemoveUserInfo);
     if (file.urls.isEmpty())
-      lines << tr("未提供可分发且可校验的客户端下载地址。请查看官方项目页。");
+      lines << tr("来源未提供可用的下载链接。请打开项目主页，查看作者提供的下载方式。");
     if (file.hashes.contains("sha1"))
       lines << QStringLiteral("SHA-1: ") + file.hashes.value("sha1");
     if (file.hashes.contains("sha512"))
       lines << QStringLiteral("SHA-512: ") + file.hashes.value("sha512");
   }
 
-  lines << QString{} << tr("直接依赖");
+  lines << QString{} << tr("此版本声明的依赖和冲突");
   if (!release.dependencies)
     lines << tr("来源未提供依赖信息。");
   else if (release.dependencies->isEmpty())
-    lines << tr("无");
+    lines << tr("未列出依赖或冲突");
   else {
     for (const auto &dep : *release.dependencies) {
       QString depKind;
       switch (dep.kind) {
       case ModDependency::Kind::Required:
-        depKind = tr("必需");
+        depKind = tr("必需前置");
         break;
       case ModDependency::Kind::Optional:
-        depKind = tr("可选");
+        depKind = tr("可选依赖");
         break;
       case ModDependency::Kind::Incompatible:
         depKind = tr("不兼容");
         break;
       case ModDependency::Kind::Embedded:
-        depKind = tr("内嵌");
+        depKind = tr("已包含");
         break;
       case ModDependency::Kind::Unknown:
         depKind = tr("未知");
@@ -1540,7 +1540,7 @@ void ResourceDownloadPage::showVersion(int releaseIndex) {
         }
       }
       lines << tr("%1 · %2").arg(depKind,
-                                 target.isEmpty() ? tr("未知目标") : target);
+                                 target.isEmpty() ? tr("未提供名称或编号") : target);
     }
   }
   details->setPlainText(lines.join('\n'));
@@ -1588,7 +1588,7 @@ void ResourceDownloadPage::installSelected() {
     return;
   }
   if (target->filter.loader.isEmpty()) {
-    status->setText(tr("所选实例未配置模组加载器，无法安装模组。"));
+    status->setText(tr("所选实例没有支持的模组加载器。请选择其他实例，或在「首页 → 基本设置」配置加载器。"));
     return;
   }
   const auto &release = releaseResults.at(version);
@@ -1619,7 +1619,7 @@ void ResourceDownloadPage::resolveForInstance(
     ModLibrary library, ModHashIndex index, InstanceModIndex instanceMods,
     InstanceModLock::Ptr reservation, ModInstallChoices choices) {
   setBusy(true);
-  status->setText(tr("正在解算模组依赖…"));
+  status->setText(tr("正在检查必需前置和可选依赖…"));
   (void)QtConcurrent::run([ref, filter, target, index, instanceMods, choices] {
     if (const auto error = instanceMods.error(); !error.isEmpty()) {
       ModInstallPlan plan;
@@ -1648,7 +1648,7 @@ void ResourceDownloadPage::resolveForInstance(
       .then(this, [this, ref, filter, target, library, index, instanceMods,
                    choices, reservation](ModInstallPlan plan) {
         if (!plan.unresolved.isEmpty()) {
-          status->setText(tr("模组依赖未解，安装未开始。"));
+          status->setText(tr("找不到可用的必需前置，未开始安装。"));
           showDetailsMessage(plan.unresolved.join('\n'));
           setBusy(false);
           return;
@@ -1681,7 +1681,7 @@ void ResourceDownloadPage::resolveForInstance(
           return installPlan(library, target, std::move(plan), instanceMods,
                              reservation);
 
-        status->setText(tr("请确认模组依赖与文件变更。"));
+        status->setText(tr("请核对要安装的模组、前置和文件变更。"));
         auto *dialog = new ModDependencyView(plan, choices,
                                              ref.sourceId == "modrinth"
                                                  ? dependencyNames
@@ -1723,7 +1723,7 @@ void ResourceDownloadPage::installPlan(ModLibrary library, QDir target,
                         std::ranges::any_of(plan.files, [](const auto &item) {
                           return !item.existingFileName.isEmpty();
                         });
-  status->setText(tr("正在检查安装前的保护策略…"));
+  status->setText(tr("正在准备安装…"));
   (void)QtConcurrent::run([guards = protection,
                            game = QFileInfo(target.path()).dir(), reservation,
                            updating]() -> std::expected<void, QString> {
@@ -1768,7 +1768,7 @@ void ResourceDownloadPage::runInstall(ModLibrary library, QDir target,
             preSkipped.size() + outcome.skippedCount;
         if (outcome.error.isEmpty()) {
           QString summary =
-              tr("模组安装完成：安装 %1 个").arg(outcome.installedCount);
+              tr("模组安装完成。已安装 %1 个").arg(outcome.installedCount);
           if (outcome.enabledCount > 0)
             summary += tr("，启用 %1 个").arg(outcome.enabledCount);
           if (outcome.removedCount > 0)
@@ -1778,7 +1778,7 @@ void ResourceDownloadPage::runInstall(ModLibrary library, QDir target,
           page->status->setText(tr("%1。").arg(summary));
         } else {
           page->status->setText(
-              tr("安装停止，已安装 %1 个文件。").arg(outcome.installedCount));
+              tr("安装已停止。停止前已安装 %1 个文件。").arg(outcome.installedCount));
         }
 
         QStringList notes;
