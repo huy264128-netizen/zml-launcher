@@ -10,6 +10,7 @@
 #include "Gui/TabManager.hpp"
 #include "InstallVersion/GameInstaller.hpp"
 #include <QApplication>
+#include <QIcon>
 #include <QTimer>
 
 int main(int argc, char *argv[]) {
@@ -19,6 +20,10 @@ int main(int argc, char *argv[]) {
     return JniProcessGameRunner::runHost(argc, argv);
   QApplication app(argc, argv);
   QCoreApplication::setApplicationName("ZML Launcher");
+  QApplication::setWindowIcon(QIcon(QStringLiteral(":/assets/zml.png")));
+#ifdef Q_OS_LINUX
+  QGuiApplication::setDesktopFileName(QStringLiteral("zml"));
+#endif
   LauncherTranslations translations;
   AppContext context;
   translations.install(context.settings.language);

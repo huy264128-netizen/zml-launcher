@@ -1,6 +1,7 @@
 [Desktop Entry]
 Type=Application
 Name=ZML Launcher
+Icon=zml
 Exec=/usr/bin/zml
 Terminal=false
 Categories=Game;

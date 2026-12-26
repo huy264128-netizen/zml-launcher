@@ -55,6 +55,7 @@ else
     set -x
     test -x /usr/bin/zml
     test -s /usr/share/applications/zml.desktop
+    test -s /usr/share/icons/hicolor/256x256/apps/zml.png
     test -s /usr/share/zml/LICENSE
     test -s /usr/share/zml/MaoTL-LICENSE
     test -s /usr/share/doc/zml/Privacy.md

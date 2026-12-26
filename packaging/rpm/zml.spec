@@ -45,6 +45,7 @@ install -Dm644 docs/Privacy.md %{buildroot}%{_docdir}/zml/Privacy.md
 %files
 %{_bindir}/zml
 %{_datadir}/applications/zml.desktop
+%{_datadir}/icons/hicolor/256x256/apps/zml.png
 %dir %{_datadir}/zml
 %license %{_datadir}/zml/LICENSE
 %license %{_datadir}/zml/MaoTL-LICENSE

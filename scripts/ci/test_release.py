@@ -76,7 +76,8 @@ class Rules(unittest.TestCase):
     def test_icon_dependencies_are_in_the_snapshot(self):
         qrc = ET.parse(source.ROOT / source.ICONS / "instance_icons.qrc")
         icons = {source.ICONS + entry.text for entry in qrc.iter("file")}
-        self.assertEqual(icons, {name for name in source.REQUIRED if name.endswith(".png")})
+        self.assertEqual(icons | {"assets/zml.png"},
+                         {name for name in source.REQUIRED if name.endswith(".png")})
 
     def test_local_snapshot_handles_deletions_without_changing_ci(self):
         with patch.dict(os.environ, {"GITHUB_ACTIONS": "true"}), self.assertRaisesRegex(ValueError, "CI"):

@@ -69,6 +69,9 @@ Description: Unofficial launcher for Minecraft Java Edition
     desktop = deb / "usr/share/applications/zml.desktop"
     desktop.parent.mkdir(parents=True)
     shutil.copyfile(ROOT / "packaging/zml.desktop", desktop)
+    icon = deb / "usr/share/icons/hicolor/256x256/apps/zml.png"
+    icon.parent.mkdir(parents=True)
+    shutil.copyfile(ROOT / "assets/zml.png", icon)
 
     subprocess.run(["dpkg-deb", "--build", "--root-owner-group", deb,
                     out / f"zml_{version}_amd64.deb"], check=True)

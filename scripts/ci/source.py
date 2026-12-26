@@ -14,6 +14,7 @@ RESOURCES = {ICONS + name for name in (
     "instance_icons.qrc", "README.md", "Minecraft.png", "Forge.png", "NeoForge.png",
     "Fabric.png", "OptiFine.png", "LiteLoader.png", "Rift.png", "CleanroomLoader.png", "Quilt.png")}
 REQUIRED = {"CMakeLists.txt", "LICENSE", "src/Main/main.cpp", "translations/zml_en.ts",
+            "assets/zml-logo-rounded.svg", "assets/zml.png", "assets/zml.ico",
             "tests/settings-assistant/fakes/qt6keychain/keychain.h", "packaging/zml.desktop",
             "packaging/arch/PKGBUILD", "packaging/rpm/zml.spec", "scripts/ci/native.sh",
             "scripts/ci/native-container.sh", *RESOURCES}
