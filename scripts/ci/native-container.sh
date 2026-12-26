@@ -14,7 +14,10 @@ case "$target" in
                 qt6-base qt6-tools qt6-networkauth qtkeychain-qt6 libarchive libsecret \
                 openssl ca-certificates ttf-dejavu
         else
-            pacman -U --noconfirm "/dist/zml-$version-1-x86_64.pkg.tar.zst"
+            # Container images may skip documentation. Test the complete installed package.
+            sed '/^[[:space:]]*NoExtract[[:space:]]*=/d' /etc/pacman.conf >/tmp/zml-pacman.conf
+            pacman --config /tmp/zml-pacman.conf -U --noconfirm "/dist/zml-$version-1-x86_64.pkg.tar.zst"
+            pacman -Q zml
             [[ $(pacman -Q zml) == "zml $version-1" ]]
         fi
         ;;
@@ -35,6 +38,7 @@ case "$target" in
                 qtkeychain-qt6-devel libarchive-devel tar gzip
         else
             dnf -y --setopt=install_weak_deps=False --setopt=tsflags= install "/dist/zml-$version-1.$dist.x86_64.rpm"
+            rpm -q zml
             [[ $(rpm -q zml) == "zml-$version-1.$dist.x86_64" ]]
         fi
         ;;
@@ -48,18 +52,18 @@ if [[ $action == build ]]; then
     runuser -u zmlci -- bash scripts/ci/native.sh "$target" "$version"
     cp build/dist/* /dist/
 else
+    set -x
     test -x /usr/bin/zml
     test -s /usr/share/applications/zml.desktop
     test -s /usr/share/zml/LICENSE
     test -s /usr/share/zml/MaoTL-LICENSE
     test -s /usr/share/doc/zml/Privacy.md
     # A minimal runtime must load the packaged Qt plugins without the SDK.
-    runuser -u zmlci -- env QT_QPA_PLATFORM=offscreen bash -e <<'SMOKE'
-        /usr/bin/zml &
-        pid=$!
-        sleep 5
-        kill -0 "$pid"
-        kill "$pid"
-        wait "$pid" || [[ $? == 143 ]]
-SMOKE
+    status=0
+    runuser -u zmlci -- env QT_QPA_PLATFORM=offscreen timeout -k 10s 5s /usr/bin/zml || status=$?
+    if [[ $status != 124 ]]; then
+        echo "Expected the launcher to stay open for five seconds, got status $status" >&2
+        exit 1
+    fi
+    echo "Installed $target $version and verified startup"
 fi

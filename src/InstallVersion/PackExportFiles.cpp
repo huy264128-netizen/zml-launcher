@@ -343,7 +343,7 @@ Result<Snapshot> scan(const QDir &game, std::stop_token cancel) {
   QSet<QString> expected;
   for (auto it = source->mods.cbegin(); it != source->mods.cend(); ++it)
     expected.insert("mods/" + it.key());
-  for (auto it = source->imported.cbegin(); it != source->imported.cend(); ++it) {
+  for (auto it = source->imported.constBegin(); it != source->imported.constEnd(); ++it) {
     const auto &path = it.key();
     if ((path.startsWith("mods/") || path.startsWith("resourcepacks/") || path.startsWith("shaderpacks/")) &&
         safePath(path) && !source->disabled.contains(path))

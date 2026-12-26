@@ -160,7 +160,7 @@ void Root::version(const QString &dir) {
   static const QSet<QString> fields{
       "managed",      "minecraftVersion", "forgeVersion",      "neoforgeVersion", "fabricVersion",
       "quiltVersion", "optifineVersion",  "liteloaderVersion", "riftVersion",     "cleanroomLoaderVersion"};
-  for (auto it = config.cbegin(); it != config.cend(); ++it)
+  for (auto it = config.constBegin(); it != config.constEnd(); ++it)
     if (!fields.contains(it.key()))
       return unknown();
 
