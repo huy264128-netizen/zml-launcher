@@ -1,4 +1,5 @@
 #include "Gui/InstanceAutomationDialog.hpp"
+#include "LauncherSpacing_p.hpp"
 #include "Gui/InstanceSyncDialog.hpp"
 
 #include <QCheckBox>
@@ -67,7 +68,7 @@ InstanceAutomationDialog::InstanceAutomationDialog(InstanceAutomation &automatio
   setWindowTitle(tr("实例自动化 · %1").arg(target.game.dirName()));
   resize(710, 555);
   auto *layout = new QVBoxLayout(this);
-  layout->setContentsMargins(18, 16, 18, 16);
+  layout->setContentsMargins(LauncherSpacing::dialog);
   layout->setSpacing(10);
   auto *tabs = new QTabWidget(this);
   tabs->setObjectName("automationTabs");
@@ -75,7 +76,7 @@ InstanceAutomationDialog::InstanceAutomationDialog(InstanceAutomation &automatio
   settings = new QWidget(tabs);
   tabs->addTab(settings, tr("自动化设置"));
   auto *form = new QVBoxLayout(settings);
-  form->setContentsMargins(14, 12, 14, 12);
+  form->setContentsMargins(LauncherSpacing::card);
   form->setSpacing(10);
 
   auto *changes = new QGroupBox(tr("变更前保存配置修订版（不含存档）"), settings);

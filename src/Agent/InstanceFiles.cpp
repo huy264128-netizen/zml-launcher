@@ -1,3 +1,4 @@
+#include "ConfigAssistant_p.hpp"
 #include "InstanceTools_p.hpp"
 #include <QCoreApplication>
 #include <QDirListing>
@@ -26,11 +27,7 @@ const QStringList roots{"config",
                         "optionsshaders.txt",
                         "README.md",
                         "README.txt"};
-struct Contents {
-  QByteArray bytes;
-  std::optional<FileIdentity> identity;
-  bool operator==(const Contents &) const = default;
-};
+using config::Contents;
 enum class Operation { Create, Replace, Copy, Move, Delete };
 struct Edit {
   Folder game;
@@ -129,6 +126,19 @@ std::optional<Contents> read(const Folder &game, const QString &path) {
       regularFileIdentity(file) != identity || hardLinkCount(file) != 1)
     return {};
   return Contents{std::move(bytes), *identity};
+}
+
+// 普通替换、批量提交与回滚共用目标检查和同目录原子写入。提交前由调用者复核快照。
+std::unique_ptr<QSaveFile> stage(const Folder &game, const QString &path,
+                                 const QByteArray &bytes) {
+  if (!allowedPath(path) || !game.allows(path) || !safeText(bytes, path))
+    return {};
+  auto out = std::make_unique<QSaveFile>(QDir(game.path).filePath(path));
+  out->setDirectWriteFallback(false);
+  if (!out->open(QIODevice::WriteOnly) || out->write(bytes) != bytes.size() ||
+      !out->flush())
+    return {};
+  return out;
 }
 
 QJsonObject list(const Folder &game, const QJsonObject &args,
@@ -340,11 +350,8 @@ QJsonObject publish(const Edit &plan, const std::shared_ptr<FileEdits> &history,
     if (!plan.before.identity || !QFile::remove(target))
       return failed(QCoreApplication::translate("Agent", "无法移除文件。"));
   } else if (plan.operation == Operation::Replace) {
-    QSaveFile out(target);
-    out.setDirectWriteFallback(false);
-    if (!out.open(QIODevice::WriteOnly) ||
-        out.write(plan.after) != plan.after.size() || !unchanged() ||
-        !out.commit())
+    auto out = stage(plan.game, outputPath, plan.after);
+    if (!out || !unchanged() || !out->commit())
       return failed(QCoreApplication::translate("Agent", "保存失败或文件已更改。请重新读取文件后再编辑。"));
   } else {
     QStringList created;
@@ -539,6 +546,10 @@ Review edit(const Folder &game, const std::shared_ptr<FileEdits> &history,
                     }};
 }
 } // namespace
+
+detail::config::FileAccess detail::config::fileAccess() {
+  return {read, safeText, stage};
+}
 
 void detail::addFileTools(QList<ToolSpec> &tools, const Folder &game,
                           const std::shared_ptr<FileEdits> &edits) {

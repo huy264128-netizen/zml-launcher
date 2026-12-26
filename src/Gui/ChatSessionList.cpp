@@ -199,7 +199,7 @@ void ChatSessionList::refresh(QUuid preferred) {
                                 "  " + s.scope.modelName,
                             list);
     // 给三行文字各自留出高度，窄窗口下仍能看见实例和最后更新时间。
-    row->setSizeHint(QSize(1, list->fontMetrics().lineSpacing() * 3 + 12));
+    row->setSizeHint(QSize(1, list->fontMetrics().lineSpacing() * 3 + 18));
     row->setData(Qt::UserRole, id);
     row->setToolTip(Qt::convertFromPlainText(row->text()));
     if (id == preferred)

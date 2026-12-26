@@ -40,8 +40,8 @@ installer.installVanilla(minecraft, selectedVersion, "my-vanilla", false);
 已属于其他版本或继承版本的同名目标会报错，不会替换为原版。
 客户端、依赖、索引、资源对象和日志配置全部完成后才发布新版本 JSON。
 
-`installJson(minecraft, version, managed)` 读取已有本地 JSON，修复缺失/损坏的客户端、库、
-native JAR、资源和日志配置。父版本 JSON 必须已经存在，沿用解析后的继承关系与依赖覆盖规则；
+`installJson(minecraft, version, managed)` 读取已有本地 JSON，修复缺失的客户端、托管客户端的校验错误，以及缺失或损坏的库、
+native JAR、资源和日志配置。父版本 JSON 必须已经存在，沿用解析后的继承关系与依赖覆盖规则。
 不会下载未知父版本，也不执行 Forge 等加载器处理器。`version.directory` 必须位于所选根目录的
 `versions/<名称>`；调用方须保持该 Version 对象有效且不移动到完成/失败通知。
 成功后更新传入对象的 `spec.managed`、`IsManaged` 和配置路径。
@@ -94,6 +94,8 @@ native JAR、资源和日志配置。父版本 JSON 必须已经存在，沿用�
 同步返回文件总数、异常数、无下载来源的异常数以及最多 8 条相对路径。首页诊断在工作线程调用它，
 不联网、不修改磁盘。用户确认修复后，首页通过 `installJson()` 重查并替换缺失或校验不符的依赖。
 修复使用已有版本的托管标志，不重写本地 Minecraft 版本 JSON。
+
+对于“版本即实例”，即使另一个托管版本具有相同的游戏版本和加载器，也不能用它替换当前目录。修复按实际客户端 JAR 所在目录的 `zml/version.json` 判断托管状态。子版本继承父版本的 JAR 时，以父目录为准。已存在的非托管客户端与清单不符时会保留原文件，继续显示 `localClientMismatch`，并从可修复数量 `repairCandidates()` 中扣除它。确认补装缺失的客户端后，如果同名文件在下载期间出现，安装器会停止覆盖。保留自定义文件不代表它通过校验，启动前仍会检查文件。
 
 ## Fabric、Quilt、LiteLoader、Rift、CleanroomLoader 和 OptiFine
 

@@ -7,6 +7,7 @@ set(CMAKE_AUTORCC ON)
 find_package(Qt6 6.9 REQUIRED COMPONENTS Core Concurrent Gui Network NetworkAuth Widgets Test)
 find_package(Qt6Keychain CONFIG REQUIRED)
 find_package(LibArchive REQUIRED)
+find_package(ZLIB REQUIRED)
 find_package(Java 17 REQUIRED COMPONENTS Development)
 include(../../cmake/ZmlJni.cmake)
 enable_testing()
@@ -38,11 +39,21 @@ add_executable(offline_test OfflineTest.cpp ${storage_sources}
     ../../src/Agent/AssistantSettings.cpp ../../src/Agent/Agent.cpp
     ../../src/Agent/ChatGptAuth.cpp ../../src/Agent/ModelFetcher.cpp
     ../../src/Agent/Stream.cpp ../../src/Agent/Context.cpp ../../src/Agent/Model.cpp
+    ../../src/Agent/HistoryAssistant.cpp ../../src/Agent/HistoryAssistantState.cpp
+    ../../src/Agent/HistoryAssistantSync.cpp
     ../../src/Agent/InstanceCatalog.cpp ../../src/Agent/InstanceTools.cpp
+    ../../src/Agent/VersionAssistant.cpp ../../src/Agent/VersionAssistantLocal.cpp
+    ../../src/Agent/VersionAssistantSettings.cpp ../../src/Agent/VersionAssistantInstall.cpp
+    ../../src/Agent/VersionAssistantCatalog.cpp
     ../../src/Agent/InstanceDiagnostics.cpp ../../src/Agent/InstanceCrashEvidence.cpp
     ../../src/Agent/InstanceAccess.cpp ../../src/Agent/InstanceLogs.cpp
     ../../src/Agent/InstanceInventory.cpp ../../src/Agent/InstanceModTools.cpp
+    ../../src/Agent/ResourceAssistant.cpp ../../src/Agent/ResourceAssistantCatalog.cpp
+    ../../src/Agent/ResourceAssistantChanges.cpp ../../src/Agent/ResourceAssistantPreviews.cpp
     ../../src/Agent/InstanceActions.cpp ../../src/Agent/InstanceRuntime.cpp
+    ../../src/Agent/DownloadAssistant.cpp ../../src/Agent/StorageAssistant.cpp
+    ../../src/Agent/ConfigAssistant.cpp ../../src/Agent/ConfigDocument.cpp
+    ../../src/Agent/ConfigPlan.cpp ../../src/Agent/ConfigTransaction.cpp
     ../../src/Agent/InstanceFiles.cpp ../../src/Agent/ToolSpec.cpp
      ../../src/Gui/InstanceSyncDialog.cpp
     ../../src/Gui/JvmArgumentsDialog.cpp
@@ -85,6 +96,7 @@ add_executable(offline_test OfflineTest.cpp ${storage_sources}
     ../../src/Gui/ResourceDownloadPage.cpp ../../include/Gui/ResourceDownloadPage.hpp
     ../../src/ModLibrary/ModInstaller.cpp
     ../../src/ModLibrary/InstanceResources.cpp ../../src/ModLibrary/ResourceInstaller.cpp
+    ../../src/Download/DownloadRange.cpp ../../src/ModLibrary/ModProbe.cpp
     ../../src/ModSource/ModResolver.cpp ../../src/ModSource/ModrinthSource.cpp
     ../../src/ModLibrary/InstanceModManager.cpp
     ../../src/Gui/InstanceManagementPage.cpp ../../include/Gui/InstanceManagementPage.hpp
@@ -117,6 +129,7 @@ target_sources(offline_test PRIVATE ${integration_sources}
     ../../src/Gui/AccountsSettingsSection.cpp ../../include/Gui/AccountsSettingsSection.hpp
     ../../src/Gui/DownloadsSettingsSection.cpp ../../include/Gui/DownloadsSettingsSection.hpp
     ../../src/Gui/MirrorSettingsSection.cpp ../../include/Gui/MirrorSettingsSection.hpp
+    ../../src/Download/MirrorRanker.cpp ../../include/Download/MirrorRanker.hpp
     ../../src/Gui/AssistantSettingsSection.cpp ../../include/Gui/AssistantSettingsSection.hpp
     ../../src/Gui/CloudSettingsSection.cpp ../../include/Gui/CloudSettingsSection.hpp
     ../../src/Gui/StorageSettingsSection.cpp ../../include/Gui/StorageSettingsSection.hpp
@@ -150,7 +163,7 @@ target_sources(offline_test PRIVATE
     ../../src/Agent/ModAssistantImpact.cpp ../../src/Agent/ModAssistantUpdates.cpp)
 target_include_directories(offline_test PRIVATE ../../include)
 target_link_libraries(offline_test PRIVATE Qt6::Core Qt6::Concurrent Qt6::Gui Qt6::Network Qt6::NetworkAuth Qt6::Widgets Qt6::Test
-    Qt6Keychain::Qt6Keychain LibArchive::LibArchive)
+    Qt6Keychain::Qt6Keychain LibArchive::LibArchive ZLIB::ZLIB)
 zml_enable_jni(offline_test)
 get_filename_component(java_real "${Java_JAVA_EXECUTABLE}" REALPATH)
 get_filename_component(java_bin "${java_real}" DIRECTORY)
@@ -180,11 +193,15 @@ if(ZML_OFFLINE_LRELEASE)
 endif()
 foreach(case integrationInstances integrationStorage integrationDownloads integrationAutomation
     integrationSessions integrationResourceInstall integrationRecovery integrationModProtection
-    integrationPinnedMigration integrationPacks integrationSources integrationSettings
+    assistantVersionOptions assistantVersionRuntime assistantVersionJava
+    assistantVersionRepair assistantVersionInstall assistantVersionSafety assistantVersionChat
+    assistantVersionBound assistantVersionCustomClient assistantVersionClientRace
+    assistantVersionInterrupt assistantVersionDrift assistantVersionAssets assistantVersionLoaders
+    integrationPinnedMigration integrationPacks integrationSources integrationSettings modpackSearch
     resourceStorage resourcePage resourceCards modDependencyCards curseModPage quiltInstall cursePackImport modpackImport installedMods modHashIndex microsoftAuthChain autoJavaSelection instanceManagement managementInstallation managedVersions homeLayout runtimeMonitor nestedTabs instanceTreeDragDrop instanceTreeSelection instanceTreeWidget instanceTreeDialogs instanceNodeEdits instanceFolders invalidInstanceFolders launchInstance accountsAndInstances settingsPersistence controllerLifecycle cancelPreparation preparationErrors
     instanceLifecycleUi instanceLifecycleCopyUi instanceSyncUi uiLaunch uiMissingFiles uiInstanceDirectory windowControls jniLaunch serverBookmarks quickPlay launchDiagnostics
-    launcherSettings assistantSettings assistantDiagnostics assistantInstances assistantRuntime assistantMods
-    assistantSessions assistantWorkflow assistantTaskResults
+    launcherSettings gettingStarted assistantSettings assistantDiagnostics assistantInstances assistantRuntime assistantMods
+    assistantSessions assistantWorkflow assistantNavigation assistantTaskResults assistantModrinth assistantResources assistantDownloads
     editJvmArguments settingsFailures instanceGraalVM nativeImageModes nativeImageDependencies nativeImageNetty nativeImageNeoForge nativeImageErrors
     playerServices
     javaRuntimeSettings javaRuntimeConsent javaRuntimeLaunch refreshDuringPreparation cancelOnlineLaunch)
@@ -194,10 +211,12 @@ foreach(case integrationInstances integrationStorage integrationDownloads integr
 endforeach()
 set_tests_properties(offline_integrationInstances offline_integrationStorage offline_integrationDownloads
     offline_integrationAutomation offline_integrationSessions offline_integrationResourceInstall
+    offline_assistantVersionChat
     offline_integrationRecovery offline_integrationModProtection
     offline_integrationPinnedMigration offline_integrationPacks offline_integrationSources
     offline_integrationSettings offline_assistantMods offline_assistantSessions
-    offline_assistantWorkflow offline_assistantTaskResults PROPERTIES TIMEOUT 90 LABELS "integration")
+    offline_assistantWorkflow offline_assistantNavigation offline_assistantTaskResults offline_assistantModrinth offline_assistantResources offline_assistantDownloads
+    PROPERTIES TIMEOUT 90 LABELS "integration")
 set_property(TEST offline_nativeImageErrors offline_instanceGraalVM APPEND PROPERTY ENVIRONMENT "GRAALVM_HOME=" "JAVA_HOME=")
 set_tests_properties(offline_javaRuntimeLaunch PROPERTIES TIMEOUT 120)
 option(ZML_TEST_KEYCHAIN "Use an isolated Linux Secret Service for Microsoft account tests" OFF)

@@ -1,4 +1,5 @@
 #include "Gui/PackExportDialog.hpp"
+#include "LauncherSpacing_p.hpp"
 #include <QApplication>
 #include <QCheckBox>
 #include <QClipboard>
@@ -123,7 +124,7 @@ PackExportDialog::PackExportDialog(QDir directory, QWidget *parent)
   body->addWidget(pages, 1);
   auto *guide = new QGroupBox(tr("导出前检查"));
   auto *steps = new QVBoxLayout(guide);
-  steps->setContentsMargins(20, 18, 20, 18);
+  steps->setContentsMargins(LauncherSpacing::dialog);
   auto step = [&](const QString &title, const QString &text) {
     auto *caption = label(title);
     auto font = caption->font();

@@ -1,4 +1,5 @@
 #include "Gui/ModDependencyView.hpp"
+#include "LauncherSpacing_p.hpp"
 #include <QCheckBox>
 #include <QComboBox>
 #include <QFont>
@@ -22,7 +23,7 @@ constexpr int logoSize = 44;
 constexpr int versionWidth = 166;
 constexpr int downloadWidth = 32;
 constexpr int columnSpacing = 16;
-constexpr int rowMargin = 15;
+constexpr int rowMargin = 18;
 
 QColor blend(const QColor &base, const QColor &tint, qreal amount) {
   const auto mix = [amount](qreal a, qreal b) { return a + (b - a) * amount; };
@@ -50,8 +51,7 @@ QString viewStyle(const QPalette &palette) {
       background: %6;
       color: %7;
       border: 1px solid %6;
-      border-radius: 8px;
-      padding: 6px 14px;
+      padding: 8px 18px;
     }
     QPushButton#dependencyConfirm:hover { background: %8; }
     QPushButton#dependencyConfirm:pressed { background: %4; color: %7; }
@@ -109,7 +109,7 @@ ModDependencyView::ModDependencyView(const ModInstallPlan &plan,
   setObjectName("modDependencyView");
   setStyleSheet(viewStyle(palette()));
   auto *layout = new QVBoxLayout(this);
-  layout->setContentsMargins(24, 21, 24, 18);
+  layout->setContentsMargins(LauncherSpacing::dialog);
   layout->setSpacing(15);
 
   auto *title = textLabel(tr("选择要安装的模组和前置"), this);
@@ -140,9 +140,9 @@ ModDependencyView::ModDependencyView(const ModInstallPlan &plan,
                            const QString &releaseId, bool checked) {
     auto *row = new QFrame(list);
     row->setObjectName("dependencyCard");
-    row->setMinimumHeight(72);
+    row->setMinimumHeight(78);
     auto *line = new QHBoxLayout(row);
-    line->setContentsMargins(rowMargin, 10, rowMargin, 10);
+    line->setContentsMargins(rowMargin, 13, rowMargin, 13);
     line->setSpacing(columnSpacing);
 
     auto *logo = new QLabel(row);
@@ -305,7 +305,8 @@ ModDependencyView::ModDependencyView(const ModInstallPlan &plan,
   update();
   const auto available = screen()->availableGeometry().size();
   const int width = std::min(760, available.width());
-  const int contentHeight = stack->heightForWidth(width - 48);
+  const auto margins = layout->contentsMargins();
+  const int contentHeight = stack->heightForWidth(width - margins.left() - margins.right());
   resize(QSize(width, std::clamp(140 + contentHeight, 320, 540))
              .boundedTo(available));
 }

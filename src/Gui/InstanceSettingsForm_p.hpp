@@ -1,6 +1,7 @@
 #pragma once
 
 #include "InstalledCards_p.hpp"
+#include "LauncherSpacing_p.hpp"
 #include <QGridLayout>
 #include <QLabel>
 #include <QResizeEvent>
@@ -17,7 +18,7 @@ public:
         setAttribute(Qt::WA_Hover);
         setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
         auto *layout = new QVBoxLayout(this);
-        layout->setContentsMargins(13, 11, 13, 11);
+        layout->setContentsMargins(LauncherSpacing::card);
         row = new QHBoxLayout;
         row->setSpacing(12);
         row->setContentsMargins(ResourceItemStyle::iconSize + 12, 0, 0, 0);
@@ -39,7 +40,8 @@ public:
         editor->setMinimumWidth(100);
         row->addWidget(editor, 1);
         layout->addLayout(row);
-        setMinimumHeight(ResourceItemStyle::iconSize + 22);
+        setMinimumHeight(ResourceItemStyle::iconSize + LauncherSpacing::card.top() +
+                         LauncherSpacing::card.bottom());
     }
 
     void setSummary(const QString &text, bool selected = false) {
@@ -58,7 +60,7 @@ protected:
         InstalledCards::drawPanel(painter, rect().adjusted(1, 1, -1, -1), palette(),
                                   active, isEnabled() && underMouse());
         constexpr int size = ResourceItemStyle::iconSize;
-        const QRect icon(13, row->geometry().center().y() - size / 2 + 1, size, size);
+        const QRect icon(row->geometry().left(), row->geometry().center().y() - size / 2 + 1, size, size);
         if (image.isNull()) {
             ResourceItemStyle::drawInitial(painter, icon, name, name, palette(), font());
             return;

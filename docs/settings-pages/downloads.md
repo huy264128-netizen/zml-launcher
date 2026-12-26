@@ -6,7 +6,9 @@
 
 ## 镜像源
 
-[MirrorSettingsSection](../../include/Gui/MirrorSettingsSection.hpp) 的注册键为 `mirrors`，顺序为 45。工厂注册时读取应用配置目录下的 `mirrorSources.json`。数组中的每条记录保存服务标识 `service`、所有候选的 `order` 和已勾选的 `enabled`。只接受内置来源标识。未配置或无效时使用官方源。通过 `ConfigWriteBatch` 提交后才更新运行中的路由，失败恢复列表。这里不修改首次引导标记。
+[MirrorSettingsSection](../../include/Gui/MirrorSettingsSection.hpp) 的注册键为 `mirrors`，顺序为 45。工厂注册时读取应用配置目录下的 `mirrorSources.json`。数组中的每条记录保存服务标识 `service`、手动顺序 `order` 和已勾选的 `enabled`。只接受内置来源标识。文件不存在时默认启用所有源，初始顺序为官方源在前。文件存在时按保存的配置加载，记录缺失或无效的服务只使用官方源。手动更改通过 `ConfigWriteBatch` 提交后才更新运行中的路由，失败恢复列表。这里不修改首次引导标记。
+
+同目录下 `mirrorPolicy.json` 的布尔值 `autoRankOnStartup` 默认是 `true`。注册时或重新开启开关后，[MirrorRanker](../../src/Download/MirrorRanker.cpp) 对至少有两个已选来源的服务异步测速。每台主机只建立一次 TLS 连接，超时为 4 秒。每个服务独立完成排序并更新 `Routes`，失败的源排在最后，同延迟时保留手动顺序。延迟和自动顺序仅保存在内存。关闭开关会取消未完成的测量并恢复手动顺序。手动改动某项服务会让它退出本轮排序，不影响其他服务。
 
 CurseForge 密钥由镜像源页管理。密钥变化时，`sourceChanged` 通知资源下载页刷新。其他入口修改同一密钥时，镜像源页会保留未提交的输入并提示冲突。
 

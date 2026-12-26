@@ -125,6 +125,18 @@ static void assistantMods(Scenario &app) {
   QVERIFY(history && history->size() == 1);
   QCOMPARE(app.downloads.attempts.size(), 2);
   QCOMPARE(app.center->list()->taskCount(), 2);
+  ask("download_tasks", {{"category", "modUpdate"}});
+  QTRY_VERIFY(card());
+  QVERIFY(approve());
+  QTRY_VERIFY(picker->isEnabled());
+  const auto updateTransfers = last();
+  QCOMPARE(updateTransfers["matches"].toInt(), 2);
+  for (const auto &item : updateTransfers["items"].toArray()) {
+    const auto row = item.toObject();
+    QCOMPARE(row["category"].toString(), "modUpdate");
+    QCOMPARE(row["state"].toString(), "complete");
+    QVERIFY(row["allowedActions"].toArray().isEmpty());
+  }
   for (const auto &task : app.downloads.tasks()) {
     QCOMPARE(task->category(), DownloadTask::Category::ModUpdate);
     QVERIFY(app.center->list()->widgetForTask(task));

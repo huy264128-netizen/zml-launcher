@@ -1,4 +1,5 @@
 #include "Gui/DownloadListWidget.hpp"
+#include "LauncherSpacing_p.hpp"
 #include "Gui/DownloadTaskWidget.hpp"
 
 #include <QHBoxLayout>
@@ -14,7 +15,7 @@ DownloadListWidget::DownloadListWidget(DownloadManager *manager,
   setObjectName(QStringLiteral("downloadListCard"));
   setFrameShape(QFrame::StyledPanel);
   auto *layout = new QVBoxLayout(this);
-  layout->setContentsMargins(16, 16, 16, 16);
+  layout->setContentsMargins(LauncherSpacing::panel);
   layout->setSpacing(12);
   count_ = new QLabel(this);
   count_->setObjectName(QStringLiteral("downloadTaskCount"));

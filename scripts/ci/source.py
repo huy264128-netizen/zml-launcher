@@ -14,11 +14,11 @@ RESOURCES = {ICONS + name for name in (
     "instance_icons.qrc", "README.md", "Minecraft.png", "Forge.png", "NeoForge.png",
     "Fabric.png", "OptiFine.png", "LiteLoader.png", "Rift.png", "CleanroomLoader.png", "Quilt.png")}
 REQUIRED = {"CMakeLists.txt", "LICENSE", "src/Main/main.cpp", "translations/zml_en.ts",
-            "assets/zml-logo-rounded.svg", "assets/zml.png", "assets/zml.ico",
+            "assets/zml-logo-rounded.svg", "assets/zml.png", "assets/zml.ico", "assets/material-buttons.qss",
             "tests/settings-assistant/fakes/qt6keychain/keychain.h", "packaging/zml.desktop",
             "packaging/arch/PKGBUILD", "packaging/rpm/zml.spec", "scripts/ci/native.sh",
             "scripts/ci/native-container.sh", *RESOURCES}
-TOP.update(REQUIRED | {"docs/themes/青竹.qss"})
+TOP.update(REQUIRED | {"docs/themes/青竹.qss", "assets/card-buttons.qss"})
 SUFFIXES = {
     "include": {".hpp"}, "src": {".cpp", ".hpp", ".java", ".ui"}, "cmake": {".cmake"},
     "tests": {".cpp", ".hpp", ".java", ".py", ".cmake"}, "docs": {".md"},
@@ -38,6 +38,14 @@ def approved(name):
             or (path.parts[0] == "tests" and path.name == "CMakeLists.txt"))
 
 
+# These handoff fragments are already merged into translations/zml_en.ts.
+# Keep the same boundary as the corresponding .patch files without allowing
+# arbitrary .ts files under docs/.
+ASSISTANT_HANDOFF_TRANSLATIONS = frozenset(
+    f"docs/assistant-next-wave/{part}.ts" for part in ("01", "06", "07", "08", "09", "10", "11")
+)
+
+
 def source_files(*, worktree=False):
     def git(*args):
         return subprocess.check_output(["git", *args], cwd=ROOT)
@@ -54,7 +62,8 @@ def source_files(*, worktree=False):
     ignored = set(git("ls-files", "--cached", "--ignored", "--exclude-standard", "-z").decode().split("\0"))
     files = []
     for name in sorted(set(filter(None, paths))):
-        if name in deleted or name.endswith((".orig", ".rej", ".patch")):
+        if (name in deleted or name in ASSISTANT_HANDOFF_TRANSLATIONS or
+                name.endswith((".orig", ".rej", ".patch"))):
             continue
         if not approved(name):
             if name.split("/")[0] in SUFFIXES:

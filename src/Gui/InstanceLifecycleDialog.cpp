@@ -282,6 +282,11 @@ InstanceLifecycleDialog::InstanceLifecycleDialog(QDir directory, std::optional<Q
   updateActions();
 }
 
+void InstanceLifecycleDialog::showSnapshots() {
+  if (!busy && tabs->isTabEnabled(1))
+    tabs->setCurrentIndex(1);
+}
+
 template <class Work, class Done>
 void InstanceLifecycleDialog::run(const QString &message, Work work, Done done) {
   if (busy)

@@ -1,4 +1,5 @@
 #include "Gui/ServerDialog.hpp"
+#include "LauncherSpacing_p.hpp"
 #include "AppContext/ServerStatus.hpp"
 #include <QApplication>
 #include <QClipboard>
@@ -15,7 +16,7 @@ ServerDialog::ServerDialog(const QDir &config, QWidget *parent)
     : QWidget(parent), bookmarks(config) {
     setObjectName("serverPage");
     auto *layout = new QVBoxLayout(this);
-    layout->setContentsMargins(12, 10, 12, 10);
+    layout->setContentsMargins(LauncherSpacing::card);
     hint = new QLabel(this);
     hint->setTextFormat(Qt::PlainText);
     hint->setWordWrap(true);

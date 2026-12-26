@@ -19,6 +19,7 @@ public:
   QString publishedInstance() const { return published; }
   QString completionMessage() const { return completion; }
   void reject() override;
+  void showSnapshots();
 
 private:
   using Preview = zml::lifecycle::RestorePreview;

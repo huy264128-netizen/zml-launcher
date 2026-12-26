@@ -1,8 +1,11 @@
 #include "Gui/SettingsPage.hpp"
+#include "Gui/LauncherStyle.hpp"
 #include "Gui/MainWindow.hpp"
 #include "Gui/TabManager.hpp"
 #include "Gui/TopBar.hpp"
 #include <QAccessible>
+#include <QComboBox>
+#include <QDialogButtonBox>
 #include <QScopeGuard>
 #include <QSignalSpy>
 #include <QTest>
@@ -123,6 +126,20 @@ void preview(QWidget &window, const QString &name) {
   if (qEnvironmentVariableIsSet("ZML_SETTINGS_PREVIEW"))
     QVERIFY(window.grab().save(name + ".png"));
 }
+
+QDialog *closePrompt(QWidget &window) {
+  for (auto *prompt : window.findChildren<QDialog *>("settingsClosePrompt"))
+    if (prompt->isVisible())
+      return prompt;
+  return nullptr;
+}
+
+QString promptText(QDialog *prompt) {
+  QStringList lines;
+  for (auto *label : prompt->findChildren<QLabel *>())
+    lines << label->text();
+  return lines.join('\n');
+}
 } // namespace
 
 class SettingsPageTest final : public QObject {
@@ -131,8 +148,11 @@ private slots:
   void registrationAndLifetime();
   void selectionAndRefresh();
   void explicitSaveAndCancel();
+  void saveOnExit();
+  void multiplePendingPages();
   void managedStateAndFactoryFailure();
   void hostNavigationAndClose();
+  void comboPopupRows();
   void layoutAndPalette();
 };
 
@@ -271,9 +291,18 @@ void SettingsPageTest::explicitSaveAndCancel() {
   QCOMPARE(page.pendingPageKeys(), QStringList({"general", "alerts"}));
   QVERIFY(!page.close());
   QCOMPARE(page.currentPageKey(), "alerts");
+  auto *busy = closePrompt(page);
+  QVERIFY(busy && promptText(busy).contains("通知与提醒"));
+  preview(*busy, "close-busy");
+  QVERIFY(promptText(busy).contains("等待"));
+  QVERIFY(promptText(busy).contains("常规"));
   pages.toggle->setState({.writable = true});
+  QVERIFY(!closePrompt(page));
   QVERIFY(!page.close());
   QCOMPARE(page.currentPageKey(), "general");
+  QVERIFY(closePrompt(page));
+  QTest::keyClick(closePrompt(page), Qt::Key_Escape);
+  QVERIFY(!closePrompt(page));
   QVERIFY(page.selectPage("general"));
   page.refreshCurrentPage();
   QCOMPARE(draft.field->text(), "First");
@@ -308,6 +337,8 @@ void SettingsPageTest::explicitSaveAndCancel() {
   QCOMPARE(draft.discards, 1);
   QVERIFY(!page.close());
   QVERIFY(page.isVisible());
+  QVERIFY(closePrompt(page));
+  closePrompt(page)->reject();
   QVERIFY(page.selectPage("alerts"));
   draft.finish(false);
   QVERIFY(!status->text().contains("保存失败"));
@@ -325,6 +356,100 @@ void SettingsPageTest::explicitSaveAndCancel() {
   QVERIFY(!status->text().contains("未保存"));
   QVERIFY(!status->text().contains("关闭"));
   QVERIFY(page.close());
+}
+
+void SettingsPageTest::saveOnExit() {
+  Pages pages;
+  SettingsPage page;
+  QVERIFY(pages.addTo(page));
+  page.show();
+  auto &draft = *pages.draft;
+  draft.field->clear();
+  QVERIFY(!page.close());
+  auto *prompt = closePrompt(page);
+  QVERIFY(prompt && promptText(prompt).contains("检查输入"));
+  auto *buttons = prompt->findChild<QDialogButtonBox *>();
+  QVERIFY(buttons && !buttons->button(QDialogButtonBox::Save)->isEnabled());
+  QVERIFY(buttons->button(QDialogButtonBox::Discard)->isEnabled());
+  QVERIFY(buttons->button(QDialogButtonBox::Cancel)->isDefault());
+  QTest::keyClick(prompt, Qt::Key_Return);
+  QVERIFY(!closePrompt(page));
+  QCOMPARE(draft.discards, 0);
+  QCOMPARE(draft.attempts, 0);
+
+  draft.field->setText("private-draft");
+  QVERIFY(!page.close());
+  prompt = closePrompt(page);
+  QVERIFY(prompt && !promptText(prompt).contains(draft.field->text()));
+  buttons = prompt->findChild<QDialogButtonBox *>();
+  auto *save = buttons->button(QDialogButtonBox::Save);
+  QCOMPARE(save->text(), "保存并退出");
+  save->click();
+  QCOMPARE(draft.attempts, 1);
+  QVERIFY(promptText(prompt).contains("正在保存"));
+  preview(*prompt, "close-saving");
+  QVERIFY(!save->isVisible() &&
+          !buttons->button(QDialogButtonBox::Discard)->isVisible());
+  QVERIFY(!page.close());
+  QCOMPARE(closePrompt(page), prompt);
+  QTest::keyClick(prompt, Qt::Key_Escape);
+  draft.finish(true);
+  QCoreApplication::processEvents();
+  QVERIFY(page.isVisible() && !closePrompt(page));
+
+  draft.field->setText("retry");
+  QVERIFY(!page.close());
+  prompt = closePrompt(page);
+  QVERIFY(prompt);
+  save =
+      prompt->findChild<QDialogButtonBox *>()->button(QDialogButtonBox::Save);
+  save->click();
+  draft.finish(false);
+  QVERIFY(page.isVisible() && promptText(prompt).contains("保存失败"));
+  preview(*prompt, "close-failed");
+  QCOMPARE(draft.field->text(), "retry");
+  QVERIFY(save->isVisible() && save->isEnabled());
+  save->click();
+  QCOMPARE(draft.attempts, 3);
+  draft.finish(true);
+  QTRY_VERIFY(!page.isVisible());
+  QCOMPARE(draft.saved, "retry");
+}
+
+void SettingsPageTest::multiplePendingPages() {
+  Pages pages;
+  SettingsPage page;
+  QVERIFY(pages.addTo(page));
+  SettingsSection *managed = nullptr;
+  QVERIFY(page.registerPage({"service", "服务", {}, 30, [&](QWidget *parent) {
+                               return managed = new SettingsSection(
+                                          Mode::Managed, parent);
+                             }}));
+  page.show();
+  pages.draft->field->setText("changed");
+  QVERIFY(page.selectPage("service"));
+  managed->setState({.writable = true, .dirty = true});
+  QSignalSpy apply(managed, &SettingsSection::applyRequested);
+  QSignalSpy discard(managed, &SettingsSection::discardRequested);
+  QVERIFY(page.selectPage("general"));
+  QVERIFY(!page.close());
+  auto *prompt = closePrompt(page);
+  QVERIFY(prompt && promptText(prompt).contains("服务"));
+  auto *buttons = prompt->findChild<QDialogButtonBox *>();
+  QCOMPARE(buttons->button(QDialogButtonBox::Discard)->text(), "放弃本页更改");
+  buttons->button(QDialogButtonBox::Discard)->click();
+  QCOMPARE(pages.draft->discards, 1);
+  QTRY_COMPARE(page.currentPageKey(), "service");
+  prompt = closePrompt(page);
+  QVERIFY(prompt && promptText(prompt).contains("服务"));
+  preview(*prompt, "close-managed");
+  buttons = prompt->findChild<QDialogButtonBox *>();
+  QVERIFY(!buttons->button(QDialogButtonBox::Save)->isVisible());
+  QVERIFY(!buttons->button(QDialogButtonBox::Discard)->isVisible());
+  buttons->button(QDialogButtonBox::Cancel)->click();
+  QVERIFY(page.isVisible() && managed->state().dirty);
+  QCOMPARE(apply.count(), 0);
+  QCOMPARE(discard.count(), 0);
 }
 
 void SettingsPageTest::managedStateAndFactoryFailure() {
@@ -433,11 +558,19 @@ void SettingsPageTest::hostNavigationAndClose() {
   QCOMPARE(pages.draft->discards, 0);
   QVERIFY(
       settings->findChild<QLabel *>("settingsStatus")->text().contains("关闭"));
-  QTest::mouseClick(settings->findChild<QPushButton *>("settingsDiscard"),
-                    Qt::LeftButton);
-  QCOMPARE(pages.draft->discards, 1);
+  auto *prompt = closePrompt(host);
+  QVERIFY(prompt && prompt->isModal());
+  QVERIFY(promptText(prompt).contains("常规") &&
+          promptText(prompt).contains("未保存"));
   QVERIFY(!host.close());
-  QCOMPARE(other.attempts, 1);
+  QCOMPARE(blocked.count(), 1);
+  QCOMPARE(closePrompt(host), prompt);
+  preview(*prompt, "close-prompt");
+  auto *buttons = prompt->findChild<QDialogButtonBox *>();
+  QTest::mouseClick(buttons->button(QDialogButtonBox::Discard), Qt::LeftButton);
+  QCOMPARE(pages.draft->discards, 1);
+  QTRY_COMPARE(other.attempts, 1);
+  QVERIFY(host.isVisible() && !closePrompt(host));
   host.removeEventFilter(&other);
   QTest::mouseClick(minimize, Qt::LeftButton);
   QTRY_VERIFY(host.isMinimized());
@@ -445,6 +578,48 @@ void SettingsPageTest::hostNavigationAndClose() {
   QTRY_VERIFY(!host.isMinimized());
   QTest::mouseClick(close, Qt::LeftButton);
   QVERIFY(!host.isVisible());
+}
+
+void SettingsPageTest::comboPopupRows() {
+  TabManager tabs;
+  auto *page = new QWidget;
+  auto *layout = new QVBoxLayout(page);
+  auto *combo = new QComboBox(page);
+  combo->addItems({"跟随系统", "简体中文", "English"});
+  layout->addWidget(combo);
+  layout->addStretch();
+  tabs.createTab("设置", page);
+  MainWindow host(tabs);
+  host.show();
+  QVERIFY(QTest::qWaitForWindowExposed(&host));
+  for (bool editable : {false, true}) {
+    combo->setEditable(editable);
+    // 把第二个下拉框放在窗口底部，覆盖弹窗向上展开的情况。
+    layout->setDirection(editable ? QBoxLayout::BottomToTop : QBoxLayout::TopToBottom);
+    layout->activate();
+    combo->showPopup();
+    auto *view = combo->view();
+    QTRY_VERIFY(view->isVisible());
+    const QRect field(combo->mapToGlobal(QPoint()), combo->size());
+    const auto popup = view->window()->geometry();
+    const int gap = popup.top() > field.bottom() ? popup.top() - field.bottom() - 1
+                                                : field.top() - popup.bottom() - 1;
+    QCOMPARE(gap, 6);
+    for (int i = 0; i < combo->count(); ++i) {
+      const auto rect = view->visualRect(combo->model()->index(i, 0));
+      QVERIFY(rect.height() >= view->fontMetrics().height());
+      QVERIFY(rect.top() >= 0 && rect.bottom() < view->viewport()->height());
+    }
+    // 在文字右侧取样，确认选中背景上下都有留白。
+    const auto row = view->visualRect(view->currentIndex());
+    const auto image = view->viewport()->grab().toImage();
+    const auto colorAt = [&](int y) {
+      return image.pixelColor(QPoint(row.right() - 16, y) * image.devicePixelRatio());
+    };
+    QCOMPARE(colorAt(row.top() + 1), colorAt(row.bottom() - 1));
+    QVERIFY(colorAt(row.top() + 1) != colorAt(row.center().y()));
+    combo->hidePopup();
+  }
 }
 
 void SettingsPageTest::layoutAndPalette() {
@@ -515,8 +690,13 @@ void SettingsPageTest::layoutAndPalette() {
   auto *button = settings->findChild<QPushButton *>("settingsApply");
   QVERIFY(button->isVisible() &&
           host.rect().contains(button->mapTo(&host, button->rect().center())));
+  // 等窄窗布局生效后再比较，显示未保存状态不应挤动表单。
+  QCoreApplication::processEvents();
+  const auto formTop = stack->mapTo(settings, QPoint{}).y();
   pages.draft->field->setText("Demo");
   QCoreApplication::processEvents();
+  QVERIFY(settings->findChild<QLabel *>("settingsStatus")->isVisible());
+  QCOMPARE(stack->mapTo(settings, QPoint{}).y(), formTop);
   preview(host, "narrow");
   QPalette dark = initial;
   dark.setColor(QPalette::Window, QColor("#25272b"));
@@ -561,6 +741,7 @@ int main(int argc, char **argv) {
     qputenv(var, home.path().toUtf8());
   QStandardPaths::setTestModeEnabled(true);
   QApplication app(argc, argv);
+  QApplication::setStyle(new LauncherStyle);
   app.setQuitOnLastWindowClosed(false);
   SettingsPageTest test;
   return QTest::qExec(&test, argc, argv);

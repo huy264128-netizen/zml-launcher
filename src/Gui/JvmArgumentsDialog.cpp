@@ -1,4 +1,5 @@
 #include "Gui/JvmArgumentsDialog.hpp"
+#include "LauncherSpacing_p.hpp"
 #include "JvmArgManager/JvmArgParser.hpp"
 #include <QComboBox>
 #include <QDialogButtonBox>
@@ -40,7 +41,7 @@ JvmArgumentsDialog::JvmArgumentsDialog(const Instance &source, QWidget *parent)
     setWindowTitle(tr("Java 内存和 JVM 参数 · %1").arg(source.name()));
     resize(640, 510);
     auto *layout = new QVBoxLayout(this);
-    layout->setContentsMargins(20, 18, 20, 18);
+    layout->setContentsMargins(LauncherSpacing::dialog);
     layout->setSpacing(10);
     auto *form = new QFormLayout;
     const auto heapBox = [this](const QString &name) {

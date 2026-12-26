@@ -2,6 +2,7 @@
 
 #include "ModLibrary/InstanceMods.hpp"
 #include "ModLibrary/ModLibrary.hpp"
+#include <functional>
 
 // 数据包必须指定已存在的存档。安装地图时 world 为新存档名称，可留空沿用 ZIP
 // 名。
@@ -35,8 +36,11 @@ struct ResourceInstall {
 // 实例快照上的同步操作。目录扫描、内容校验、移动和归档解压放在工作线程。
 class InstanceResources {
 public:
-  InstanceResources(QDir instance, ModLibrary library)
-      : game(std::move(instance)), library(std::move(library)) {}
+  // 在持锁的工作线程复核已批准的目标。下载后和正式发布前重复调用。
+  using WriteGuard = std::function<bool(const InstanceModLock::Ptr &)>;
+  InstanceResources(QDir instance, ModLibrary library, WriteGuard guard = {})
+      : game(std::move(instance)), library(std::move(library)),
+        guard(std::move(guard)) {}
 
   static QString label(ResourceKind kind);
   static QStringList worlds(const QDir &game);
@@ -62,4 +66,5 @@ public:
 private:
   QDir game;
   ModLibrary library;
+  WriteGuard guard;
 };

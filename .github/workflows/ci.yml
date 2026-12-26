@@ -96,7 +96,7 @@ jobs:
         run: |
           chown -R zmlci:zmlci build
           runuser -u zmlci -- env -i PATH=/usr/bin:/bin HOME=/home/zmlci \
-            USE_CCACHE="$USE_CCACHE" bash scripts/ci/build.sh "$TARGET" "$ZML_VERSION" "$TEST_GROUP" \
+            USE_CCACHE="$USE_CCACHE" ZML_SOURCE_COMMIT="$GITHUB_SHA" bash scripts/ci/build.sh "$TARGET" "$ZML_VERSION" "$TEST_GROUP" \
             2>&1 | tee build/logs/build.log
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
@@ -283,8 +283,8 @@ jobs:
         shell: bash
         run: |
           cp LICENSE release/
-          mv zml-source.tar.gz "release/zml-source-v$ZML_VERSION.tar.gz"
-          python3 -B scripts/ci/packages.py seal "$ZML_VERSION" --commit "$GITHUB_SHA"
+          # Source is a build input, not a release asset.
+          python3 -B scripts/ci/packages.py seal "$ZML_VERSION" --commit "$GITHUB_SHA" --source-archive zml-source.tar.gz
           (cd release && sha256sum --check SHA256SUMS)
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         id: bundle

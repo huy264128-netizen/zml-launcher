@@ -1,9 +1,12 @@
 #include "Gui/ResourceDownloadPage.hpp"
-#include "GameInstance/LoaderDisplayName.hpp"
+#include "LauncherSpacing_p.hpp"
+#include "../Download/InstanceTaskObserver_p.hpp"
 #include "AppContext/AppContext.hpp"
 #include "Download/MirrorSources.hpp"
+#include "GameInstance/LoaderDisplayName.hpp"
 #include "Gui/ModDependencyView.hpp"
 #include "IO/LimitedHttp.hpp"
+#include "ModLibrary/ModProbe.hpp"
 #include "ModLibrary/ResourceInstaller.hpp"
 #include "ResourceItemStyle_p.hpp"
 #include <QAbstractItemView>
@@ -185,7 +188,7 @@ public:
                  const QModelIndex &index) const override {
     Q_UNUSED(index);
     const QFontMetrics titleFm(option.font);
-    const int height = std::max(68, titleFm.height() * 3 + 22);
+    const int height = std::max(72, titleFm.height() * 3 + 26);
     return {240, height};
   }
 
@@ -210,7 +213,7 @@ public:
     const QColor mutedCol = mixColor(baseCol, textCol, dark ? 0.66 : 0.60);
     const QColor dividerCol = mixColor(baseCol, textCol, dark ? 0.11 : 0.08);
 
-    const QRect content = opt.rect.adjusted(10, 8, -10, -8);
+    const QRect content = opt.rect.adjusted(14, 10, -14, -10);
     using ResourceItemStyle::iconSize;
     const QRect iconRect(content.left(),
                          content.top() + (content.height() - iconSize) / 2,
@@ -259,8 +262,8 @@ public:
 
     if (!(opt.state & (QStyle::State_Selected | QStyle::State_MouseOver))) {
       painter->setPen(dividerCol);
-      painter->drawLine(opt.rect.left() + 64, opt.rect.bottom(),
-                        opt.rect.right() - 10, opt.rect.bottom());
+      painter->drawLine(textLeft, opt.rect.bottom(), content.right(),
+                        opt.rect.bottom());
     }
     painter->restore();
   }
@@ -274,7 +277,7 @@ public:
                  const QModelIndex &index) const override {
     Q_UNUSED(index);
     const QFontMetrics fm(option.font);
-    const int height = std::max(74, fm.height() * 3 + 28);
+    const int height = std::max(80, fm.height() * 3 + 34);
     return {320, height};
   }
 
@@ -299,7 +302,7 @@ public:
     const QColor subtleCol = mixColor(baseCol, textCol, dark ? 0.52 : 0.48);
     const QColor dividerCol = mixColor(baseCol, textCol, dark ? 0.11 : 0.08);
 
-    const QRect content = opt.rect.adjusted(12, 8, -12, -8);
+    const QRect content = opt.rect.adjusted(16, 10, -16, -10);
 
     QFont titleFont = opt.font;
     titleFont.setWeight(QFont::DemiBold);
@@ -322,9 +325,9 @@ public:
     const auto channel = static_cast<ModRelease::Channel>(
         index.data(ReleaseChannelRole).toInt());
     const QString channelText = releaseChannel(channel);
-    const int badgePadX = 7;
+    const int badgePadX = 9;
     const int badgeW = badgeFm.horizontalAdvance(channelText) + badgePadX * 2;
-    const int badgeH = std::max(18, badgeFm.height() + 2);
+    const int badgeH = std::max(20, badgeFm.height() + 4);
     const int row1H = std::max(titleFm.height(), badgeH);
 
     const int maxVersionW =
@@ -385,7 +388,7 @@ public:
     const QString warning = index.data(ReleaseWarningRole).toString();
     int warningW = 0;
     if (!warning.isEmpty()) {
-      warningW = badgeFm.horizontalAdvance(warning) + 14;
+      warningW = badgeFm.horizontalAdvance(warning) + 2 * badgePadX;
       const QRect warnRect(content.right() - warningW + 1, row2Top, warningW,
                            smallFm.height() + 2);
       painter->setPen(Qt::NoPen);
@@ -420,8 +423,8 @@ public:
 
     if (!(opt.state & (QStyle::State_Selected | QStyle::State_MouseOver))) {
       painter->setPen(dividerCol);
-      painter->drawLine(opt.rect.left() + 12, opt.rect.bottom(),
-                        opt.rect.right() - 12, opt.rect.bottom());
+      painter->drawLine(content.left(), opt.rect.bottom(), content.right(),
+                        opt.rect.bottom());
     }
     painter->restore();
   }
@@ -433,7 +436,9 @@ ResourceDownloadPage::ResourceDownloadPage(
     std::function<void(DownloadTaskPtr)> taskAdded, QWidget *parent)
     : QWidget(parent), context(context), downloads(downloads),
       taskAdded(std::move(taskAdded)), controls(new QWidget(this)),
-      status(new QLabel(this)), instancePicker(new QComboBox),
+      status(new QLabel(this)), instanceRow(new QWidget(controls)),
+      packFilters(new QWidget(controls)), packMinecraft(new QLineEdit),
+      packLoader(new QComboBox), instancePicker(new QComboBox),
       instanceSummary(new QLabel(controls)), sourcePicker(new QComboBox),
       kindPicker(new QComboBox), worldPicker(new QComboBox),
       filePickerRow(new QWidget(controls)), filePicker(new QComboBox),
@@ -451,6 +456,7 @@ ResourceDownloadPage::ResourceDownloadPage(
       installButton(new QPushButton(tr("安装到所选实例"))),
       confirmModDependencies(new QCheckBox(tr("安装前确认模组依赖"))) {
   auto *layout = new QVBoxLayout(this);
+  layout->setContentsMargins(LauncherSpacing::page);
   layout->addWidget(controls, 1);
   layout->addWidget(status);
   status->setObjectName("resourceStatus");
@@ -501,9 +507,11 @@ ResourceDownloadPage::ResourceDownloadPage(
   details->setVisible(false);
 
   auto *body = new QVBoxLayout(controls);
+  body->setContentsMargins(0, 0, 0, 0);
   body->setSpacing(10);
 
-  auto *targetRow = new QHBoxLayout;
+  auto *targetRow = new QHBoxLayout(instanceRow);
+  targetRow->setContentsMargins(0, 0, 0, 0);
   auto *instanceLabel = new QLabel(tr("目标实例"), controls);
   instanceLabel->setBuddy(instancePicker);
   instancePicker->setObjectName("resourceInstancePicker");
@@ -519,7 +527,25 @@ ResourceDownloadPage::ResourceDownloadPage(
   targetRow->addWidget(worldLabel);
   targetRow->addWidget(worldPicker, 1);
   targetRow->addWidget(refreshInstancesButton);
-  body->addLayout(targetRow);
+  body->addWidget(instanceRow);
+
+  auto *packRow = new QHBoxLayout(packFilters);
+  packRow->setContentsMargins(0, 0, 0, 0);
+  auto *versionLabel = new QLabel(tr("游戏版本"));
+  versionLabel->setBuddy(packMinecraft);
+  packMinecraft->setObjectName("modpackMinecraftVersion");
+  packMinecraft->setPlaceholderText(tr("不限，例如 1.21.1"));
+  packMinecraft->setClearButtonEnabled(true);
+  packMinecraft->setMaxLength(128);
+  packLoader->setObjectName("modpackLoader");
+  packLoader->setAccessibleName(tr("整合包加载器"));
+  packLoader->addItem(tr("全部加载器"), QString{});
+  for (const auto *id : {"fabric", "forge", "neoforge", "quilt"})
+    packLoader->addItem(loaderDisplayName(id), id);
+  packRow->addWidget(versionLabel);
+  packRow->addWidget(packMinecraft, 1);
+  packRow->addWidget(packLoader);
+  body->addWidget(packFilters);
 
   instanceSummary->setTextFormat(Qt::PlainText);
   instanceSummary->setWordWrap(true);
@@ -537,7 +563,7 @@ ResourceDownloadPage::ResourceDownloadPage(
   kindPicker->setAccessibleName(tr("资源类型"));
   for (auto type : {ResourceKind::Mod, ResourceKind::ResourcePack,
                     ResourceKind::ShaderPack, ResourceKind::DataPack,
-                    ResourceKind::World})
+                    ResourceKind::World, ResourceKind::Modpack})
     kindPicker->addItem(InstanceResources::label(type), int(type));
   auto *settings = new QPushButton(tr("镜像源"), controls);
   settings->setObjectName("openMirrorSettings");
@@ -579,7 +605,7 @@ ResourceDownloadPage::ResourceDownloadPage(
   right->setSpacing(8);
 
   auto *cardLayout = new QHBoxLayout(projectCard);
-  cardLayout->setContentsMargins(12, 10, 12, 10);
+  cardLayout->setContentsMargins(LauncherSpacing::card);
   cardLayout->setSpacing(12);
   projectIcon->setFixedSize(48, 48);
   projectIcon->setScaledContents(true);
@@ -675,6 +701,11 @@ ResourceDownloadPage::ResourceDownloadPage(
           &ResourceDownloadPage::resetQuery);
   connect(sourcePicker, &QComboBox::currentIndexChanged, this,
           &ResourceDownloadPage::resetQuery);
+  connect(packMinecraft, &QLineEdit::textChanged, this,
+          &ResourceDownloadPage::resetQuery);
+  connect(packMinecraft, &QLineEdit::returnPressed, this, [this] { search(false); });
+  connect(packLoader, &QComboBox::currentIndexChanged, this,
+          &ResourceDownloadPage::resetQuery);
   connect(worldPicker, &QComboBox::currentIndexChanged, this, [this] {
     updateInstanceInfo();
     installButton->setEnabled(canInstall());
@@ -728,6 +759,12 @@ int ResourceDownloadPage::selectedReleaseIndex() const {
 
 bool ResourceDownloadPage::isReleaseCompatible(
     const ModRelease &release) const {
+  if (kind() == ResourceKind::Modpack) {
+    const auto &filter = currentSearch.filter;
+    return (filter.minecraftVersion.isEmpty() ||
+            release.minecraftVersions.contains(filter.minecraftVersion)) &&
+           (filter.loader.isEmpty() || release.loaders.contains(filter.loader));
+  }
   const auto *target = selectedInstance();
   if (!target)
     return false;
@@ -744,6 +781,14 @@ bool ResourceDownloadPage::isReleaseCompatible(
     return false;
   }
   return true;
+}
+
+bool ResourceDownloadPage::isDownloadable(const ModFile &file) const {
+  if (kind() == ResourceKind::Modpack)
+    return isModpackArchive(file, sourcePicker->currentData().toString());
+  const bool mod = kind() == ResourceKind::Mod;
+  return file.fileName.endsWith(mod ? ".jar" : ".zip", Qt::CaseInsensitive) &&
+         !file.urls.isEmpty() && !file.hashes.isEmpty() && (mod || file.size > 0);
 }
 
 ResourceKind ResourceDownloadPage::kind() const {
@@ -874,17 +919,13 @@ void ResourceDownloadPage::rebuildVersionList(int preferredReleaseIndex) {
     const ModFile *primaryFile = nullptr;
     int downloadableCount = 0;
     for (const auto &file : release.files) {
-      const bool okExt = kind() == ResourceKind::Mod
-                             ? file.fileName.endsWith(".jar", Qt::CaseInsensitive)
-                             : file.fileName.endsWith(".zip", Qt::CaseInsensitive);
-      const bool okDownload =
-          okExt && !file.urls.isEmpty() && !file.hashes.isEmpty() &&
-          (kind() == ResourceKind::Mod || file.size > 0);
-      if (okDownload)
+      if (isDownloadable(file)) {
+        if (!downloadableCount || file.primary)
+          primaryFile = &file;
         ++downloadableCount;
-      if (!primaryFile || (file.primary && okDownload) ||
-          (!primaryFile->primary && file.primary))
+      } else if (!downloadableCount && (!primaryFile || file.primary)) {
         primaryFile = &file;
+      }
     }
 
     QStringList dateSizeParts;
@@ -943,7 +984,8 @@ void ResourceDownloadPage::rebuildVersionList(int preferredReleaseIndex) {
 
     QString warning;
     if (!isReleaseCompatible(release))
-      warning = tr("不兼容当前实例");
+      warning = kind() == ResourceKind::Modpack ? tr("不符合筛选条件")
+                                               : tr("不兼容当前实例");
     else if (downloadableCount == 0)
       warning = tr("无法自动安装");
     item->setData(ReleaseWarningRole, warning);
@@ -1048,6 +1090,10 @@ void ResourceDownloadPage::resetQuery() {
   status->clear();
   const auto selected = kind();
   const bool isMod = selected == ResourceKind::Mod;
+  const bool isPack = selected == ResourceKind::Modpack;
+  instanceRow->setVisible(!isPack);
+  packFilters->setVisible(isPack);
+  installButton->setText(isPack ? tr("下载并导入整合包…") : tr("安装到所选实例"));
   const bool isWorld = selected == ResourceKind::World;
   if (isWorld) {
     QSignalBlocker blocker(sourcePicker);
@@ -1085,45 +1131,43 @@ void ResourceDownloadPage::reloadWorlds() {
 }
 
 bool ResourceDownloadPage::canInstall() const {
-  const auto *target = selectedInstance();
   const int row = selectedReleaseIndex();
-  if (!target || row < 0 || row >= releaseResults.size() ||
+  if (row < 0 || row >= releaseResults.size() ||
       projects->currentRow() < 0 ||
       projects->currentRow() >= projectResults.size())
     return false;
   const auto &release = releaseResults.at(row);
-  if (!target->filter.minecraftVersion.isEmpty() &&
-      !release.minecraftVersions.contains(target->filter.minecraftVersion))
+  if (!isReleaseCompatible(release))
     return false;
   if (sourcePicker->currentData() == "curseforge" &&
       !CurseForgeSource::available())
     return false;
   if (kind() == ResourceKind::Mod)
-    return !target->filter.loader.isEmpty() &&
-           release.loaders.contains(target->filter.loader) &&
-           std::ranges::any_of(release.files, [](const ModFile &file) {
-             return file.fileName.endsWith(".jar", Qt::CaseInsensitive) &&
-                    !file.urls.isEmpty() && !file.hashes.isEmpty();
-           });
-  if (kind() == ResourceKind::DataPack &&
-      (worldPicker->currentIndex() < 0 ||
-       (sourcePicker->currentData() == "modrinth" &&
-        !release.loaders.contains("datapack"))))
+    return std::ranges::any_of(release.files, [this](const ModFile &file) {
+      return isDownloadable(file);
+    });
+  if (kind() == ResourceKind::DataPack && worldPicker->currentIndex() < 0)
     return false;
   return filePicker->currentIndex() >= 0;
 }
 
 void ResourceDownloadPage::installArchive() {
-  const auto *target = selectedInstance();
-  const int releaseIndex = selectedReleaseIndex();
-  if (!target || releaseIndex < 0 || !canInstall())
+  if (!canInstall())
     return;
-  const auto &release = releaseResults.at(releaseIndex);
+  const auto &release = releaseResults.at(selectedReleaseIndex());
   const auto file = release.files.at(filePicker->currentData().toInt());
   auto ref = projectResults.at(projects->currentRow()).ref;
   ref.releaseId = release.releaseId;
+  if (kind() == ResourceKind::Modpack) {
+    checkArchive(ref, file, [this, sourceId = ref.sourceId](ModFile archive) {
+      status->clear();
+      setBusy(false);
+      emit modpackImportRequested(sourceId, archive);
+    });
+    return;
+  }
+  const auto *target = selectedInstance();
   const auto game = target->gameDir;
-  const auto minecraft = target->filter.minecraftVersion;
   InstanceResources resources(game, target->root.modLibrary());
   ResourceTarget destination{kind(), {}};
   if (kind() == ResourceKind::DataPack)
@@ -1139,14 +1183,14 @@ void ResourceDownloadPage::installArchive() {
     if (!ok || destination.world.isEmpty())
       return;
   }
-  setBusy(true);
-  auto start = [this, resources = std::move(resources), game, destination,
-                ref](ModFile selected) {
+  checkArchive(ref, file, [this, resources = std::move(resources), game,
+                           destination, ref](ModFile selected) {
     status->setText(tr("正在安装%1…")
                         .arg(InstanceResources::label(destination.kind)));
     const QPointer<ResourceDownloadPage> page(this);
     installResource(
-        downloads, resources, destination, ref, std::move(selected), taskAdded,
+        downloads, resources, destination, ref, std::move(selected),
+        zml::downloads::forInstance(downloads, game, taskAdded),
         [page, game](std::expected<ResourceInstall, QString> outcome) {
           if (!page)
             return;
@@ -1158,16 +1202,19 @@ void ResourceDownloadPage::installArchive() {
           if (outcome)
             emit page->resourcesChanged(game.absolutePath());
         });
-  };
+  });
+}
+
+void ResourceDownloadPage::checkArchive(const ModRef &ref, const ModFile &file,
+                                        std::function<void(ModFile)> start) {
+  setBusy(true);
   if (ref.sourceId != "curseforge")
     return start(file);
 
   // 搜索后作者可能关闭分发。命中本地库前也要重新核对精确发布，只使用最新直链。
   status->setText(tr("正在检查 CurseForge 文件和下载权限…"));
   (void)curseForge.getModInfo({ref, {}, {}}).then(
-      this,
-      [this, start = std::move(start), minecraft, file,
-       type = destination.kind](std::expected<ModInfo, ModSourceError> info) {
+      this, [this, file, start = std::move(start)](std::expected<ModInfo, ModSourceError> info) {
         if (!info) {
           status->setText(info.error().message);
           setBusy(false);
@@ -1175,10 +1222,9 @@ void ResourceDownloadPage::installArchive() {
         }
         const auto release = info->releases.value(0);
         const auto current = release.files.value(0);
-        if (info->project.kind != type || current.urls.isEmpty() ||
-            (!minecraft.isEmpty() &&
-             !release.minecraftVersions.contains(minecraft)) ||
-            current.fileName != file.fileName || current.size != file.size ||
+        if (info->project.kind != kind() || !isDownloadable(current) ||
+            !isReleaseCompatible(release) || current.fileName != file.fileName ||
+            current.size != file.size ||
             current.hashes.value("sha1") != file.hashes.value("sha1")) {
           status->setText(
               tr("此版本的文件或下载权限已变更。请重新搜索并核对后再安装。"));
@@ -1267,7 +1313,8 @@ void ResourceDownloadPage::reloadInstances() {
       !current ||
       current->filter.minecraftVersion != previousFilter.minecraftVersion ||
       current->filter.loader != previousFilter.loader;
-  if (filterChanged && (!projectResults.isEmpty() || !releaseResults.isEmpty())) {
+  if (kind() != ResourceKind::Modpack && filterChanged &&
+      (!projectResults.isEmpty() || !releaseResults.isEmpty())) {
     projectCursor.clear();
     releaseCursor.clear();
     projectResults.clear();
@@ -1287,6 +1334,10 @@ void ResourceDownloadPage::updateInstanceInfo() {
   const auto *target = selectedInstance();
   instancePicker->setToolTip({});
   instanceSummary->show();
+  if (kind() == ResourceKind::Modpack) {
+    instanceSummary->setText(tr("整合包将导入首页所选的游戏目录。确认后会创建新实例。"));
+    return;
+  }
   if (!target) {
     instanceSummary->setText(
         tr("请先在「首页」新建实例，再回到这里刷新实例列表。"));
@@ -1348,14 +1399,18 @@ void ResourceDownloadPage::search(bool nextPage) {
   if (!source)
     return;
   const auto *target = selectedInstance();
-  if (!target) {
+  const bool pack = kind() == ResourceKind::Modpack;
+  if (!pack && !target) {
     status->setText(tr("请先在「首页」新建实例，再回到这里刷新实例列表。"));
     return;
   }
   if (!nextPage) {
-    currentSearch = {keyword->text().trimmed(), target->filter, {}};
+    currentSearch = {keyword->text().trimmed(),
+                     pack ? ModFilter{packMinecraft->text().trimmed(),
+                                      packLoader->currentData().toString()}
+                          : target->filter, {}};
     currentSearch.filter.kind = kind();
-    if (kind() != ResourceKind::Mod)
+    if (!pack && kind() != ResourceKind::Mod)
       currentSearch.filter.loader.clear();
     projectCursor.clear();
     releaseCursor.clear();
@@ -1462,8 +1517,7 @@ void ResourceDownloadPage::showVersion(int releaseIndex) {
   if (kind() != ResourceKind::Mod) {
     for (int i = 0; i < release.files.size(); ++i) {
       const auto &file = release.files.at(i);
-      if (!file.fileName.endsWith(".zip", Qt::CaseInsensitive) ||
-          file.urls.isEmpty() || file.hashes.isEmpty() || file.size <= 0)
+      if (!isDownloadable(file))
         continue;
       filePicker->addItem(file.fileName, i);
       if (file.primary)
@@ -1479,7 +1533,9 @@ void ResourceDownloadPage::showVersion(int releaseIndex) {
   if (project >= 0 && project < projectResults.size() &&
       projectResults.at(project).projectUrl.isValid())
     lines << projectResults.at(project).projectUrl.toString();
-  if (kind() != ResourceKind::Mod && !filePicker->count())
+  if (kind() == ResourceKind::Modpack && !filePicker->count())
+    lines << tr("此版本没有可供下载并校验的客户端整合包。请查看项目主页。");
+  else if (kind() != ResourceKind::Mod && !filePicker->count())
     lines << tr("此版本没有可供启动器下载并校验的 ZIP 文件。");
   lines << tr("Minecraft：%1").arg(release.minecraftVersions.join(", "))
         << tr("发布渠道：%1").arg(releaseChannel(release.channel))
@@ -1620,7 +1676,9 @@ void ResourceDownloadPage::resolveForInstance(
     InstanceModLock::Ptr reservation, ModInstallChoices choices) {
   setBusy(true);
   status->setText(tr("正在检查必需前置和可选依赖…"));
-  (void)QtConcurrent::run([ref, filter, target, index, instanceMods, choices] {
+  const bool ranges = downloads.supportsMetadataRanges();
+  (void)QtConcurrent::run([ref, filter, target, index, instanceMods, choices,
+                           ranges] {
     if (const auto error = instanceMods.error(); !error.isEmpty()) {
       ModInstallPlan plan;
       plan.unresolved.append(error);
@@ -1642,8 +1700,22 @@ void ResourceDownloadPage::resolveForInstance(
         loop.exec();
       return watcher.result();
     };
+    if (!ranges)
+      return resolveMods(ref, filter, target, index, choices.optional, lookup,
+                         instanceMods, choices.versions);
+    QNetworkAccessManager network;
+    const auto metadata =
+        [&](const ModFile &file) -> std::optional<ModMetadata> {
+      auto probe = probeMod(
+          file, index, [&](const QUrl &url, qint64 first, qint64 last) {
+            return DownloadManager::readRange(network, url, first, last);
+          });
+      if (!probe)
+        return {};
+      return std::move(probe->metadata);
+    };
     return resolveMods(ref, filter, target, index, choices.optional, lookup,
-                       instanceMods, choices.versions);
+                       instanceMods, choices.versions, metadata);
   })
       .then(this, [this, ref, filter, target, library, index, instanceMods,
                    choices, reservation](ModInstallPlan plan) {
@@ -1667,6 +1739,8 @@ void ResourceDownloadPage::resolveForInstance(
           setBusy(false);
           return;
         }
+        if (!plan.unverified.isEmpty())
+          showDetailsMessage(plan.unverified.join('\n'));
         const bool changesDisabled =
             std::ranges::any_of(plan.files, [](const auto &entry) {
               return entry.enable || !entry.disabledAlternative.isEmpty();
@@ -1759,7 +1833,8 @@ void ResourceDownloadPage::runInstall(ModLibrary library, QDir target,
   const QPointer<ResourceDownloadPage> page(this);
   installMods(
       downloads, std::move(library), std::move(target), std::move(files),
-      std::move(removals), std::move(instanceMods), taskAdded,
+      std::move(removals), std::move(instanceMods),
+      zml::downloads::forInstance(downloads, QDir(gameDir), taskAdded),
       [page, gameDir,
        preSkipped = std::move(preSkipped)](ModInstallOutcome outcome) {
         if (!page)

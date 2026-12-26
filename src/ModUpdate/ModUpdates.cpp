@@ -1,5 +1,9 @@
+#include "../ModSource/ModConstraints_p.hpp"
+#include "Download/DownloadManager.hpp"
+#include "ModLibrary/ModProbe.hpp"
 #include "Update_p.hpp"
 #include <QCoreApplication>
+#include <QNetworkAccessManager>
 #include <algorithm>
 
 namespace ModUpdate {
@@ -58,16 +62,60 @@ struct Node {
   QString existing;
 };
 
-// 所选和未选的已安装项目都是固定根。缺失的前置共同选版，跨层新发现的固定
-// 要求使这一轮从根重新展开，避免保留被替换候选的旧依赖边。
+using ModConstraints::Branch;
+
+// 保留项目和手动选中的发布固定，自动升级及新增前置按发布顺序枚举。
+// 每个分支都从根重建平台依赖图，跨层精确约束变化时丢弃上一轮的边。
 class Resolver {
 public:
   Resolver(const Catalog &catalog, const Source &source)
       : catalog(catalog), source(source) {}
 
-  void resolve(Details &plan, const QMap<QString, Node> &roots) {
+  QString projectKey(const QString &id) const {
+    return modProjectKey({source.id, id, {}});
+  }
+
+  void solveBranch(Details &plan, const QMap<QString, Node> &roots,
+                   const QList<const Candidate *> &upgrades,
+                   const QMap<QString, QString> &selection, Branch &branch) {
+    auto active = roots;
+    for (const auto *item : upgrades) {
+      const auto key = item->project.projectId;
+      const auto id = projectKey(key);
+      const auto pin = selection.value(item->fileName);
+      const auto desired = pin.isEmpty() ? branch.choices.value(id) : pin;
+      auto version = item->upgrades.cbegin();
+      if (!desired.isEmpty())
+        version =
+            std::ranges::find(item->upgrades, desired, &ModRelease::releaseId);
+      if (version == item->upgrades.cend()) {
+        plan.errors << QCoreApplication::translate("ModUpdate",
+                                                   "无效的发布选择 · ") +
+                           item->fileName;
+        break;
+      }
+      if (pin.isEmpty())
+        for (auto it = std::next(version); it != item->upgrades.cend(); ++it)
+          if (const auto *file = primary(*it, false))
+            branch.alternatives[id].append({it->releaseId, *file, {}});
+      auto &node = active[key];
+      node.version = *version;
+      node.path = item->title + " @ " + version->releaseId;
+      plan.notes << item->title + " · " + label(item->current) + " → " +
+                        label(*version);
+      dependencyDiff(plan, item->title, item->current, *version);
+      install(plan, key, node, branch);
+    }
+    if (plan.errors.isEmpty())
+      resolve(plan, active, branch);
+  }
+
+  void resolve(Details &plan, const QMap<QString, Node> &roots,
+               Branch &branch) {
+    const auto initial = branch;
     QMap<QString, QString> hints;
     for (int round = 0; round < 32; ++round) {
+      branch = initial;
       QMap<QString, Node> chosen = roots;
       QMap<QString, QString> pins;
       QMap<QString, QString> pinnedBy;
@@ -80,7 +128,9 @@ public:
           return;
         }
         const auto parent = chosen.value(queue.at(i));
+        const auto parentKey = projectKey(queue.at(i));
         if (!parent.version.dependencies) {
+          branch.conflict(parentKey);
           errors << parent.path + QCoreApplication::translate("ModUpdate", " · 来源未提供依赖数据。");
           continue;
         }
@@ -89,19 +139,26 @@ public:
             continue;
           if (dep.kind == Kind::Unknown || !dep.target ||
               dep.target->sourceId != source.id) {
-            errors << parent.path + QCoreApplication::translate("ModUpdate", " · 无法确认依赖 · ") + dependencyLabel(dep);
+            branch.conflict(parentKey);
+            errors << parent.path +
+                          QCoreApplication::translate("ModUpdate",
+                                                      " · 无法确认依赖 · ") +
+                          dependencyLabel(dep);
             continue;
           }
           auto ref = *dep.target;
           if (ref.projectId.isEmpty()) {
             auto exact = get(ref);
             if (!exact) {
+              branch.conflict(parentKey);
               errors << parent.path + " · " + exact.error();
               continue;
             }
             ref.projectId = exact->project.ref.projectId;
           }
           const auto key = ref.projectId;
+          const auto childKey = projectKey(key);
+          branch.parents[childKey].append(parentKey);
           const auto path =
               parent.path + " → " + key +
               (ref.releaseId.isEmpty() ? QString{} : " @ " + ref.releaseId);
@@ -111,6 +168,7 @@ public:
           }
           if (!ref.releaseId.isEmpty()) {
             if (pins.contains(key) && pins.value(key) != ref.releaseId) {
+              branch.conflict(childKey);
               errors << path + QCoreApplication::translate("ModUpdate", " · 与固定要求冲突 · ") + pinnedBy.value(key);
               continue;
             }
@@ -124,8 +182,9 @@ public:
             return;
           }
           ref.releaseId = pins.value(key, hints.value(key));
-          auto node = choose(ref, path);
+          auto node = choose(ref, path, branch);
           if (!node) {
+            branch.conflict(childKey);
             errors << path + " · " + node.error();
             continue;
           }
@@ -139,18 +198,22 @@ public:
       }
       for (auto it = pins.cbegin(); it != pins.cend(); ++it) {
         if (chosen.contains(it.key()) &&
-            chosen.value(it.key()).version.releaseId != it.value())
+            chosen.value(it.key()).version.releaseId != it.value()) {
+          branch.conflict(projectKey(it.key()));
           errors << pinnedBy.value(it.key()) + QCoreApplication::translate("ModUpdate", " · 与所选或保留版本冲突 · ") +
                         chosen.value(it.key()).path +
                         QCoreApplication::translate("ModUpdate", "。请调整勾选或目标版本。");
+        }
       }
       for (const auto &[ref, path] : excludes) {
         const auto other = chosen.constFind(ref.projectId);
         if (other != chosen.cend() &&
             (ref.releaseId.isEmpty() ||
-             ref.releaseId == other->version.releaseId))
+             ref.releaseId == other->version.releaseId)) {
+          branch.conflict(projectKey(ref.projectId));
           errors << QCoreApplication::translate("ModUpdate", "%1 · 与 %2 不兼容。")
                         .arg(path, other->path);
+        }
         if (!untracked.isEmpty()) {
           auto info = get(ref, false);
           if (!info) {
@@ -160,6 +223,7 @@ public:
           for (const auto &candidate : info->releases) {
             const auto file = localMatch(candidate);
             if (!file.isEmpty()) {
+              branch.conflict(projectKey(ref.projectId));
               errors << QCoreApplication::translate("ModUpdate", "%1 · 与本地文件 %2 不兼容。")
                             .arg(path, file);
               break;
@@ -178,7 +242,7 @@ public:
         }
         plan.notes << QCoreApplication::translate("ModUpdate", "新增必需前置 · ") + it->title + " · " +
                           label(it->version) + " · " + it->path;
-        install(plan, it.key(), *it);
+        install(plan, it.key(), *it, branch);
       }
       plan.errors.append(errors);
       return;
@@ -186,24 +250,40 @@ public:
     plan.errors << QCoreApplication::translate("ModUpdate", "依赖约束无法稳定选版，已停止。");
   }
 
-  void install(Details &plan, const QString &key, const Node &node) const {
+  void install(Details &plan, const QString &key, const Node &node,
+               Branch &branch) {
     const auto *file = primary(node.version, false);
     if (!file) {
+      branch.conflict(projectKey(key));
       plan.errors << node.title + QCoreApplication::translate("ModUpdate", " · 缺少可校验的 JAR。");
       return;
     }
     const auto path = "mods/" + file->fileName;
-    if (plan.changes.value(path).after ||
-        (file->fileName != node.existing &&
-         occupied(plan.target.instance.filePath(path)))) {
+    const auto previous = plan.changes.value(path).after;
+    if (previous || (file->fileName != node.existing &&
+                     occupied(plan.target.instance.filePath(path)))) {
+      branch.conflict(projectKey(key));
+      if (previous)
+        branch.conflict(modProjectKey(previous->ref));
       plan.errors << QCoreApplication::translate("ModUpdate", "文件名冲突 · ") + file->fileName;
       return;
     }
-    plan.target.index.rememberRelease({source.id, key, node.version.releaseId}, node.version);
+    releases.insert({key, node.version.releaseId}, node.version);
     plan.changes[path].after = Payload{*file,
                                        {source.id, key, node.version.releaseId},
                                        node.title,
                                        node.version.version};
+  }
+
+  void remember(const Details &plan) const {
+    for (const auto &change : plan.changes) {
+      if (!change.after)
+        continue;
+      const auto &ref = change.after->ref;
+      const auto version = releases.constFind({ref.projectId, ref.releaseId});
+      if (version != releases.cend())
+        plan.target.index.rememberRelease(ref, *version);
+    }
   }
 
   QMap<QString, ModFile> untracked;
@@ -235,50 +315,91 @@ private:
     return {};
   }
 
-  Result<Node> choose(const ModRef &ref, const QString &path) {
+  Result<Node> choose(const ModRef &ref, const QString &path, Branch &branch) {
     auto info = get(ref);
     if (!info)
       return std::unexpected(info.error());
     const ModRelease *best = nullptr;
-    QString match;
+    const auto key = projectKey(ref.projectId);
+    const auto requested =
+        ref.releaseId.isEmpty() ? branch.choices.value(key) : ref.releaseId;
     for (const auto &release : info->releases) {
       if (!compatible(release, catalog.target, false))
         continue;
-      match = localMatch(release);
+      // 未跟踪但已启用的本地 JAR 是固定的，不能为消除冲突另装一份。
+      const auto match = localMatch(release);
       if (!match.isEmpty()) {
-        best = &release;
-        break;
+        branch.alternatives.remove(key);
+        return Node{release, info->project.name, path, match};
       }
-      if (!best && inChannel(release, catalog.channel) &&
-          primary(release, false) && release.publishedAt.isValid())
-        best = &release;
+      const auto *file = primary(release, false);
+      if (!file || !inChannel(release, catalog.channel) ||
+          !release.publishedAt.isValid())
+        continue;
+      if (!best) {
+        if (requested.isEmpty() || requested == release.releaseId)
+          best = &release;
+      } else {
+        branch.alternatives[key].append({release.releaseId, *file, {}});
+      }
     }
     if (!best)
       return std::unexpected(
           QCoreApplication::translate("ModUpdate", "未找到符合版本、加载器和发布渠道的必需前置。"));
-    if (match.isEmpty()) {
-      const auto file = primary(*best, false);
-      for (const auto &record : catalog.records) {
-        if (record.enabled)
-          continue;
-        const auto disabled =
-            instanceModDirectory(catalog.target.instance, false)
-                .filePath(record.fileName);
-        if ((record.sourceId == ref.sourceId &&
-             record.projectId == ref.projectId) ||
-            record.fileName == file->fileName ||
-            (record.fileSize == file->size && fingerprint(disabled, file)))
-          return std::unexpected(
-              QCoreApplication::translate("ModUpdate", "依赖的模组已被禁用，请先确认是否要启用：%1").arg(record.fileName));
-      }
+    const auto file = primary(*best, false);
+    for (const auto &record : catalog.records) {
+      if (record.enabled)
+        continue;
+      const auto disabled = instanceModDirectory(catalog.target.instance, false)
+                                .filePath(record.fileName);
+      if ((record.sourceId == ref.sourceId &&
+           record.projectId == ref.projectId) ||
+          record.fileName == file->fileName ||
+          (record.fileSize == file->size && fingerprint(disabled, file)))
+        return std::unexpected(
+            QCoreApplication::translate(
+                "ModUpdate", "依赖的模组已被禁用，请先确认是否要启用：%1")
+                .arg(record.fileName));
     }
-    return Node{*best, info->project.name, path, match};
+    return Node{*best, info->project.name, path, {}};
   }
 
   const Catalog &catalog;
   const Source &source;
   QMap<QStringList, Result<ModInfo>> cache;
+  QMap<QPair<QString, QString>, ModRelease> releases;
 };
+
+// 将事务中的最终文件交给安装和更新共用的清单校验器。旧文件已从 retained
+// 中剔除。
+void checkManifests(Details &plan, Branch &branch,
+                    const ModConstraints::Metadata &retained,
+                    ModConstraints::Manifests &manifests, bool checkRetained) {
+  QSet<QString> targets;
+  ModInstallPlan constraints;
+  for (auto it = plan.changes.cbegin(); it != plan.changes.cend(); ++it) {
+    const auto path = it.key().toCaseFolded();
+    if (targets.contains(path))
+      plan.errors << QCoreApplication::translate("ModUpdate",
+                                                 "路径仅大小写不同 · ") +
+                         it.key();
+    targets.insert(path);
+    if (it->after) {
+      const auto &payload = *it->after;
+      constraints.files.append(PlannedMod{payload.ref, payload.title,
+                                          payload.file, payload.version});
+    }
+  }
+  if (plan.errors.isEmpty()) {
+    ModConstraints::validate(branch, constraints, retained, manifests,
+                             checkRetained);
+    plan.notes.append(constraints.unverified);
+    plan.errors.append(constraints.unresolved);
+    for (const auto &file : constraints.files)
+      plan.changes["mods/" + file.file.fileName].after->preview = file.preview;
+  }
+}
+
 } // namespace
 
 Catalog checkMods(const Target &target, const Source &source, Channel channel,
@@ -410,6 +531,7 @@ Plan planMods(const Catalog &catalog, const QMap<QString, QString> &selection,
   Resolver resolver(catalog, source);
   QMap<QString, Node> roots;
   QSet<QString> names;
+  QList<const Candidate *> upgrades;
   auto pending = selection;
   for (const auto &item : catalog.projects) {
     const auto name = item.fileName;
@@ -430,19 +552,15 @@ Plan planMods(const Catalog &catalog, const QMap<QString, QString> &selection,
               item.title + " @ " + item.current.releaseId, name};
     if (pending.contains(name)) {
       const auto chosen = pending.take(name);
-      const auto version =
-          std::ranges::find(item.upgrades, chosen, &ModRelease::releaseId);
-      if (version == item.upgrades.cend()) {
+      if (item.upgrades.isEmpty() ||
+          (!chosen.isEmpty() &&
+           std::ranges::find(item.upgrades, chosen, &ModRelease::releaseId) ==
+               item.upgrades.cend())) {
         plan->errors << QCoreApplication::translate("ModUpdate", "无效的发布选择 · ") + name;
         continue;
       }
-      node.version = *version;
-      node.path = item.title + " @ " + chosen;
-      plan->notes << item.title + " · " + label(item.current) + " → " +
-                         label(*version);
-      dependencyDiff(*plan, item.title, item.current, *version);
+      upgrades.append(&item);
       plan->changes[path].before = *old;
-      resolver.install(*plan, key, node);
     } else {
       plan->guards.insert(path, *old);
       if (!compatible(item.current, target, false))
@@ -477,31 +595,94 @@ Plan planMods(const Catalog &catalog, const QMap<QString, QString> &selection,
         release, info->project.name, ref.projectId + " @ " + ref.releaseId, {}};
     roots.insert(ref.projectId, added);
     plan->notes << added.title + QCoreApplication::translate("ModUpdate", " · 安装 ") + label(release);
-    resolver.install(*plan, ref.projectId, added);
+    Branch fixed;
+    resolver.install(*plan, ref.projectId, added, fixed);
   }
   if (!plan->errors.isEmpty())
     return plan;
+  ModConstraints::Metadata retained;
   for (const auto &rec : catalog.records) {
-    if (!rec.enabled || names.contains(rec.fileName))
+    if (!rec.enabled || selection.contains(rec.fileName))
       continue;
-    const auto value =
-        fingerprint(target.instance.filePath("mods/" + rec.fileName));
+    const auto path = "mods/" + rec.fileName;
+    const auto absolute = target.instance.filePath(path);
+    if (auto meta = readModMetadata(absolute))
+      retained.insert(rec.fileName, *meta);
+    if (names.contains(rec.fileName))
+      continue;
+    const auto value = fingerprint(absolute);
     if (!value) {
       plan->errors << value.error();
       continue;
     }
     resolver.untracked.insert(rec.fileName, *value);
+    if (retained.contains(rec.fileName))
+      plan->guards.insert(path, *value);
   }
-  resolver.resolve(*plan, roots);
-  QSet<QString> targets;
-  for (auto it = plan->changes.cbegin(); it != plan->changes.cend(); ++it) {
-    if (targets.contains(it.key().toCaseFolded()))
-      plan->errors << QCoreApplication::translate("ModUpdate", "路径仅大小写不同 · ") + it.key();
-    targets.insert(it.key().toCaseFolded());
+  if (!plan->errors.isEmpty())
+    return plan;
+
+  // 分段请求和清单解析都在当前预览工作线程中运行。只在首次未命中时创建网络对象。
+  std::optional<QNetworkAccessManager> network;
+  RangeLookup ranges;
+  if (source.ranges || target.allowMetadataRanges)
+    ranges = [&](const QUrl &url, qint64 first,
+                 qint64 last) -> std::expected<DownloadRange, QString> {
+      if (cancelled(source.cancelled))
+        return std::unexpected(
+            QCoreApplication::translate("ModUpdate", "已取消依赖检查。"));
+      if (source.ranges)
+        return source.ranges(url, first, last);
+      if (!network)
+        network.emplace();
+      return DownloadManager::readRange(*network, url, first, last);
+    };
+  ModConstraints::Manifests manifests(
+      [&](const ModFile &file, bool allowRemote) -> std::optional<ModMetadata> {
+        if (cancelled(source.cancelled))
+          return {};
+        auto result =
+            probeMod(file, target.hashes, allowRemote ? ranges : RangeLookup{});
+        if (!result)
+          return {};
+        return std::move(result->metadata);
+      });
+
+  ModConstraints::Search search;
+  search.push({});
+  std::shared_ptr<Details> first;
+  while (!search.pending.isEmpty()) {
+    if (cancelled(source.cancelled)) {
+      plan->errors << QCoreApplication::translate("ModUpdate",
+                                                  "已取消依赖检查。");
+      return plan;
+    }
+    auto attempt = std::make_shared<Details>(*plan);
+    Branch branch;
+    branch.choices = search.pending.dequeue();
+    branch.requireMetadata = bool(ranges);
+    resolver.solveBranch(*attempt, roots, upgrades, selection, branch);
+    if (attempt->errors.isEmpty())
+      checkManifests(*attempt, branch, retained, manifests,
+                     selection.isEmpty() && !install);
+    if (cancelled(source.cancelled))
+      attempt->errors << QCoreApplication::translate("ModUpdate",
+                                                     "已取消依赖检查。");
+    if (attempt->errors.isEmpty()) {
+      if (attempt->changes.isEmpty())
+        attempt->notes << QCoreApplication::translate(
+            "ModUpdate", "未发现缺少的必需前置或已声明的冲突。");
+      resolver.remember(*attempt);
+      return attempt;
+    }
+    attempt->errors.removeDuplicates();
+    if (!first)
+      first = attempt;
+    search.expand(branch);
   }
-  plan->errors.removeDuplicates();
-  if (plan->errors.isEmpty() && plan->changes.isEmpty())
-    plan->notes << QCoreApplication::translate("ModUpdate", "未发现缺少的必需前置或已声明的冲突。");
-  return plan;
+  if (search.exhausted)
+    first->errors.prepend(QCoreApplication::translate(
+        "ModUpdate", "已达到选版搜索上限，尚未确认可行组合。"));
+  return first;
 }
 } // namespace ModUpdate

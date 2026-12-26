@@ -4,11 +4,16 @@
 #include <QFuture>
 #include <expected>
 
-// 从实例提取的查询条件。空字段表示不限，不携带实例目录或账号。
+// 实例或用户指定的查询条件。空字段表示不限，不携带实例目录或账号。
 struct ModFilter {
   QString minecraftVersion;
   QString loader;
   ResourceKind kind = ResourceKind::Mod;
+
+  bool filtersLoader() const {
+    return (kind == ResourceKind::Mod || kind == ResourceKind::Modpack) &&
+           !loader.isEmpty();
+  }
 };
 
 struct ModSearchQuery {

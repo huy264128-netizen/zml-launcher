@@ -1,4 +1,5 @@
 #include "Gui/InstanceSyncDialog.hpp"
+#include "LauncherSpacing_p.hpp"
 #include "CloudStorage/StorageManager.hpp"
 
 #include <QApplication>
@@ -79,7 +80,7 @@ InstanceSyncDialog::InstanceSyncDialog(StorageManager &manager, SyncTarget targe
     setObjectName("instanceSyncDialog");
     resize(790, 550);
     auto *layout = new QVBoxLayout(this);
-    layout->setContentsMargins(18, 16, 18, 16);
+    layout->setContentsMargins(LauncherSpacing::dialog);
     layout->setSpacing(10);
     controls = new QWidget(this);
     auto *grid = new QGridLayout(controls);

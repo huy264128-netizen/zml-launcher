@@ -18,12 +18,14 @@
 | `zml-0.1.0-1.el10.x86_64.rpm` | Rocky Linux 10 启用 CRB 和 EPEL 10 后执行 `sudo dnf install ./zml-0.1.0-1.el10.x86_64.rpm`。 |
 | `zml-linux-x64.zip` | 解压到自己拥有且其他用户不可写的目录，按 `INSTALL.txt` 安装动态库，执行 `./zml-linux-x64/zml`。 |
 | `zml-windows-x64.zip` | 解压整个目录后运行 `zml-windows-x64\zml.exe`。Qt、QtKeychain、LibArchive 和 MinGW 运行库静态链接。 |
-| `zml-source-v0.1.0.tar.gz`、`LICENSE` | 对应 ZML 源码、构建脚本和 GPLv3 文本。两个 ZIP 均附这份源码和第三方许可信息，Windows 包另附静态依赖源码和 JNI 头。 |
+| `LICENSE` | GPLv3 文本。两个二进制 ZIP 包含第三方许可及 `SOURCE.txt`，不内嵌源码、静态依赖源码包或 JNI 头。 |
 | `manifest.json`、`SHA256SUMS` | 版本、提交 SHA、平台及各载荷的大小和 SHA-256。校验清单还覆盖 manifest 本身。 |
 
 Rocky Linux 10 上可先执行 `sudo dnf install dnf-plugins-core epel-release` 和 `sudo dnf config-manager --set-enabled crb`。[QtKeychain 开发包](https://packages.fedoraproject.org/pkgs/qtkeychain/qtkeychain-qt6-devel/)来自 EPEL。EL10 包的 CI 目标为 Rocky Linux 10，RHEL、AlmaLinux 和 CentOS Stream 尚未单独验证。Fedora 和 EL 的 RPM 分开构建，不能混用。
 
 Ubuntu 需要启用 Universe。安装包声明了 Qt 图形插件、OpenSSL、CA 证书和 libsecret 等运行依赖。在线账号还需要桌面会话中可用的系统密钥环，下载需要 aria2，游戏需要对应版本的 Java。启动器不附带游戏客户端、实例、玩家资料或游戏 JVM。系统安装后请用普通用户运行 `zml`，升级时用原包管理器安装对应的新包。
+
+源码归档继续作为独立 CI 构建输入和校验制品，但不进入汇总发行包。GitHub 自动生成的 Source code (zip/tar.gz) 链接仍保留；发行说明和 ZIP 内 SOURCE.txt 给出精确 Git 提交和依赖源码清单。维护者需确保 GPLv3 §6(d) 要求的对应源码持续可免费取得（包括静态链接依赖）。若上游链接失效，应提供等价的源码下载位置，不能只保留短期 Actions 制品。
 
 下载全部附件到同一目录后，Linux 可执行 `sha256sum --check SHA256SUMS`。Windows 可用 `Get-FileHash .\zml-windows-x64.zip -Algorithm SHA256` 对照清单。摘要用于核对字节，发布者身份仍依赖 GitHub 和仓库权限。
 

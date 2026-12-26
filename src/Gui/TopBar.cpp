@@ -10,7 +10,7 @@
 
 TopBar::TopBar(TabManager &tabManager, QWidget *parent) : QWidget(parent) {
   auto layout = new QHBoxLayout(this);
-  layout->setContentsMargins(16, 10, 12, 10);
+  layout->setContentsMargins(22, 12, 16, 12);
   layout->setSpacing(6);
   setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
   tabManager.setupTopBar(layout, this);
@@ -28,9 +28,8 @@ TopBar::TopBar(TabManager &tabManager, QWidget *parent) : QWidget(parent) {
   minButton->setFocusPolicy(Qt::StrongFocus);
   maxButton->setFocusPolicy(Qt::StrongFocus);
   closeButton->setFocusPolicy(Qt::StrongFocus);
-  minButton->setFixedSize(32, 32);
-  maxButton->setFixedSize(32, 32);
-  closeButton->setFixedSize(32, 32);
+  for (auto *button : {minButton, maxButton, closeButton})
+    button->setFixedSize(36, 36);
   minButton->setAutoRaise(true);
   maxButton->setAutoRaise(true);
   closeButton->setAutoRaise(true);

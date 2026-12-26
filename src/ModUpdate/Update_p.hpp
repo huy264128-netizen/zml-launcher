@@ -16,6 +16,7 @@ struct Payload {
   QString localPath;   // 覆盖文件或撤销时保留的原件
   QByteArray contents; // 仅用于启动器生成的来源记录
   QString libraryEntry;
+  std::optional<ModMetadata> preview;
 };
 struct Change {
   std::optional<ModFile> before;

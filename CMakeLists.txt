@@ -13,6 +13,7 @@ set(CMAKE_AUTORCC ON)
 find_package(Qt6 6.9 REQUIRED COMPONENTS Core Concurrent Gui Network NetworkAuth Widgets)
 find_package(Qt6Keychain CONFIG REQUIRED)
 find_package(LibArchive REQUIRED)
+find_package(ZLIB REQUIRED)
 
 # Shared sources: src/<module>/*.cpp
 file(GLOB ZML_SOURCES CONFIGURE_DEPENDS
@@ -42,6 +43,7 @@ list(APPEND ZML_SOURCES ${PLATFORM_SOURCES})
 if(ZML_SOURCES)
   qt_add_executable(zml ${ZML_SOURCES} src/Gui/instance-icons/instance_icons.qrc)
   qt_add_resources(zml launcher_icon PREFIX "/" FILES assets/zml.png)
+  qt_add_resources(zml material_buttons PREFIX "/" FILES assets/material-buttons.qss)
   set(ZML_EN_TS "${CMAKE_CURRENT_SOURCE_DIR}/translations/zml_en.ts")
   if(CMAKE_CROSSCOMPILING)
     # The static Windows SDK has Qt Base but no target LinguistTools package.
@@ -106,14 +108,12 @@ if(ZML_SOURCES)
         Qt6::Network
         Qt6::NetworkAuth
         Qt6::Widgets
-        LibArchive::LibArchive
+        LibArchive::LibArchive ZLIB::ZLIB
         Qt6Keychain::Qt6Keychain)
   option(ZML_STATIC_LIBARCHIVE "Use the static zlib-only LibArchive built by the Windows SDK script" OFF)
   if(ZML_STATIC_LIBARCHIVE)
     # FindLibArchive does not propagate dependencies of a static archive.
-    find_package(ZLIB REQUIRED)
     target_compile_definitions(zml PRIVATE LIBARCHIVE_STATIC)
-    target_link_libraries(zml PRIVATE ZLIB::ZLIB)
     if(WIN32)
       # Static LibArchive's writer table can also reference the system XmlLite API.
       target_link_libraries(zml PRIVATE bcrypt xmllite)

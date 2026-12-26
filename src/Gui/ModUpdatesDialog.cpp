@@ -1,4 +1,5 @@
 #include "Gui/ModUpdatesDialog.hpp"
+#include "../Download/InstanceTaskObserver_p.hpp"
 #include "Gui/CurseForgeSettings.hpp"
 #include "ModSource/CurseForgeSource.hpp"
 #include <QCheckBox>
@@ -381,6 +382,8 @@ void ModUpdatesDialog::showRows(QList<Row> result, QStringList notes) {
                                 : Qt::Unchecked);
     auto *versions = new QComboBox(table);
     versions->setObjectName("updateVersion");
+    if (catalog)
+      versions->addItem(tr("自动（优先最新兼容版）"), QString{});
     for (const auto &version : item.upgrades)
       versions->addItem(versionLabel(version), version.releaseId);
     table->setItemWidget(entry, 2, versions);
@@ -448,6 +451,7 @@ void ModUpdatesDialog::buildPreview() {
   changes->clear();
   if (catalog) {
     status->setText(tr("正在检查新版模组和保留的模组所需的前置…"));
+    catalog->target.allowMetadataRanges = downloads.supportsMetadataRanges();
     (void)QtConcurrent::run([value = *catalog, pick, flag = cancelled, curse = isCurse()] {
       return planSourceMods(value, pick, curse ? curseForge(flag) : modrinth(flag));
     }).then(this, [this](SourcePlan value) {
@@ -475,7 +479,8 @@ void ModUpdatesDialog::nextPack() {
       tr("正在获取和核对整合包 · %1").arg(item.target.instance.dirName()));
   previewRemotePack(
       downloads, item.target, item.candidate.upgrades.at(version),
-      item.candidate.archiveSha512, onTask(),
+      item.candidate.archiveSha512,
+      zml::downloads::forInstance(downloads, item.target.instance, onTask()),
       [self = QPointer<ModUpdatesDialog>(this)](Plan plan) {
         if (!self || self->cancelled->load())
           return;
@@ -521,7 +526,7 @@ void ModUpdatesDialog::applyNext() {
   const auto instance = plan.instance();
   status->setText(tr("正在校验并应用变更 · %1").arg(instance.dirName()));
   plan.apply(
-      downloads, onTask(),
+      downloads, zml::downloads::forInstance(downloads, instance, onTask()),
       [self = QPointer<ModUpdatesDialog>(this), instance](Result<void> result) {
         if (!self)
           return;

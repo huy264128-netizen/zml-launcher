@@ -3,6 +3,7 @@
 #include "ModLibrary/InstanceMods.hpp"
 #include "ModLibrary/ModInstaller.hpp"
 #include "ModLibrary/ModMetadata.hpp"
+#include "ModLibrary/ModProbe.hpp"
 #include "ModSource/ModrinthSource.hpp"
 #include <QCoreApplication>
 #include <QCryptographicHash>
@@ -13,6 +14,8 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QNetworkReply>
+#include <QProcess>
+#include <QStandardPaths>
 #include <QTcpServer>
 #include <QTcpSocket>
 #include <QTemporaryDir>
@@ -153,6 +156,219 @@ static ModRelease makeJarRelease(const QString &releaseId,
                         {QUrl("https://example.org/" + fileName)},
                         true});
   return release;
+}
+
+static int runProbeTests() {
+  QTemporaryDir temp;
+  CHECK(temp.isValid());
+  QDir root(temp.path());
+  ModHashIndex index;
+  index.initialize(root, {});
+  QList<QPair<QString, QByteArray>> files{
+      {"fabric.mod.json",
+       R"({"id":"parent","version":"2.1","depends":{"sodium":"0.6.x"}})"}};
+  for (int i = 0; i < 250; ++i)
+    files.append({"content/" + QString::number(i), QByteArray(32, 'a')});
+  auto jar = makeZipBytes(files);
+  CHECK(jar.size() > 10000);
+  auto file =
+      makeJarRelease("r", "display", "fixture.jar", {"1.21.1"}, {"fabric"}, jar)
+          .files.first();
+  QList<QPair<qint64, qint64>> calls;
+  auto read = [&](const QUrl &, qint64 first,
+                  qint64 last) -> std::expected<DownloadRange, QString> {
+    calls.append({first, last});
+    return DownloadRange{jar.mid(first, last - first + 1), jar.size(), "same"};
+  };
+  file.size = -1;
+  auto remote = await(probeModAsync(file, index, read));
+  CHECK(remote && !remote->local && remote->size == jar.size());
+  CHECK(remote->metadata.version == "2.1" &&
+        remote->metadata.relations.first().versionRange == "0.6.x");
+  CHECK(calls.size() == 4 && calls.first().first == 0 &&
+        calls.first().second == 0);
+  qint64 transferred = 0;
+  for (auto [first, last] : calls)
+    transferred += last - first + 1;
+  CHECK(transferred < jar.size());
+  calls.clear();
+  const auto digest = file.hashes["sha512"];
+  QProcess child;
+  child.start(QCoreApplication::applicationFilePath(),
+              {"--cached", QCoreApplication::applicationName(), digest,
+               QString::number(jar.size())});
+  CHECK(child.waitForFinished() && child.exitStatus() == QProcess::NormalExit &&
+        child.exitCode() == 0);
+  file.size = jar.size() + 1;
+  CHECK(!probeMod(file, index, {}));
+  file.size = jar.size();
+  file.urls = {QUrl("https://example.org/renewed?session=private")};
+  file.hashes["sha512"] = digest.toUpper();
+  CHECK(probeMod(file, index, read) && calls.isEmpty());
+  auto cache =
+      QDir(QStandardPaths::writableLocation(QStandardPaths::CacheLocation) +
+           "/mod-manifests/v1");
+  const auto entries = cache.entryList({"*.cbor"}, QDir::Files);
+  CHECK(entries.size() == 1);
+  CHECK(writeBytes(cache.filePath(entries.first()), "truncated"));
+  CHECK(!probeMod(file, index, {}));
+  CHECK(probeMod(file, index, read) && calls.size() == 3 &&
+        calls.first().first == file.size - 4096);
+  CHECK(probeMod(file, index, {}));
+  file.hashes["sha512"] = QString(128, 'a');
+  CHECK(!probeMod(file, index, [&](const QUrl &, qint64, qint64) {
+    return DownloadRange{jar, jar.size(), {}};
+  }));
+  int changes = 0;
+  CHECK(!probeMod(file, index, [&](const QUrl &url, qint64 first, qint64 last) {
+    auto reply = read(url, first, last);
+    reply->etag = QByteArray::number(++changes);
+    return reply;
+  }));
+  auto directory = jar.indexOf("PK\x01\x02");
+  CHECK(directory > 0);
+  jar[directory + 16] ^= 1; // CRC 与清单不符
+  CHECK(!probeMod(file, index, read));
+  jar[directory + 16] ^= 1;
+  CHECK(!probeMod(file, index, {}));
+  file.hashes["sha512"] = digest;
+  CHECK(writeBytes(root.filePath("mods/renamed.jar"), jar));
+  index.rebuild();
+  calls.clear();
+  auto local = await(probeModAsync(file, index, read));
+  CHECK(local && local->local && calls.isEmpty());
+  CHECK(local->metadata.relations == remote->metadata.relations);
+
+  auto forge = makeZipBytes(
+      {{"META-INF/mods.toml", R"toml(modLoader="javafml"
+[[mods]]
+modId="lib"
+version="${file.jarVersion}"
+[[dependencies.lib]]
+modId="child"
+mandatory=true
+versionRange="[2,3)"
+)toml"},
+       {"META-INF/MANIFEST.MF",
+        "Specification-Version: 1\r\nImplementation-Version: 4.2.0\r\n"}});
+  file =
+      makeJarRelease("f", "display", "forge.jar", {"1.21.1"}, {"forge"}, forge)
+          .files.first();
+  jar = forge;
+  auto parsed = probeMod(file, index, read);
+  CHECK(parsed && parsed->metadata.version == "4.2.0");
+  CHECK(parsed->metadata.relations.first().versionRange == "[2,3)");
+  return 0;
+}
+
+static int runConstraintTests() {
+  QTemporaryDir temp;
+  CHECK(temp.isValid());
+  const QDir root(temp.path()), target(root.filePath("mods"));
+  ModHashIndex index;
+  index.initialize(root, {});
+  QHash<QString, ModInfo> projects;
+  QHash<QString, QByteArray> jars;
+  auto add = [&](QString name, QString version, QStringList deps,
+                 QByteArray manifest) {
+    auto &info = projects[name];
+    if (info.project.ref.projectId.isEmpty())
+      info.project = project(name).project;
+    const auto bytes = makeZipBytes({{"fabric.mod.json", manifest}});
+    const auto filename = name + version + ".jar";
+    jars[filename] = bytes;
+    auto rel = makeJarRelease(
+        version, "display", filename, {"1.21.1"}, {"fabric"}, bytes,
+        *project(name, deps).releases.front().dependencies);
+    rel.publishedAt = QDateTime::fromSecsSinceEpoch(version.toInt());
+    info.releases.append(rel);
+  };
+  add("root", "1", {"a", "b"}, R"({"id":"root","version":"1"})");
+  add("a", "3", {"c", "old"},
+      R"({"id":"a","version":"3","depends":{"api":">=3"}})");
+  add("a", "2", {"c", "new"},
+      R"({"id":"a","version":"2","depends":{"api":"2.x"}})");
+  add("b", "1", {"c"},
+      R"json({"id":"b","version":"1","depends":{"api":"[2,3)"}})json");
+  add("c", "3", {}, R"({"id":"api","version":"3.0"})");
+  add("c", "2", {}, R"({"id":"api","version":"2.5+mc1.21"})");
+  add("old", "1", {}, R"({"id":"old","version":"1"})");
+  add("new", "1", {}, R"({"id":"new","version":"1"})");
+  auto solve = [&](const QHash<QString, QString> &pins = {}) {
+    return resolveMods(
+        {"test", "root", "1"}, {"1.21.1", "fabric"}, target, index, {},
+        [&](ModInfoQuery query) { return projects.value(query.ref.projectId); },
+        {}, pins,
+        [&](const ModFile &file) -> std::optional<ModMetadata> {
+          const auto &jar = jars[file.fileName];
+          auto parsed = probeMod(
+              file, index, [&](const QUrl &, qint64 first, qint64 last) {
+                return DownloadRange{
+                    jar.mid(first, last - first + 1), jar.size(), {}};
+              });
+          if (!parsed)
+            return {};
+          return parsed->metadata;
+        });
+  };
+  auto plan = solve();
+  CHECK(plan.unresolved.isEmpty() && plan.unverified.isEmpty());
+  CHECK(plan.options.contains("test:new") &&
+        !plan.options.contains("test:old"));
+  CHECK(plan.files.size() == 5);
+  for (const auto &f : plan.files)
+    if (f.ref.projectId == "a" || f.ref.projectId == "c")
+      CHECK(f.ref.releaseId == "2");
+  CHECK(!solve({{"test:a", "3"}}).unresolved.isEmpty());
+  CHECK(!solve({{"test:c", "3"}}).unresolved.isEmpty());
+  projects["root"].releases.first().dependencies->prepend(
+      {ModDependency::Kind::Required, ModRef{"test", "c", {}}, {}});
+  projects["b"].releases.first().dependencies->first().target->releaseId = "2";
+  CHECK(solve().unresolved.isEmpty());
+  CHECK(!solve({{"test:c", "3"}}).unresolved.isEmpty());
+
+  // 只读本地清单，已有上游约束必须优先于新版偏好。JAR 文件名与项目 ID 不同。
+  projects["b"]
+      .releases.first()
+      .dependencies->first()
+      .target->releaseId.clear();
+  CHECK(writeBytes(
+      target.filePath("existing.jar"),
+      makeZipBytes(
+          {{"fabric.mod.json",
+            R"({"id":"existing","version":"1","depends":{"api":"<3"}})"}})));
+  for (auto it = jars.cbegin(); it != jars.cend(); ++it)
+    CHECK(writeBytes(root.filePath(".modlib/" + it.key()), it.value()));
+  index.rebuild();
+  InstanceModIndex installed;
+  installed.initialize(root);
+  int remoteCalls = 0;
+  auto fromLocal = resolveMods(
+      {"test", "root", "1"}, {"1.21.1", "fabric"}, target, index, {},
+      [&](ModInfoQuery query) { return projects.value(query.ref.projectId); },
+      installed, {},
+      [&](const ModFile &) -> std::optional<ModMetadata> {
+        ++remoteCalls;
+        return {};
+      });
+  CHECK(remoteCalls == 0 && fromLocal.unresolved.isEmpty() &&
+        fromLocal.unverified.isEmpty());
+  CHECK(fromLocal.options.contains("test:new") &&
+        !fromLocal.options.contains("test:old"));
+
+  const auto selectApi = [&](const QString &fixed) {
+    return resolveMods(
+        {"test", "c", fixed}, {"1.21.1", "fabric"}, target, index, {},
+        [&](ModInfoQuery query) { return projects.value(query.ref.projectId); },
+        installed);
+  };
+  const auto automatic = selectApi({});
+  CHECK(automatic.unresolved.isEmpty() && automatic.files.size() == 1);
+  CHECK(automatic.files.first().ref.releaseId == "2");
+  const auto pinned = selectApi("3");
+  CHECK(!pinned.unresolved.isEmpty() &&
+        pinned.unresolved.join(' ').contains("existing"));
+  return 0;
 }
 
 static int runManagementTests() {
@@ -727,6 +943,27 @@ static int runModrinthMirrorTests() {
 
 int main(int argc, char **argv) {
   QCoreApplication app(argc, argv);
+#ifdef Q_OS_WIN
+  QStandardPaths::setTestModeEnabled(true);
+#endif
+  if (app.arguments().value(1) == "--cached") {
+    app.setApplicationName(app.arguments().at(2));
+    ModFile file;
+    file.hashes.insert("sha512", app.arguments().at(3));
+    auto result = probeMod(file, {}, {});
+    CHECK(result && result->size == app.arguments().at(4).toLongLong() &&
+          !result->local && result->metadata.version == "2.1" &&
+          result->metadata.relations.first().versionRange == "0.6.x");
+    return 0;
+  }
+  QTemporaryDir isolated;
+  CHECK(isolated.isValid());
+  qputenv("XDG_CACHE_HOME", isolated.path().toUtf8());
+  app.setApplicationName("zml-probe-" + QDir(isolated.path()).dirName());
+  CHECK(runProbeTests() == 0);
+  CHECK(runConstraintTests() == 0);
+  if (app.arguments().contains("--constraints"))
+    return 0;
   QTemporaryDir workspace;
   CHECK(workspace.isValid());
   const QDir root(workspace.path());

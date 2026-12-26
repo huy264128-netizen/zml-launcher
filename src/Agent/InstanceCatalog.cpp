@@ -1,9 +1,13 @@
 #include "AppContext/JvmScanner.hpp"
+#include "VersionAssistant_p.hpp"
 #include "GameRunner/RunSessionManager.hpp"
 #include "InstallVersion/GameInstaller.hpp"
 #include "InstanceModTools_p.hpp"
+#include "ResourceAssistant_p.hpp"
 #include "../PackMigration/Migration_p.hpp"
 #include "InstanceTools_p.hpp"
+#include "DownloadAssistant_p.hpp"
+#include "../Download/InstanceTaskObserver_p.hpp"
 #include <QCoreApplication>
 #include <QFileInfo>
 #include <QJsonArray>
@@ -78,7 +82,7 @@ QJsonObject arguments(const Instance &instance) {
 } // namespace
 
 QList<InstanceTarget> instanceTargets(const AppContext &context,
-                                      ModServices mods,
+                                      ModServices sharedMods,
                                       InstanceServices services) {
   QList<InstanceTarget> result;
   for (const auto &root : context.minecraftDirs) {
@@ -191,6 +195,8 @@ QList<InstanceTarget> instanceTargets(const AppContext &context,
             examples.append(detail::publicLabel(QFileInfo(file).fileName()));
         QJsonObject result{{"total", check->total},
                            {"missingOrInvalid", check->invalid},
+                           {"localClientMismatch", check->localClientMismatch},
+                           {"repairCandidates", check->repairCandidates()},
                            {"assetIndexMissing", check->assetIndexMissing},
                            {"unavailable", check->unavailable},
                            {"examples", examples},
@@ -200,20 +206,41 @@ QList<InstanceTarget> instanceTargets(const AppContext &context,
               check->unavailable
                   ? QCoreApplication::translate("Agent", "存在没有下载来源的文件，请核对加载器或本地备份。")
                   : QCoreApplication::translate("Agent", "在首页选中该实例，打开「启动与运行 → 启动诊断」检查并修复缺失的文件。");
+        if (check->localClientMismatch)
+          result["nextStep"] = QCoreApplication::translate(
+              "Agent", "本地客户端 JAR 与清单不符。修复会保留该文件，请自行核对定制版本来源和备份。");
         return result;
       };
+      auto mods = sharedMods;
+      if (mods.downloads) {
+        target.downloadExtensions = detail::downloadTools(target, *mods.downloads);
+        mods.taskAdded = downloads::forInstance(*mods.downloads, game, mods.taskAdded);
+      }
       target.reserveFiles = [directory = root.dotMinecraftDirectory, game] {
         return RunSessionManager::reserve(directory, game).value_or(nullptr);
       };
+      target.versionExtensions = detail::versionTools(
+          target, root, instance, mods, services,
+          [](GameInstaller &installer, std::function<bool(const Version &)> repair,
+             std::function<bool(const QUrl &)> source) {
+            installer.approveRepair = std::move(repair);
+            installer.approveSource = std::move(source);
+          },
+          [](java::JavaRuntimeInstaller &installer, std::function<bool()> check) {
+            installer.approveRegistration = std::move(check);
+          });
       detail::attachInventory(target, root.modLibrary());
       detail::attachInstanceActions(target, services);
       if (services.sessions)
         detail::attachRuntime(target, context, instance, services);
-      detail::attachModTools(target,
-                             {root.dotMinecraftDirectory, game,
-                              root.modHashIndex, instance.mods, spec,
-                              loaderName(spec), instance.versionAsInstance},
-                             mods, PackMigration::checkJars);
+      const ModUpdate::Target snapshot{
+          root.dotMinecraftDirectory, game, root.modHashIndex, instance.mods,
+          spec, loaderName(spec), instance.versionAsInstance, target.identity};
+      detail::attachModTools(target, snapshot, mods, PackMigration::checkJars);
+      target.resourceExtensions = detail::resources::tools(
+          snapshot, mods, [game, library = root.modLibrary()](detail::resources::Guard guard) {
+            return InstanceResources(game, library, std::move(guard));
+          });
       result.append(std::move(target));
     }
   }

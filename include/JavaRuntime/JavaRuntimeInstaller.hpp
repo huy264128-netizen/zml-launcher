@@ -6,6 +6,7 @@
 #include <QPointer>
 #include <atomic>
 #include <expected>
+#include <functional>
 
 class AppContext;
 class DownloadManager;
@@ -41,6 +42,8 @@ public:
     [[nodiscard]] bool busy() const { return !job.isNull(); }
     void install(int minimum);
     void cancel();
+    // 可选限制，只在 GUI 线程上开始下载和登记到共享列表前复核。
+    std::function<bool()> approveRegistration;
 
 signals:
     void taskAdded(DownloadTaskPtr task);

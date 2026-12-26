@@ -13,6 +13,7 @@
 #include <QSet>
 #include <QSignalBlocker>
 #include <QStyle>
+#include <QToolButton>
 #include <QVBoxLayout>
 #include <optional>
 #include <stdexcept>
@@ -87,8 +88,9 @@ GeneralSettingsSection::GeneralSettingsSection(AppContext &context,
   setObjectName("generalSettingsSection");
   auto *form = new QVBoxLayout(this);
   form->setContentsMargins(2, 0, 6, 0);
-  form->setSpacing(3);
-  welcome = label(tr("选择存放实例的游戏目录。「稍后设置」会放弃更改，下次启动时再提醒。"), this);
+  form->setSpacing(6);
+  welcome = label(tr("1 / 4　欢迎使用 ZML！先选游戏目录，再回到首页创建实例、登录并启动游戏。"), this);
+  welcome->setObjectName("firstSetupWelcome");
   form->addWidget(welcome);
 
   directory = new QComboBox(this);
@@ -130,50 +132,71 @@ GeneralSettingsSection::GeneralSettingsSection(AppContext &context,
   notice->addWidget(retry);
   form->addLayout(notice);
 
-  launchMode = new QComboBox(this);
+  // 首次只需确认游戏目录。展开时使用日常设置的同一组控件和草稿。
+  setupOptions = new QToolButton(this);
+  setupOptions->setObjectName("setupOptions");
+  setupOptions->setText(tr("运行方式、语言与主题（可选）"));
+  setupOptions->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+  setupOptions->setCheckable(true);
+  setupOptions->setArrowType(Qt::RightArrow);
+  form->addWidget(setupOptions, 0, Qt::AlignLeft);
+  preferencesPanel = new QWidget(this);
+  auto *options = new QVBoxLayout(preferencesPanel);
+  options->setContentsMargins(0, 0, 0, 0);
+  options->setSpacing(form->spacing());
+  form->addWidget(preferencesPanel);
+  connect(setupOptions, &QToolButton::toggled, this, [this](bool expanded) {
+    setupOptions->setArrowType(expanded ? Qt::DownArrow : Qt::RightArrow);
+    preferencesPanel->setVisible(!firstSetup || expanded);
+  });
+
+  launchMode = new QComboBox(preferencesPanel);
   launchMode->setObjectName("defaultLaunchMode");
   populateLaunchModes(launchMode);
   launchMode->setItemData(launchMode->findData("process"), tr("适合日常游玩，可查看 CPU 和内存占用。"), Qt::ToolTipRole);
   launchMode->setItemData(launchMode->findData("jni"), tr("ZML Host 可监控 Java 堆内存和线程，便于排查卡顿。需关闭 GraalVM。"), Qt::ToolTipRole);
-  language = new QComboBox(this);
+  language = new QComboBox(preferencesPanel);
   language->setObjectName("launcherLanguage");
   language->addItem(tr("跟随系统"), "system");
   language->addItem(QStringLiteral("简体中文"), "zh_CN");
   language->addItem(QStringLiteral("English"), "en");
   auto *preferences = new QGridLayout;
   preferences->setHorizontalSpacing(16);
-  preferences->setVerticalSpacing(2);
+  preferences->setVerticalSpacing(4);
   preferences->setColumnStretch(0, 3);
   preferences->setColumnStretch(1, 2);
-  preferences->addWidget(label(tr("新游戏目录的默认运行方式"), this, launchMode), 0, 0);
-  preferences->addWidget(label(tr("界面语言（重启生效）"), this, language), 0, 1);
+  preferences->addWidget(label(tr("新游戏目录的默认运行方式"), preferencesPanel, launchMode), 0, 0);
+  preferences->addWidget(label(tr("界面语言（重启生效）"), preferencesPanel, language), 0, 1);
   preferences->addWidget(launchMode, 1, 0);
   preferences->addWidget(language, 1, 1);
   launchMode->setToolTip(tr("只对新添加的目录生效。已有目录请在「首页 → 启动与运行 → 启动设置」中更改。"));
-  launchModeHint = label({}, this);
+  launchModeHint = label({}, preferencesPanel);
   launchModeHint->setObjectName("defaultLaunchModeHint");
   preferences->addWidget(launchModeHint, 2, 0, 1, 2);
-  form->addLayout(preferences);
+  options->addLayout(preferences);
 
   auto *appearance = new QHBoxLayout;
-  theme = new QComboBox(this);
+  theme = new QComboBox(preferencesPanel);
   theme->setObjectName("launcherTheme");
   theme->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
   theme->setMinimumContentsLength(5);
-  importTheme = new QPushButton(tr("导入主题…"), this);
+  importTheme = new QPushButton(tr("导入主题…"), preferencesPanel);
   importTheme->setObjectName("importTheme");
   importTheme->setToolTip(tr("仅导入可信的 QSS 文件或含 theme.qss 的 ZIP 包。保存设置后切换主题，取消更改会保留已导入的文件。"));
-  appearance->addWidget(label(tr("界面主题"), this, theme));
+  appearance->addWidget(label(tr("界面主题"), preferencesPanel, theme));
   appearance->addWidget(theme, 1);
   appearance->addWidget(importTheme);
-  form->addLayout(appearance);
-  themeInfo = label({}, this);
+  options->addLayout(appearance);
+  themeInfo = label({}, preferencesPanel);
   themeInfo->hide();
-  form->addWidget(themeInfo);
+  options->addWidget(themeInfo);
   connect(importTheme, &QPushButton::clicked, this,
           &GeneralSettingsSection::browseTheme);
 
   auto *actions = new QHBoxLayout;
+  deferHint = label(tr("稍后设置会放弃更改，下次启动再提醒。"), this);
+  deferHint->setObjectName("setupDeferHint");
+  actions->addWidget(deferHint, 1);
   actions->addStretch();
   discardButton = new QPushButton(this);
   discardButton->setObjectName("deferLauncherSettings");
@@ -274,6 +297,9 @@ void GeneralSettingsSection::load() {
   }
   rememberTarget();
   welcome->setVisible(firstSetup);
+  deferHint->setVisible(firstSetup);
+  setupOptions->setVisible(firstSetup);
+  preferencesPanel->setVisible(!firstSetup || setupOptions->isChecked());
   // SaveMode 在构造时确定。首次完成后缓存的 Managed 页继续提供应用和取消。
   const bool ownActions = firstSetup || saveMode() == SaveMode::Managed;
   submit->setVisible(ownActions);
@@ -392,6 +418,8 @@ void GeneralSettingsSection::updateForm() {
     directoryInfo->setText(index < 0 ? tr("可在首页的「启动设置」中更改此目录的运行方式。")
                                      : tr("此目录使用「%1」。要更改，请在首页打开「启动设置」。")
                                            .arg(launchMode->itemText(index)));
+  } else if (firstSetup && directory->currentText() == initialText) {
+    directoryInfo->setText(tr("可以保留默认位置，也可以选择已有的 .minecraft。保存时会创建缺少的目录。"));
   } else if (!path.isEmpty() && QDir(path).exists()) {
     directoryInfo->setText(tr("保存后将此目录设为默认游戏目录。"));
   } else {
@@ -556,6 +584,8 @@ void GeneralSettingsSection::save(bool finishSetup) {
   }
   load();
   services.refreshHome();
+  if (finishSetup && services.setupCompleted)
+    services.setupCompleted();
 }
 
 void GeneralSettingsSection::discard(bool deferSetup) {

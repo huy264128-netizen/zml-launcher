@@ -14,6 +14,7 @@
 #include <atomic>
 #include <memory>
 #include <expected>
+#include <functional>
 
 struct Modpack;
 
@@ -28,6 +29,9 @@ struct InstallationCheck {
   qint64 unavailable = 0;
   QStringList examples;
   bool assetIndexMissing = false;
+  // 计入 invalid，但普通修复不得覆盖版本实例已有的非托管客户端。
+  bool localClientMismatch = false;
+  [[nodiscard]] qint64 repairCandidates() const { return invalid - int(localClientMismatch); }
 };
 
 struct VanillaVersion {
@@ -57,6 +61,9 @@ public:
   QString javaHome;
   // 仅由用户显式提供的本地 OptiFine 安装包。其补丁程序会在独立 Java 进程中运行。
   QString optifineInstaller;
+  // 可选的调用方限制，不能替代安装器的路径、元数据或下载校验。
+  std::function<bool(const Version &)> approveRepair;
+  std::function<bool(const QUrl &)> approveSource;
   // 编号同时用于 ready(int) 的参数和 completedManifests 的位索引。
   enum ManifestType {
     Vanilla = 0, Forge = 1, NeoForge = 2, Fabric = 3,
@@ -112,7 +119,7 @@ public:
                       const QString &versionName, bool managed);
 
   // 根据本地 JSON（含已有父版本）修复客户端、libraries、assets/native JAR 和日志配置。
-  // minecraft 提供共享资源根目录，version 提供目标版本目录。
+  // 保留非托管目录中已有的自定义客户端。minecraft 提供共享资源根目录，version 提供目标版本目录。
   // version 必须保持有效且不被移动到安装完成；成功时更新其 managed 状态。
   void installJson(DotMinecraft &minecraft, Version &version, bool managed);
 

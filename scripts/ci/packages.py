@@ -2,6 +2,7 @@
 import argparse
 import hashlib
 import json
+import os
 from pathlib import Path
 import re
 import shutil
@@ -26,6 +27,22 @@ def sha256(path):
 def check(condition, message):
     if not condition:
         raise ValueError(message)
+
+
+def source_reference(commit, source_hash):
+    check(re.fullmatch(r"[0-9a-f]{40}", commit) and re.fullmatch(r"[0-9a-f]{64}", source_hash),
+          "Invalid source identity")
+    return (
+        "Corresponding source (GPLv3) is available independently of the binary download.\n"
+        f"ZML exact Git commit and build scripts: https://github.com/huy264128-netizen/zml-launcher/tree/{commit}\n"
+        f"GitHub source archive: https://github.com/huy264128-netizen/zml-launcher/archive/{commit}.tar.gz\n"
+        f"CI source snapshot SHA-256 (the filtered internal archive, not the GitHub archive): {source_hash}\n"
+        f"Exact upstream Windows dependency sources, URLs and SHA-256: "
+        f"https://github.com/huy264128-netizen/zml-launcher/blob/{commit}/cmake/windows-dependencies.json\n"
+        "The public repository includes MaoTL and the scripts to build this release. "
+        "For the Windows static dependencies use the pinned archives listed in windows-dependencies.json. "
+        "The distributor must keep equivalent corresponding-source access available.\n"
+    ).encode("utf-8")
 
 
 def ubuntu_package(version, workspace):
@@ -84,7 +101,15 @@ Description: Unofficial launcher for Minecraft Java Edition
         package.write(ROOT / "LICENSE", prefix + "LICENSE")
         package.write(docs / "MaoTL-LICENSE", prefix + "licenses/MaoTL-LICENSE")
         package.write(docs / "Privacy.md", prefix + "Privacy.md")
-        package.write("zml-source.tar.gz", prefix + "sources/zml-source.tar.gz")
+        source_commit = os.environ.get("ZML_SOURCE_COMMIT")
+        if source_commit:
+            snapshot = Path("zml-source.tar.gz")
+            verify_source(snapshot)
+            package.writestr(prefix + "SOURCE.txt", source_reference(source_commit, sha256(snapshot)))
+        else:
+            # Preserve the source-inclusive local/development build when no public
+            # immutable commit is provided. CI always supplies ZML_SOURCE_COMMIT.
+            package.write("zml-source.tar.gz", prefix + "sources/zml-source.tar.gz")
         for name in LINUX_LIBRARIES:
             package.write(f"/usr/share/doc/{name}/copyright", prefix + f"licenses/{name}.txt")
         packages = " ".join(dep.split()[0] for dep in depends.split(","))
@@ -98,7 +123,7 @@ Description: Unofficial launcher for Minecraft Java Edition
 def check_inventory(archive, platform):
     prefix = platform + "/"
     files = {name.removeprefix(prefix) for name in archive.namelist()}
-    expected = {PLATFORMS[platform], "zml-version.txt", "LICENSE", "Privacy.md", "sources/zml-source.tar.gz"}
+    expected = {PLATFORMS[platform], "zml-version.txt", "LICENSE", "Privacy.md", "SOURCE.txt"}
     if platform == "zml-linux-x64":
         expected.update({"INSTALL.txt", "licenses/MaoTL-LICENSE"})
         expected.update(f"licenses/{name}.txt" for name in LINUX_LIBRARIES)
@@ -108,23 +133,23 @@ def check_inventory(archive, platform):
         manifest = (ROOT / "cmake/windows-dependencies.json").read_bytes()
         check(archive.read(prefix + "windows-dependencies.json") == manifest, "Windows SDK manifest mismatch")
         sdk = json.loads(manifest)
-        for group, folder in (("archives", "sources/"), ("jni", "sources/openjdk-jni/")):
-            for entry in sdk[group]:
-                name = folder + entry["file"]
-                expected.add(name)
-                with archive.open(prefix + name) as stream:
-                    check(hashlib.file_digest(stream, "sha256").hexdigest() == entry["sha256"],
-                          f"Unexpected Windows dependency: {name}")
-                if group == "archives":
-                    base = "licenses/" + entry["directory"] + "/"
-                    notices = {n for n in files if n.startswith(base) and re.fullmatch(
-                        r"(COPYING|LICENSE|LICENSES/[\w.+-]+\.txt)", n.removeprefix(base))}
-                    check(notices, f"Missing notices for {entry['file']}")
-                    expected.update(notices)
+        for entry in sdk["archives"]:
+            base = "licenses/" + entry["directory"] + "/"
+            notices = {n for n in files if n.startswith(base) and re.fullmatch(
+                r"(COPYING|LICENSE|LICENSES/[\w.+-]+\.txt)", n.removeprefix(base))}
+            check(notices, f"Missing notices for {entry['file']}")
+            expected.update(notices)
+        for entry in sdk["jni"]:
+            if entry["file"].startswith("include/"):
+                continue
+            name = "licenses/openjdk-jni/" + entry["file"]
+            expected.add(name)
+            check(hashlib.sha256(archive.read(prefix + name)).hexdigest() == entry["sha256"],
+                  f"Unexpected JNI notice: {name}")
     check(files == expected, f"Unexpected {platform} contents: {sorted(files ^ expected)}")
 
 
-def inspect_zip(path, version, source_hash):
+def inspect_zip(path, version, commit, source_hash):
     prefix = path.stem + "/"
     check(0 < path.stat().st_size <= 256 * 1024**2, "Invalid update archive size")
     with zipfile.ZipFile(path) as archive:
@@ -143,14 +168,13 @@ def inspect_zip(path, version, source_hash):
             check(program.external_attr >> 16 & 0o111, "Linux executable bit missing")
         check(archive.read(prefix + "zml-version.txt") == (version + "\n").encode(), "Wrong version marker")
         check(archive.read(prefix + "LICENSE") == (ROOT / "LICENSE").read_bytes(), "Wrong license")
-        check(hashlib.sha256(archive.read(prefix + "sources/zml-source.tar.gz")).hexdigest()
-              == source_hash, "Mismatched source snapshot")
+        check(archive.read(prefix + "SOURCE.txt") == source_reference(commit, source_hash),
+              "Mismatched corresponding source reference")
         check(archive.testzip() is None, "Corrupt ZIP")
 
 
-def seal(directory, version, commit, verify=False):
+def seal(directory, version, commit, verify=False, *, source_archive):
     check(re.fullmatch(VERSION, version) and re.fullmatch(r"[0-9a-f]{40}", commit), "Invalid release identity")
-    source = f"zml-source-v{version}.tar.gz"
     targets = {
         "zml-linux-x64.zip": "Ubuntu 26.04 LTS amd64",
         "zml-windows-x64.zip": "Windows x64",
@@ -159,7 +183,7 @@ def seal(directory, version, commit, verify=False):
         f"zml-{version}-1.fc44.x86_64.rpm": "Fedora 44 x86_64",
         f"zml-{version}-1.el10.x86_64.rpm": "Rocky Linux 10 x86_64 (EPEL 10)",
     }
-    assets = ["LICENSE", source, *targets]
+    assets = ["LICENSE", *targets]
     expected = set(assets)
     if verify:
         expected.update(("manifest.json", "SHA256SUMS"))
@@ -167,13 +191,13 @@ def seal(directory, version, commit, verify=False):
     for path in directory.iterdir():
         check(path.is_file() and not path.is_symlink() and path.stat().st_size, f"Invalid asset {path.name}")
     check((directory / "LICENSE").read_bytes() == (ROOT / "LICENSE").read_bytes(), "Wrong project license")
-    verify_source(directory / source, tracked=True)
-    source_hash = sha256(directory / source)
+    verify_source(source_archive, tracked=True)
+    source_hash = sha256(source_archive)
     for platform in PLATFORMS:
-        inspect_zip(directory / (platform + ".zip"), version, source_hash)
+        inspect_zip(directory / (platform + ".zip"), version, commit, source_hash)
     manifest = {
         "version": version, "tag": f"v{version}" if version != "0.0.0" else None, "commit": commit,
-        "targets": targets,
+        "targets": targets, "source_snapshot_sha256": source_hash,
         "assets": {name: {"size": (directory / name).stat().st_size, "sha256": sha256(directory / name)}
                    for name in sorted(assets)},
     }
@@ -193,6 +217,7 @@ if __name__ == "__main__":
     parser.add_argument("action", choices=("linux", "seal", "verify"))
     parser.add_argument("version")
     parser.add_argument("--commit")
+    parser.add_argument("--source-archive", type=Path)
     parser.add_argument("--directory", type=Path, default=Path("release"))
     args = parser.parse_args()
     check(re.fullmatch(VERSION, args.version), "Invalid version")
@@ -200,4 +225,5 @@ if __name__ == "__main__":
         with tempfile.TemporaryDirectory() as temp:
             ubuntu_package(args.version, Path(temp))
     else:
-        seal(args.directory, args.version, args.commit, args.action == "verify")
+        check(args.source_archive is not None, "Expected the separate CI source archive")
+        seal(args.directory, args.version, args.commit, args.action == "verify", source_archive=args.source_archive)

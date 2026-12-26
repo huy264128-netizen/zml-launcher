@@ -1223,22 +1223,8 @@ private slots:
     const auto path = game.filePath("options.txt");
     Chat chat;
     QVERIFY(chat.start({named(game)}));
-    auto *infoBtn = chat.page.findChild<QPushButton *>("instance_info");
-    auto *modsBtn = chat.page.findChild<QPushButton *>("search_mods");
     auto *undo = chat.page.findChild<QPushButton *>("undoConfigEdit");
-    QVERIFY(infoBtn && infoBtn->isVisible() && modsBtn && modsBtn->isVisible() &&
-            undo && !undo->isVisible());
-    infoBtn->click();
-    QVERIFY(chat.input->toPlainText().contains("版本"));
-    QVERIFY(modsBtn->isEnabled());
-    modsBtn->click();
-    QCOMPARE(modsBtn->toolTip(), chat.input->toPlainText());
-    QVERIFY(!modsBtn->toolTip().contains("modId"));
-    QVERIFY(chat.input->toPlainText().contains("模组"));
-    chat.input->setPlainText("我自己的草稿");
-    QVERIFY(!infoBtn->isEnabled());
-    infoBtn->click();
-    QCOMPARE(chat.input->toPlainText(), "我自己的草稿");
+    QVERIFY(undo && !undo->isVisible());
     const auto create = call("edit_config", {{"action", "create"},
                                              {"path", "options.txt"},
                                              {"after", "gamma:0.6\n"}});
@@ -1275,7 +1261,7 @@ private slots:
     model.name = "new-service";
     QVERIFY(chat.settings.apply({model, false, 5}, true));
     QCOMPARE(chat.approvalMode->currentIndex(), 0);
-    QVERIFY(chat.page.findChild<QPushButton *>("instance_info"));
+    QVERIFY(chat.input->isEnabled());
   }
 
   void reviewIsSingleUseAndLocal() {

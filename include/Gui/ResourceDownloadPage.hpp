@@ -37,6 +37,7 @@ public:
 
 signals:
   void mirrorSettingsRequested(const QString &service);
+  void modpackImportRequested(const QString &sourceId, const ModFile &file);
   void modsChanged(const QString &gameDirectory);
   void resourcesChanged(const QString &gameDirectory);
   void busyChanged();
@@ -53,6 +54,7 @@ private:
   const InstanceTarget *selectedInstance() const;
   int selectedReleaseIndex() const;
   bool isReleaseCompatible(const ModRelease &release) const;
+  bool isDownloadable(const ModFile &file) const;
   void updateInstanceInfo();
   void updateProjectHeader();
   void rebuildVersionList(int preferredReleaseIndex = -1);
@@ -65,6 +67,8 @@ private:
   void reloadWorlds();
   bool canInstall() const;
   void installArchive();
+  void checkArchive(const ModRef &ref, const ModFile &file,
+                    std::function<void(ModFile)> start);
   void search(bool nextPage);
   void loadVersions(bool nextPage);
   void showVersion(int releaseIndex);
@@ -104,6 +108,10 @@ private:
   bool pendingSourceChange = false;
   QWidget *controls;
   QLabel *status;
+  QWidget *instanceRow;
+  QWidget *packFilters;
+  QLineEdit *packMinecraft;
+  QComboBox *packLoader;
   QComboBox *instancePicker;
   QLabel *instanceSummary;
   QComboBox *sourcePicker;

@@ -58,6 +58,8 @@ public:
     QIcon icon;
     int order = 0;
     std::function<SettingsSection *(QWidget *parent)> create;
+    // 固定操作栏的分类自行滚动正文，避免出现嵌套滚动条。
+    bool scrollsInternally = false;
   };
 
   explicit SettingsPage(QWidget *parent = nullptr);
@@ -81,10 +83,11 @@ protected:
   bool eventFilter(QObject *watched, QEvent *event) override;
 
 private:
+  class CloseDialog;
   struct Entry {
     Page page;
     QListWidgetItem *item;
-    QScrollArea *area;
+    QWidget *container;
     QPointer<SettingsSection> section;
   };
 
@@ -103,6 +106,7 @@ private:
   QPushButton *apply;
   QPushButton *discard;
   QPushButton *retry;
+  QPointer<CloseDialog> closePrompt;
   QString blockedKey;
   bool keepSelection = false;
 };

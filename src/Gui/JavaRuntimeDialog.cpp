@@ -1,4 +1,5 @@
 #include "Gui/JavaRuntimeDialog.hpp"
+#include "LauncherSpacing_p.hpp"
 #include "AppContext/JvmScanner.hpp"
 
 #include <QComboBox>
@@ -20,7 +21,7 @@ JavaRuntimeDialog::JavaRuntimeDialog(AppContext &context, DownloadManager &downl
                    mode == Mode::Update ? tr("检查 Java 更新") : tr("安装或更新 Java"));
     resize(540, 320);
     auto *layout = new QVBoxLayout(this);
-    layout->setContentsMargins(22, 18, 22, 18);
+    layout->setContentsMargins(LauncherSpacing::dialog);
     layout->setSpacing(12);
     const auto label = [this, layout](const QString &text) {
         auto *result = new QLabel(text, this);

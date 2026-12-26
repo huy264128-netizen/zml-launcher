@@ -11,7 +11,8 @@ find_package(Qt6 6.9 REQUIRED COMPONENTS Core Concurrent Network Widgets Test)
 # 不使用用户的设置、密钥服务或启动会话。接线测试另用现有的模拟设置服务。
 option(ZML_DIAGNOSTICS_INTEGRATED "Test the integrated ChatPage using the in-memory keychain" OFF)
 if(ZML_DIAGNOSTICS_INTEGRATED)
-  add_subdirectory(../settings-assistant assistant EXCLUDE_FROM_ALL)
+  # 子目录也注册了 CTest 项目，默认构建必须同时生成这些测试程序。
+  add_subdirectory(../settings-assistant assistant)
   set(support assistant_fixture)
   add_executable(crash_chat_test ChatDiagnosisTest.cpp)
   target_link_libraries(crash_chat_test PRIVATE assistant_fixture Qt6::Test)

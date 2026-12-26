@@ -158,6 +158,8 @@ GameLogWidget::GameLogWidget(QWidget *parent) : QWidget(parent) {
     levels->addItem(tr("调试 DEBUG"), Level::Debug);
     levels->addItem(tr("跟踪 TRACE"), Level::Trace);
     levels->addItem(tr("其他输出"), Level::Other);
+    // 分隔线也占一项，屏幕空间足够时让所有级别一次显示完整。
+    levels->setMaxVisibleItems(levels->count());
     filter = new QLineEdit(this);
     filter->setObjectName("gameLogFilter");
     filter->setAccessibleName(tr("筛选日志"));

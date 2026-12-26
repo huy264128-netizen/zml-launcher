@@ -1,4 +1,5 @@
 #include "GameRunner/OfflineLaunchController.hpp"
+#include "../Download/InstanceTaskObserver_p.hpp"
 #include "AppContext/AppContext.hpp"
 #include "InstallVersion/ManagedInstall.hpp"
 #include <QFileInfo>
@@ -123,6 +124,8 @@ void OfflineLaunchController::startReserved(const DotMinecraft &minecraft, const
     auto *operation = new QObject(this);
     resolution = operation;
     auto *job = new ManagedInstall(installer, *directory, required, operation);
+    if (auto added = zml::downloads::forInstance(installer.downloads(), source.directory))
+        connect(job, &ManagedInstall::taskAdded, job, std::move(added));
     auto abort = [this, operation, fail](const QString &message, const QString &path = {}) {
         if (resolution != operation) return;
         resolution.clear();

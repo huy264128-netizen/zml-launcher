@@ -38,7 +38,7 @@ private:
   std::shared_ptr<const SourcePlanData> data;
 };
 
-// 同步后台入口。selection 为已安装文件名 → 精确发布 ID，空选择仅检查依赖。
+// 同步后台入口。selection 为已安装文件名 → 精确发布 ID 或空 ID（自动选版），空表仅检查依赖。
 [[nodiscard]] SourcePlan planSourceMods(const Catalog &catalog,
                                         const QMap<QString, QString> &selection,
                                         const Source &source);

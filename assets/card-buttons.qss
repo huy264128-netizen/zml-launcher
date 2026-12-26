@@ -1,0 +1,35 @@
+/* 卡片按钮沿用主题的文字、主操作和危险操作配色。 */
+QPushButton, QPushButton:flat, QToolButton,
+QWidget#launcherBar > QToolButton, QFrame#composer QPushButton {
+    background: rgba(255, 255, 255, 24);
+    border: 1px solid rgba(110, 126, 151, 75);
+    border-radius: 10px;
+}
+QPushButton#launchGame, QFrame#approvalCard QPushButton, QFrame#questionCard QPushButton {
+    border-radius: 10px;
+}
+
+QPushButton:enabled:hover, QToolButton:enabled:hover,
+QWidget#launcherBar > QToolButton:hover, QFrame#composer QPushButton:enabled:hover {
+    border-color: palette(highlight);
+}
+
+/* 按下时把底边的 2px 移到顶部，按钮外框占用的空间保持不变。 */
+QPushButton:enabled:!pressed, QToolButton:enabled:!pressed,
+QPushButton#launchGame[stopMode="true"]:enabled:!pressed,
+QWidget#launcherBar > QToolButton:!pressed, QFrame#composer QPushButton:enabled:!pressed {
+    border-bottom: 3px solid rgba(86, 104, 132, 68);
+}
+/* 键盘焦点的边框本身已有 2px。 */
+QPushButton:focus:!pressed, QPushButton#launchGame:enabled:focus:!pressed {
+    border-bottom-width: 4px;
+}
+QPushButton:enabled:pressed, QToolButton:enabled:pressed {
+    margin-top: 2px;
+}
+
+QPushButton:disabled, QToolButton:disabled, QFrame#composer QPushButton:disabled {
+    background: rgba(128, 140, 160, 16);
+    border-color: rgba(128, 140, 160, 36);
+    border-width: 1px 1px 3px 1px;
+}

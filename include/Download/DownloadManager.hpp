@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Download/DownloadTask.hpp"
+#include "Download/DownloadRange.hpp"
 #include <QObject>
 #include <QSet>
 #include <functional>
@@ -29,6 +30,11 @@ public:
                                       QString directory, QString fileName,
                                       QString displayName = {});
   virtual void refreshTask(const DownloadTaskPtr &task) = 0;
+  // 只读、限量的元数据探测。调用者在后台线程创建并持有 network。
+  static std::expected<DownloadRange, QString>
+  readRange(QNetworkAccessManager &network, const QUrl &url, qint64 first,
+            qint64 last);
+  virtual bool supportsMetadataRanges() const { return false; }
   virtual bool ownsPolling() const { return false; }
 
   static constexpr int historyLimit = 128;

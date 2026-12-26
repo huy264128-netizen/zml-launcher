@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 24 24" role="img" aria-labelledby="title">
+  <title id="title">ZML · 线框方块（绕竖轴旋转 15°）</title>
+  <rect width="24" height="24" fill="#000"/>
+
+  <!-- Back edges, base, uprights, then top. Round caps overlap at each vertex. -->
+  <g fill="none" stroke-width="1.8" stroke-linecap="round">
+    <path stroke="#393939" d="M10.059 13.028 19.244 15.679"/>
+    <path stroke="#555555" d="M10.059 13.028 4.756 17.621"/>
+    <path stroke="#484848" d="M10.059 3.728V13.028"/>
+
+    <path stroke="#a4a4a4" d="M19.244 15.679 13.941 20.272"/>
+    <path stroke="#bcbcbc" d="M4.756 17.621 13.941 20.272"/>
+
+    <path stroke="#888888" d="M19.244 6.379V15.679"/>
+    <path stroke="#dedede" d="M4.756 8.321V17.621 M13.941 10.972V20.272"/>
+
+    <path stroke="#dedede" d="M10.059 3.728 19.244 6.379"/>
+    <path stroke="#fff" d="M10.059 3.728 4.756 8.321"/>
+    <path stroke="#bcbcbc" d="M19.244 6.379 13.941 10.972"/>
+    <path stroke="#fff" d="M4.756 8.321 13.941 10.972"/>
+  </g>
+</svg>

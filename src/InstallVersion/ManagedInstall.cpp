@@ -54,6 +54,11 @@ ManagedInstall::ManagedInstall(GameInstaller &installer, const DotMinecraft &roo
             [this](const QString &type, const QString &error) {
         if (stage == Stage::Manifest && type == "vanilla") fail(error);
     });
+    connect(&installer, &GameInstaller::installationTaskAdded, this,
+            [this](const QString &id, DownloadTaskPtr task) {
+        if (this->receiver && id == name && (stage == Stage::Vanilla || stage == Stage::Loader))
+            emit taskAdded(std::move(task));
+    });
     connect(&installer, &GameInstaller::installationFailed, this,
             [this](const QString &id, const QString &error) {
         if (id == name && stage != Stage::Manifest) fail(error);

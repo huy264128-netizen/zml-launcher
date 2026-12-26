@@ -1,5 +1,12 @@
 # 资源下载与实例资源管理
 
+## 搜索整合包
+
+1. 打开「资源下载」，在左侧的资源类型下拉框中选择「整合包」，再选择 Modrinth 或 [CurseForge](#curseforge-设置)。没有实例也能搜索。
+2. 输入关键词，点击「搜索」。游戏版本和加载器默认不限，也可填写 Minecraft 版本、选择 Fabric、Forge、NeoForge 或 Quilt。选择项目后，可按发布渠道筛选版本并查看文件详情。
+3. 在首页选好游戏目录，回到搜索结果，选择可信的客户端文件并点击「下载并导入整合包…」。Modrinth 使用 `.mrpack`，CurseForge 使用 ZIP。若来源不允许分发或未提供可校验的客户端文件，可点击「项目主页」查看作者说明。
+4. 启动器会切回首页，下载并校验整合包。核对游戏目录、版本和新实例名称，确认后才会安装到新实例。取消导入会清理临时文件。已有本地整合包可直接使用首页的「导入整合包」。
+
 ## 安装到指定实例
 
 1. 在首页双击已有实例，直接打开「资源包」「光影包」「数据包」或「地图」。安装数据包时还要明确选中一个已有存档。
@@ -59,7 +66,7 @@ ctest --test-dir build/resource-tests --output-on-failure
 
 cmake -S tests/offline -B build/resource-ui
 cmake --build build/resource-ui -j2 --target offline_test
-ctest --test-dir build/resource-ui --output-on-failure -R 'offline_(resourceStorage|resourcePage|resourceCards|curseModPage|quiltInstall|cursePackImport)$'
+ctest --test-dir build/resource-ui --output-on-failure -R 'offline_(modpackSearch|resourceStorage|resourcePage|resourceCards|curseModPage|quiltInstall|cursePackImport)$'
 ```
 
 测试覆盖来源分类、分页、权限、依赖、固定文件、校验失败、跨实例去重、存档隔离和 Qt 界面按钮。Quilt 公开发行文件的独立验证见[版本安装](GameInstaller.md)。模拟测试无法验证生产 API 授权、真实整合包运行或各游戏版本的资源格式兼容性。

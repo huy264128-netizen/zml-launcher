@@ -73,15 +73,18 @@ def verify_assets(directory, assets):
               and asset.get("digest") == "sha256:" + sha256(path), f"Invalid GitHub asset: {path.name}")
 
 
-def publish(tag, commit, directory):
+def publish(tag, commit, directory, *, source_archive):
     version = tag[1:]
-    seal(directory, version, commit, verify=True)
+    seal(directory, version, commit, verify=True, source_archive=source_archive)
     preflight(tag, commit)
     notes = ("Ubuntu 26.04 LTS x64 可安装 .deb，或按 ZIP 内的 INSTALL.txt 安装依赖。"
              "Arch Linux x86_64 使用 pacman -U 安装 .pkg.tar.zst。"
              "Fedora 44 选 fc44 RPM，Rocky Linux 10 启用 CRB 和 EPEL 后选 el10 RPM，用 dnf 安装。"
              "Windows x64 请解压 ZIP 后运行 zml.exe。系统安装请使用包管理器更新。"
-             "本包不含游戏、Java 运行时或账户。校验值见 SHA256SUMS。")
+             "本包不含游戏、Java 运行时、账户或源码。校验值见 SHA256SUMS。\n\n"
+             f"对应源码及构建脚本（GPLv3）：https://github.com/{REPOSITORY}/tree/{commit}\n"
+             f"Windows 静态依赖的准确源码 URL 和 SHA-256："
+             f"https://github.com/{REPOSITORY}/blob/{commit}/cmake/windows-dependencies.json")
     subprocess.run(["gh", "release", "create", tag, "--repo", REPOSITORY, "--verify-tag", "--draft",
                     "--title", f"ZML {tag}", "--notes", notes, *sorted(directory.iterdir())], check=True)
     draft = preflight(tag, commit, expect_draft=True)
@@ -103,6 +106,6 @@ if __name__ == "__main__":
         with Path(os.environ["GITHUB_OUTPUT"]).open("a") as output:
             print(f"version={tag[1:]}", file=output)
     elif sys.argv[1:] == ["publish"]:
-        publish(tag, commit, Path("release"))
+        publish(tag, commit, Path("release"), source_archive=Path("source-check/zml-source.tar.gz"))
     else:
         sys.exit("Expected check or publish")

@@ -10,6 +10,7 @@ public:
       : view(view), cursor(begin) {}
 
   QHash<QString, QString> titles;
+  bool canNavigate = false;
 
   // 同批审批收齐后才会运行。等待下一次决定时，上一项已不在等待批准。
   void decided(bool approved) {
@@ -30,7 +31,7 @@ public:
         batch = message.id;
         QList<AssistantTranscript::Call> calls;
         for (const auto &call : message.calls)
-          calls.append({call.id, title(call.name)});
+          calls.append({call.id, title(call.name), destination(call.name)});
         view.beginTools(batch, message.text, calls);
       } else if (message.role == Role::Tool && !batch.isNull()) {
         view.finishTool(batch, message.resultFor, message.text);
@@ -66,6 +67,19 @@ public:
   }
 
 private:
+  AssistantTranscript::Destination destination(const QString &name) const {
+    using enum AssistantTranscript::Destination;
+    if (!canNavigate || !titles.contains(name))
+      return None;
+    if (name == "download_tasks" || name == "control_download" ||
+        name == "version_status")
+      return Downloads;
+    if (name == "instance_history" || name == "manage_instance" ||
+        name == "backup_world" || name == "maintenance_status")
+      return Snapshots;
+    return Instance;
+  }
+
   QString title(const QString &name) const {
     if (titles.contains(name))
       return titles.value(name);

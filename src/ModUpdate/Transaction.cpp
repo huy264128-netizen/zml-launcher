@@ -227,6 +227,12 @@ Result<void> Transaction::prepareIndex() {
     auto metadata = readModMetadata(file.absoluteFilePath(), true);
     if (!metadata && plan->kind != Details::Kind::Undo)
       return std::unexpected(QCoreApplication::translate("ModUpdate", "无法读取新模组的 JAR：%1").arg(path));
+    if (payload.preview &&
+        (!metadata || !metadata->sameConstraints(*payload.preview)))
+      return std::unexpected(
+          QCoreApplication::translate(
+              "ModUpdate", "新模组的清单与预览不一致，请重新检查 · %1")
+              .arg(path));
     auto identity = regularFileIdentity(file.filesystemFilePath());
     if (!identity)
       return changed(path);

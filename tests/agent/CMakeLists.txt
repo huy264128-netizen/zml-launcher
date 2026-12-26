@@ -12,6 +12,7 @@ add_test(NAME agent_test COMMAND agent_test)
 find_package(Qt6 6.9 REQUIRED COMPONENTS Widgets Network Concurrent)
 find_package(Qt6Keychain CONFIG REQUIRED)
 find_package(LibArchive REQUIRED)
+find_package(ZLIB REQUIRED)
 add_library(assistant_test_support STATIC
     ../../include/Agent/Agent.hpp ../../include/Agent/AssistantSettings.hpp
     ../../include/Agent/ChatGptAuth.hpp ../../include/Agent/ModelFetcher.hpp
@@ -37,11 +38,14 @@ add_library(instance_test_support STATIC ../../include/Gui/ChatPage.hpp
     ../../src/Agent/InstanceDiagnostics.cpp ../../src/Agent/InstanceCrashEvidence.cpp
     ../../src/Gui/GameLogParser.cpp
     ../../src/Agent/InstanceAccess.cpp ../../src/Agent/InstanceLogs.cpp
+    ../../src/Agent/ConfigAssistant.cpp ../../src/Agent/ConfigDocument.cpp
+    ../../src/Agent/ConfigPlan.cpp ../../src/Agent/ConfigTransaction.cpp
     ../../src/Agent/InstanceFiles.cpp ../../src/ModLibrary/InstanceMods.cpp
     ../../src/ModLibrary/ModMetadata.cpp ../../src/Agent/InstanceModTools.cpp
     ${update_sources} ../../src/ModSource/ModrinthSource.cpp
     ../../src/InstallVersion/Modpack.cpp ../../src/GameInstance/version.cpp
     ../../src/Download/DownloadTask.cpp ../../include/Download/DownloadManager.hpp
+    ../../src/ModLibrary/ModProbe.cpp ../../src/Download/DownloadRange.cpp
     ../../src/ModLibrary/ModLibrary.cpp ../../src/ModLibrary/ModHashIndex.cpp
     ../../src/ModLibrary/InstanceModManager.cpp)
 if(WIN32)
@@ -50,6 +54,7 @@ if(WIN32)
 else()
     target_sources(instance_test_support PRIVATE ../../src/File/linux/HardLink.cpp)
 endif()
+target_link_libraries(instance_test_support PRIVATE ZLIB::ZLIB)
 target_link_libraries(instance_test_support PUBLIC assistant_test_support Qt6::Widgets LibArchive::LibArchive)
 target_sources(instance_test_support PRIVATE
     ../../src/Agent/ModAssistant.cpp ../../src/Agent/ModAssistantCatalog.cpp

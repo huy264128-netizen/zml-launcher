@@ -1,4 +1,5 @@
 #include "Gui/LaunchDiagnosticsDialog.hpp"
+#include "LauncherSpacing_p.hpp"
 #include "AppContext/JvmScanner.hpp"
 #include "GameInstance/LaunchMode.hpp"
 #include "InstallVersion/GameInstaller.hpp"
@@ -70,7 +71,7 @@ LaunchDiagnosticsDialog::LaunchDiagnosticsDialog(const AppContext &context, QWid
     : QWidget(parent), context(context) {
     setObjectName("launchDiagnosticsPage");
     auto *layout = new QVBoxLayout(this);
-    layout->setContentsMargins(12, 10, 12, 10);
+    layout->setContentsMargins(LauncherSpacing::card);
     auto *hint = new QLabel(tr("文件校验只检查游戏客户端、依赖库和资源，跳过存档和个人模组。日志仅在本机分析。"), this);
     hint->setWordWrap(true);
     layout->addWidget(hint);
@@ -169,9 +170,11 @@ void LaunchDiagnosticsDialog::inspect() {
                   << result->examples;
             if (result->invalid > result->examples.size()) lines << tr("仅列出前 %1 项。").arg(result->examples.size());
             if (result->assetIndexMissing) lines << tr("资源索引不可用。修复时会先下载索引，再检查游戏资源。");
+            if (result->localClientMismatch)
+                lines << tr("本地客户端 JAR 与清单不符，可能经过自定义修改。修复会保留该文件，请自行核对版本来源和备份。");
             if (result->unavailable)
                 lines << tr("其中 %1 个文件没有可用的下载地址，请恢复本地文件或重新安装加载器。").arg(result->unavailable);
-            else repair->setEnabled(true);
+            else repair->setEnabled(result->repairCandidates() > 0);
         }
         report->setPlainText(lines.join('\n') + "\n\n" + summary);
     });

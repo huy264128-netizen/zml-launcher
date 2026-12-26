@@ -46,7 +46,7 @@ MainWindow::MainWindow(TabManager &tabManager, QWidget *parent)
       QSize(720, 480).boundedTo(screen()->availableGeometry().size()));
   resize(QSize(1200, 800).boundedTo(screen()->availableGeometry().size()));
   auto *layout = new QVBoxLayout(this);
-  layout->setContentsMargins(0, 0, 0, 6);
+  layout->setContentsMargins(0, 0, 0, 8);
   layout->setSpacing(0);
   auto *topBar = new TopBar(tabManager, this);
   topBar->setObjectName("launcherBar");
@@ -62,7 +62,7 @@ MainWindow::MainWindow(TabManager &tabManager, QWidget *parent)
   pages->setWidget(pageContainer);
   layout->addWidget(pages, 1);
   auto *footer = new QHBoxLayout;
-  footer->setContentsMargins(16, 0, 4, 0);
+  footer->setContentsMargins(22, 0, 8, 0);
   auto *notice = new QLabel(tr("ZML Launcher  ·  非官方 Minecraft 启动器，未经 "
                                "Mojang 或 Microsoft 批准，与两家公司无关联。"),
                             this);

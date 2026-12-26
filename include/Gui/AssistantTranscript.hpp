@@ -29,9 +29,14 @@ public:
   };
   Q_ENUM(ToolState)
 
+  // 只允许启动器内的固定目的地，模型文本和结果不提供链接或路径。
+  enum class Destination { None, Instance, Downloads, Snapshots };
+  Q_ENUM(Destination)
+
   struct Call {
     QString id;
     QString title;
+    Destination destination = Destination::None;
   };
 
   explicit AssistantTranscript(QWidget *parent = nullptr);
@@ -54,6 +59,9 @@ public:
                     const QString &task = {});
   void finishTool(const QUuid &batch, const QString &call,
                   const QString &result);
+
+signals:
+  void navigate(Destination destination);
 
 protected:
   void resizeEvent(QResizeEvent *event) override;

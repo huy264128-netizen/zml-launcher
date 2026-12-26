@@ -1,4 +1,5 @@
 #include "Gui/DownloadCenterWidget.hpp"
+#include "LauncherSpacing_p.hpp"
 #include "Gui/DownloadListWidget.hpp"
 #include "Gui/DownloadTaskWidget.hpp"
 
@@ -30,7 +31,7 @@ DownloadCenterWidget::DownloadCenterWidget(DownloadManager &downloads,
     : QWidget(parent), manager_(&downloads) {
   setObjectName("downloadCenter");
   auto *layout = new QVBoxLayout(this);
-  layout->setContentsMargins(20, 16, 20, 16);
+  layout->setContentsMargins(LauncherSpacing::page);
   layout->setSpacing(8);
 
   auto *heading = new QHBoxLayout;

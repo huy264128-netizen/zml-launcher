@@ -26,7 +26,7 @@ function(register_curseforge_tests name)
 endfunction()
 
 register_curseforge_tests(ModTests sourceAndSettings candidates dependencyTransactionAndUndoDialog
-    restrictionsAndStaleMetadata dependenciesAndLocalReuse cancelOutstandingRequest
+    automaticManifestSelection restrictionsAndStaleMetadata dependenciesAndLocalReuse cancelOutstandingRequest
     confirmationAndSourceIsolation disabledConflictAndTargetIdentity dependencyOnlyAndRetainedConflict
     rollbackAndCancellation modrinthParity)
 register_curseforge_tests(PackTests migrationEvidence legacyImportAndAssociation updateAndUndo

@@ -1,4 +1,6 @@
 #include "Gui/InstanceManagementPage.hpp"
+#include "LauncherSpacing_p.hpp"
+#include "../Download/InstanceTaskObserver_p.hpp"
 #include "GameInstance/LoaderDisplayName.hpp"
 #include "Gui/InstanceSyncDialog.hpp"
 #include "Automation/InstanceAutomation.hpp"
@@ -19,6 +21,7 @@
 #include <QFutureWatcher>
 #include <QtConcurrentRun>
 #include "InstallVersion/PackImport.hpp"
+#include "ModLibrary/ResourceInstaller.hpp"
 #include "ModSource/CurseForgeSource.hpp"
 #include "Gui/CurseForgeSettings.hpp"
 #include <QDialog>
@@ -72,7 +75,7 @@ InstanceManagementPage::InstanceManagementPage(AppContext &context, GameInstalle
     : QWidget(parent), context(context), installer(installer) {
     policies = new zml::automation::InstanceAutomation(context.launcherProfileDir, context.storageAccounts(), this);
     auto *layout = new QHBoxLayout(this);
-    layout->setContentsMargins(16, 16, 16, 16);
+    layout->setContentsMargins(LauncherSpacing::page);
     layout->setSpacing(16);
     auto *left = new QWidget(this);
     left->setMinimumWidth(300);
@@ -87,7 +90,9 @@ InstanceManagementPage::InstanceManagementPage(AppContext &context, GameInstalle
     leftLayout->setContentsMargins(0, 0, 0, 0);
     leftLayout->setSpacing(10);
     auto *title = new QLabel(tr("游戏实例"), navigation);
-    leftLayout->addWidget(title);
+    sidebarHeading = new QHBoxLayout;
+    sidebarHeading->addWidget(title, 1);
+    leftLayout->addLayout(sidebarHeading);
     directoryControls = new QWidget(navigation);
     auto *directoryLayout = new QVBoxLayout(directoryControls);
     directoryLayout->setContentsMargins(0, 0, 0, 0);
@@ -265,7 +270,7 @@ InstanceManagementPage::~InstanceManagementPage() { delete tree; }
 void InstanceManagementPage::setupSettings() {
     auto *settingsLayout = new QVBoxLayout(settings);
     settingsLayout->addWidget(heading);
-    settingsLayout->setSpacing(8);
+    settingsLayout->setSpacing(6);
     auto *buttons = new QHBoxLayout;
     refresh = new QPushButton(tr("刷新版本列表"), settings);
     refresh->setObjectName("refreshManagementManifests");
@@ -750,13 +755,37 @@ bool InstanceManagementPage::availableName(const QString &name) const {
         !QFileInfo::exists(minecraft->dotMinecraftDirectory.filePath("versions/" + name));
 }
 
+void InstanceManagementPage::importOnlineModpack(const QString &sourceId, const ModFile &file) {
+    if (busy || !minecraft) return;
+    tabs->setCurrentWidget(settings);
+    setBusy(true);
+    status->setText(tr("正在下载并校验整合包 %1…").arg(file.fileName));
+    (void)downloadModpackArchive(installer.downloads(), sourceId, file, [this](DownloadTaskPtr task) {
+        emit taskAdded(task);
+    }).then(this, [this, name = file.fileName](ArchiveDownload archive) {
+        if (!archive) { setBusy(false); fail(archive.error()); return; }
+        const auto path = (*archive)->filePath(name);
+        readModpack(path, {}, std::move(*archive));
+    });
+}
+
 void InstanceManagementPage::importModpack(const QString &path, const QString &requestedName) {
     if (busy || !minecraft) return;
     tabs->setCurrentWidget(settings);
     setBusy(true);
+    readModpack(path, requestedName);
+}
+
+void InstanceManagementPage::readModpack(const QString &path, const QString &requestedName,
+                                         std::shared_ptr<QTemporaryDir> archive) {
     status->setText(tr("正在读取整合包…"));
-    (void)QtConcurrent::run(&PackImport::open, path, minecraft->dotMinecraftDirectory)
-        .then(this, [this, requestedName, path](std::expected<PackImport, QString> result) {
+    (void)QtConcurrent::run([path, root = minecraft->dotMinecraftDirectory,
+                             archive = std::move(archive)]() -> std::expected<PackImport, QString> {
+        auto result = PackImport::open(path, root);
+        if (archive && result && result->isCurseForge() != path.endsWith(".zip", Qt::CaseInsensitive))
+            return std::unexpected(tr("整合包清单与下载来源不符。"));
+        return result;
+    }).then(this, [this, requestedName, path](std::expected<PackImport, QString> result) {
         if (!result) { setBusy(false); fail(result.error()); return; }
         auto job = std::make_shared<PackImport>(std::move(*result));
         QString name = requestedName.trimmed();
@@ -769,6 +798,10 @@ void InstanceManagementPage::importModpack(const QString &path, const QString &r
                                         .arg(job->taskName(), job->pack->spec.minecraftVersion), &dialog);
             info->setTextFormat(Qt::PlainText);
             layout->addWidget(info);
+            auto *directory = new QLabel(tr("游戏目录：%1").arg(QDir::toNativeSeparators(currentMinecraftDirectory())), &dialog);
+            directory->setTextFormat(Qt::PlainText);
+            directory->setWordWrap(true);
+            layout->addWidget(directory);
             if (job->isCurseForge() && path.endsWith(".json", Qt::CaseInsensitive))
                 layout->addWidget(new QLabel(tr("只导入清单中列出的文件。要同时导入随包提供的配置等文件，请选择完整的 ZIP 包。"), &dialog));
             auto *optional = new QCheckBox(tr("同时安装 %1 个可选文件").arg(job->optionalCount()), &dialog);
@@ -920,6 +953,13 @@ void InstanceManagementPage::installAndStore(const QString &name, const VersionS
     setBusy(true);
     status->setText(tr("正在检查本机是否已安装所选版本…"));
     auto *job = new ManagedInstall(installer, *minecraft, spec, this);
+    if (!create && editingIdentity) {
+        const QDir game(minecraft->dotMinecraftDirectory.filePath("instances/" + name));
+        if (directoryIdentity(game.filesystemAbsolutePath()) == *editingIdentity) {
+            if (auto added = zml::downloads::forInstance(installer.downloads(), game))
+                connect(job, &ManagedInstall::taskAdded, job, std::move(added));
+        }
+    }
     connect(job, &ManagedInstall::installing, status, &QLabel::setText);
     connect(job, &ManagedInstall::failed, this, [this](const QString &error, const QString &path) {
         setBusy(false);

@@ -1,9 +1,11 @@
 #include "Gui/MirrorSettingsSection.hpp"
 #include "AppContext/ConfigManager.hpp"
-#include "Download/MirrorSources.hpp"
+#include "Download/MirrorRanker.hpp"
 #include "ModSource/CurseForgeSource.hpp"
 #include <QApplication>
 #include <QBoxLayout>
+#include <QCheckBox>
+#include <QFile>
 #include <QLabel>
 #include <QLineEdit>
 #include <QListWidget>
@@ -42,15 +44,26 @@ QLabel *label(QWidget *parent, const QString &text = {}, bool heading = false) {
 
 struct MirrorSettingsSection::Preferences {
   QString path;
+  QString policyPath;
+  bool automatic = true;
   QList<Preference> entries;
+  MirrorRanker ranker;
 
   explicit Preferences(const QDir &profile)
-      : path(profile.filePath("mirrorSources.json")) {
+      : path(profile.filePath("mirrorSources.json")),
+        policyPath(profile.filePath("mirrorPolicy.json")) {
+    KVConfigManager policy(policyPath);
+    policy.bind("autoRankOnStartup", automatic);
+    policy.read();
     QList<Preference> saved;
     ArrayConfigManager<Preference> manager(path, saved);
-    manager.read();
+    const bool hasConfig = QFile::exists(path);
+    if (hasConfig)
+      manager.read();
     for (const auto &service : services) {
       Preference entry{service.id, {"official", service.mirror}, {"official"}};
+      if (!hasConfig)
+        entry.enabled = entry.order;
       for (const auto &item : std::as_const(saved)) {
         if (item.service != entry.service || item.order.size() != 2 ||
             !item.order.contains("official") ||
@@ -67,6 +80,22 @@ struct MirrorSettingsSection::Preferences {
       Routes::setEnabled(service.platform, entry.enabled);
       entries.append(entry);
     }
+    if (automatic)
+      ranker.start();
+  }
+
+  bool saveAutoRank(bool enabled) {
+    KVConfigManager policy(policyPath);
+    policy.bind("autoRankOnStartup", enabled);
+    ConfigWriteBatch batch;
+    if (!policy.stage(batch) || !batch.commit())
+      return false;
+    automatic = enabled;
+    if (automatic)
+      ranker.start();
+    else
+      ranker.reset();
+    return true;
   }
 
   bool save(int index, Preference entry) {
@@ -77,6 +106,7 @@ struct MirrorSettingsSection::Preferences {
     if (!manager.stage(batch) || !batch.commit())
       return false;
     entries = std::move(candidate);
+    ranker.discard(services[index].platform);
     Routes::setEnabled(services[index].platform, entry.enabled);
     return true;
   }
@@ -106,11 +136,16 @@ MirrorSettingsSection::MirrorSettingsSection(std::shared_ptr<Preferences> prefs,
   auto *column = new QVBoxLayout(this);
   column->setContentsMargins(2, 4, 6, 4);
   column->setSpacing(10);
+  autoRank = new QCheckBox(tr("启动时按延迟自动排序"), this);
+  autoRank->setObjectName("mirrorAutoRank");
+  autoRank->setChecked(preferences->automatic);
+  column->addWidget(autoRank);
+  column->addWidget(label(this, tr("每个服务优先使用延迟较低的已勾选源。关闭后恢复手动顺序。")));
   tabs = new QTabBar(this);
   tabs->setObjectName("mirrorServices");
   tabs->setAccessibleName(tr("下载服务"));
   tabs->setStyleSheet(
-      "QTabBar#mirrorServices::tab { padding: 6px 5px; margin-right: 1px; }");
+      "QTabBar#mirrorServices::tab { padding: 8px; margin-right: 1px; }");
   tabs->setExpanding(false);
   tabs->setUsesScrollButtons(true);
   tabs->setElideMode(Qt::ElideNone);
@@ -153,7 +188,7 @@ MirrorSettingsSection::MirrorSettingsSection(std::shared_ptr<Preferences> prefs,
   column->addWidget(scope);
   column->addWidget(label(
       this,
-      tr("勾选要使用的下载源，再用「上移」和「下移」调整尝试顺序。优先使用最上方的已勾选项，更改自动保存。")));
+      tr("按列表顺序尝试已勾选的源。手动调整会自动保存，本次运行以调整后的顺序为准。")));
   sources = new QListWidget(this);
   sources->setObjectName("mirrorPriority");
   sources->setAccessibleName(tr("下载源优先顺序"));
@@ -178,6 +213,11 @@ MirrorSettingsSection::MirrorSettingsSection(std::shared_ptr<Preferences> prefs,
   column->addWidget(keyForm);
   column->addStretch();
 
+  connect(autoRank, &QCheckBox::toggled, this, &MirrorSettingsSection::setAutoRank);
+  connect(&preferences->ranker, &MirrorRanker::ranked, this, [this](Platform platform) {
+    if (services[tabs->currentIndex()].platform == platform)
+      refreshSources(sources->currentIndex().data(Qt::UserRole).toString());
+  });
   connect(tabs, &QTabBar::currentChanged, this, [this] { showService(); });
   connect(up, &QPushButton::clicked, this, [this] { moveSource(-1); });
   connect(down, &QPushButton::clicked, this, [this] { moveSource(1); });
@@ -186,7 +226,7 @@ MirrorSettingsSection::MirrorSettingsSection(std::shared_ptr<Preferences> prefs,
   connect(sources, &QListWidget::itemChanged, this,
           [this](QListWidgetItem *item) {
             sources->setCurrentItem(item);
-            saveOrder();
+            saveOrder(false);
           });
   connect(this, &SettingsSection::refreshRequested, this,
           &MirrorSettingsSection::refreshAvailability);
@@ -201,9 +241,8 @@ void MirrorSettingsSection::selectService(const QString &id) {
       tabs->setCurrentIndex(i);
 }
 
-void MirrorSettingsSection::showService(int row) {
+void MirrorSettingsSection::showService(const QString &selection) {
   const auto index = tabs->currentIndex();
-  const auto &entry = preferences->entries.at(index);
   const auto platform = services[index].platform;
   QString description;
   switch (platform) {
@@ -235,14 +274,33 @@ void MirrorSettingsSection::showService(int row) {
     break;
   }
   scope->setText(description);
+  refreshSources(selection);
+  notice->setText(
+      platform == Platform::CurseForge
+          ? tr("查询 CurseForge 官方源需要 API 密钥。使用 MCIM 无需密钥。")
+          : tr("请只启用可信的镜像源。"));
+  refreshAvailability();
+}
+
+void MirrorSettingsSection::refreshSources(const QString &selection) {
+  const auto index = tabs->currentIndex();
+  const auto &entry = preferences->entries.at(index);
+  const auto platform = services[index].platform;
+  const auto &ranker = preferences->ranker;
+  const auto order = ranker.tracks(platform) ? Routes::enabled(platform) : entry.order;
   const QSignalBlocker blocker(sources);
   int position = 0;
-  for (const auto &id : entry.order) {
-    const auto name =
+  for (const auto &id : order) {
+    auto name =
         id == "official" ? tr("官方源")
         : id == "mcim"
-            ? QStringLiteral("MCIM   ·   mod.mcimirror.top")
-            : QStringLiteral("BMCLAPI   ·   bmclapi2.bangbang93.com");
+            ? QStringLiteral("MCIM   ·   ") + mcimHost
+            : QStringLiteral("BMCLAPI   ·   ") + bmclHost;
+    if (ranker.tracks(platform)) {
+      const auto ms = ranker.latency(platform, id);
+      const auto latency = !ms ? tr("测速中…") : *ms < 0 ? tr("测速失败") : tr("%1 ms").arg(*ms);
+      name += QStringLiteral("   ·   ") + latency;
+    }
     auto *item = sources->item(position++);
     if (!item)
       item = new QListWidgetItem(sources);
@@ -251,16 +309,23 @@ void MirrorSettingsSection::showService(int row) {
     item->setData(Qt::UserRole, id);
     item->setCheckState(entry.enabled.contains(id) ? Qt::Checked
                                                    : Qt::Unchecked);
-    item->setSizeHint({0, fontMetrics().height() + 18});
+    item->setSizeHint({0, fontMetrics().height() + 22});
   }
-  sources->setFixedHeight(sources->count() * (fontMetrics().height() + 18) +
-                          2 * sources->frameWidth() + 6);
-  sources->setCurrentRow(row);
-  notice->setText(
-      platform == Platform::CurseForge
-          ? tr("查询 CurseForge 官方源需要 API 密钥。使用 MCIM 无需密钥。")
-          : tr("请只启用可信的镜像源。"));
-  refreshAvailability();
+  sources->ensurePolished();
+  sources->setFixedHeight(sources->count() * sources->sizeHintForRow(0) +
+                          2 * sources->frameWidth());
+  sources->setCurrentRow(qMax(0, order.indexOf(selection)));
+  updateControls();
+}
+
+void MirrorSettingsSection::setAutoRank(bool enabled) {
+  if (!canWrite() || !mayWrite || !mayWrite() || !preferences->saveAutoRank(enabled)) {
+    const QSignalBlocker block(autoRank);
+    autoRank->setChecked(preferences->automatic);
+    notice->setText(tr("无法保存自动排序设置，已恢复原设置。"));
+    return;
+  }
+  showService(sources->currentIndex().data(Qt::UserRole).toString());
 }
 
 void MirrorSettingsSection::moveSource(int offset) {
@@ -272,12 +337,12 @@ void MirrorSettingsSection::moveSource(int offset) {
     sources->insertItem(row + offset, sources->takeItem(row));
     sources->setCurrentRow(row + offset);
   }
-  saveOrder();
+  saveOrder(true);
 }
 
-void MirrorSettingsSection::saveOrder() {
+void MirrorSettingsSection::saveOrder(bool moved) {
   const int index = tabs->currentIndex();
-  const int selected = sources->currentRow();
+  const auto selection = sources->currentIndex().data(Qt::UserRole).toString();
   Preference entry{services[index].id, {}, {}};
   for (int i = 0; i < sources->count(); ++i) {
     auto *item = sources->item(i);
@@ -286,15 +351,18 @@ void MirrorSettingsSection::saveOrder() {
     if (item->checkState() == Qt::Checked)
       entry.enabled.append(id);
   }
+  // 仅勾选来源时，不能顺带把本轮测速顺序保存为手动顺序。
+  if (!moved)
+    entry.order = preferences->entries.at(index).order;
   if (entry.enabled.isEmpty() || !canWrite() || !mayWrite || !mayWrite() ||
       !preferences->save(index, entry)) {
-    showService(selected);
+    showService(selection);
     notice->setText(entry.enabled.isEmpty()
                         ? tr("请至少勾选一个下载源。")
                         : tr("保存失败，已恢复上次保存的顺序和启用状态。"));
     return;
   }
-  showService(selected);
+  showService(selection);
   emit sourceChanged(entry.service);
 }
 
@@ -393,6 +461,7 @@ void MirrorSettingsSection::refreshAvailability() {
 void MirrorSettingsSection::updateControls() {
   const bool writable = canWrite();
   const bool dirty = state().dirty;
+  autoRank->setEnabled(writable);
   sources->setEnabled(writable);
   const auto row = sources->currentRow();
   up->setEnabled(writable && row > 0);

@@ -4,7 +4,8 @@
 #include "Gui/DownloadCenterWidget.hpp"
 #include "Gui/DownloadsSettingsSection.hpp"
 #include "Gui/MirrorSettingsSection.hpp"
-#include "Download/MirrorSources.hpp"
+#include "Download/MirrorRanker.hpp"
+#include <QCheckBox>
 #include <QTabBar>
 #include "Gui/MainWindow.hpp"
 #include "Gui/TabManager.hpp"
@@ -98,11 +99,14 @@ signals:
 private slots:
   void init() { QVERIFY(!CurseForgeSource::configured()); }
   void cleanup() {
+    zml::sources::MirrorRanker::probeFixture = {};
     CurseForgeSource::setFixturePort(0);
     QVERIFY(CurseForgeSource::setSessionKey({}));
   }
   void factoryAndCenter();
   void mirrorOrder();
+  void mirrorStartupRanking();
+  void mirrorRankingOverrides();
   void refusalAndRetry();
   void authorizationAndDraft();
   void missingServiceAndUnsupportedBackend();
@@ -376,6 +380,7 @@ void DownloadsSettingsTest::missingServiceAndUnsupportedBackend() {
 void DownloadsSettingsTest::mirrorOrder() {
   using namespace zml::sources;
   QTemporaryDir profile;
+  QVERIFY(profile.isValid());
   QDir dir(profile.path());
   const auto restore = qScopeGuard([] {
     for (const auto &service : services)
@@ -383,6 +388,10 @@ void DownloadsSettingsTest::mirrorOrder() {
   });
   SettingsPage page;
   QVERIFY(page.registerPage(Mirrors::page(dir, allow)));
+  for (const auto &service : services)
+    QCOMPARE(Routes::enabled(service.platform), QStringList({"official", service.mirror}));
+  QVERIFY(CurseForgeSource::available() && !CurseForgeSource::configured());
+  QVERIFY(!dir.exists("mirrorSources.json"));
   page.show();
   auto *section = page.findChild<Mirrors *>();
   auto *tabs = page.findChild<QTabBar *>("mirrorServices");
@@ -397,7 +406,9 @@ void DownloadsSettingsTest::mirrorOrder() {
     QCOMPARE(tabs->tabData(tabs->currentIndex()).toString(), service.id);
     QCOMPARE(list->count(), 2);
     QCOMPARE(list->item(0)->checkState(), Qt::Checked);
-    QCOMPARE(list->item(1)->checkState(), Qt::Unchecked);
+    QCOMPARE(list->item(1)->checkState(), Qt::Checked);
+    list->item(1)->setCheckState(Qt::Unchecked);
+    QCOMPARE(Routes::enabled(service.platform), QStringList({"official"}));
     list->item(0)->setCheckState(Qt::Unchecked);
     QCOMPARE(list->item(0)->checkState(), Qt::Checked);
     list->item(1)->setCheckState(Qt::Checked);
@@ -410,7 +421,7 @@ void DownloadsSettingsTest::mirrorOrder() {
     list->item(1)->setCheckState(Qt::Unchecked);
     QCOMPARE(Routes::enabled(service.platform), QStringList({service.mirror}));
   }
-  QCOMPARE(changes.count(), 45);
+  QCOMPARE(changes.count(), 6 * tabs->count());
   QVERIFY(CurseForgeSource::available() && !CurseForgeSource::configured());
   for (const auto &service : services)
     Routes::setEnabled(service.platform, {"official"});
@@ -430,6 +441,144 @@ void DownloadsSettingsTest::mirrorOrder() {
   QCOMPARE(Routes::enabled(Platform::Minecraft), QStringList({"bmclapi"}));
 }
 
+void DownloadsSettingsTest::mirrorStartupRanking() {
+  using namespace zml::sources;
+  QTemporaryDir profile;
+  QVERIFY(profile.isValid());
+  QDir dir(profile.path());
+  QStringList probes;
+  MirrorRanker::probeFixture = [&](const QString &host, QObject *, auto finish) {
+    probes.append(host);
+    if (host == bmclHost)
+      finish(32);
+    else if (host == "resources.download.minecraft.net")
+      finish(12);
+    else if (host == "libraries.minecraft.net")
+      finish(32);
+    else if (host == "api.modrinth.com")
+      finish(-1);
+    else if (host == mcimHost)
+      finish(70);
+    else
+      finish(60);
+  };
+
+  {
+    SettingsPage page;
+    QVERIFY(page.registerPage(Mirrors::page(dir, allow)));
+    // 尚未打开设置页，先用配置顺序；同一主机仅发起一次握手。
+    QVERIFY(probes.isEmpty());
+    QCOMPARE(Routes::enabled(Platform::Minecraft).first(), "official");
+    QTRY_COMPARE(probes.size(), 11);
+    QCOMPARE(probes.count(bmclHost), 1);
+    QCOMPARE(probes.count(mcimHost), 1);
+    QVERIFY(!page.findChild<Mirrors *>());
+    QCOMPARE(Routes::enabled(Platform::Minecraft), QStringList({"bmclapi", "official"}));
+    QCOMPARE(Routes::enabled(Platform::Assets).first(), "official");
+    QCOMPARE(Routes::enabled(Platform::Libraries).first(), "official");
+    QCOMPARE(Routes::enabled(Platform::Modrinth), QStringList({"mcim", "official"}));
+    QCOMPARE(Routes::enabled(Platform::CurseForge).first(), "official");
+    QCOMPARE(fileUrls({"https://piston-meta.mojang.com/mc/game/version_manifest_v2.json"}).first(),
+             "https://bmclapi2.bangbang93.com/mc/game/version_manifest_v2.json");
+    QVERIFY(!dir.exists("mirrorSources.json") && !dir.exists("mirrorPolicy.json"));
+
+    page.show();
+    auto *toggle = page.findChild<QCheckBox *>("mirrorAutoRank");
+    auto *list = page.findChild<QListWidget *>("mirrorPriority");
+    QVERIFY(toggle && toggle->isChecked() && list);
+    QCOMPARE(list->item(0)->data(Qt::UserRole).toString(), "bmclapi");
+    QVERIFY(list->item(0)->text().contains("32 ms"));
+    QVERIFY(list->item(1)->text().contains("60 ms"));
+    QVERIFY(dir.mkdir("mirrorPolicy.json"));
+    toggle->click();
+    QVERIFY(toggle->isChecked());
+    QCOMPARE(Routes::enabled(Platform::Minecraft).first(), "bmclapi");
+    QVERIFY(dir.rmdir("mirrorPolicy.json"));
+    toggle->click();
+    QVERIFY(!toggle->isChecked());
+    QCOMPARE(list->item(0)->data(Qt::UserRole).toString(), "official");
+    QVERIFY(!list->item(0)->text().contains("ms"));
+    for (const auto &service : services)
+      QCOMPARE(Routes::enabled(service.platform), QStringList({"official", service.mirror}));
+    QVERIFY(!dir.exists("mirrorSources.json"));
+  }
+  probes.clear();
+  SettingsPage reopened;
+  QVERIFY(reopened.registerPage(Mirrors::page(dir, allow)));
+  reopened.show();
+  QCoreApplication::processEvents();
+  auto *toggle = reopened.findChild<QCheckBox *>("mirrorAutoRank");
+  QVERIFY(toggle && !toggle->isChecked());
+  QVERIFY(probes.isEmpty());
+  toggle->click();
+  QTRY_COMPARE(Routes::enabled(Platform::Minecraft).first(), "bmclapi");
+  auto *list = reopened.findChild<QListWidget *>("mirrorPriority");
+  QCOMPARE(list->currentItem()->data(Qt::UserRole).toString(), "official");
+  QCOMPARE(list->currentRow(), 1);
+  list->item(0)->setCheckState(Qt::Unchecked);
+  QCOMPARE(Routes::enabled(Platform::Minecraft), QStringList({"official"}));
+  QCOMPARE(list->item(0)->data(Qt::UserRole).toString(), "official");
+  QFile file(dir.filePath("mirrorSources.json"));
+  QVERIFY(file.open(QIODevice::ReadOnly));
+  const auto entries = QJsonDocument::fromJson(file.readAll()).array();
+  for (const auto &entry : entries)
+    QCOMPARE(entry.toObject().value("order").toArray().first().toString(), "official");
+}
+
+void DownloadsSettingsTest::mirrorRankingOverrides() {
+  using namespace zml::sources;
+  QTemporaryDir profile;
+  QVERIFY(profile.isValid());
+  QDir dir(profile.path());
+  QFile file(dir.filePath("mirrorSources.json"));
+  QVERIFY(file.open(QIODevice::WriteOnly));
+  file.write(R"([
+    {"service":"minecraft","order":["official","bmclapi"],"enabled":["official","bmclapi"]},
+    {"service":"assets","order":["official","bmclapi"],"enabled":["official","bmclapi"]},
+    {"service":"libraries","order":["official","bmclapi"],"enabled":["official"]},
+    {"service":"modrinth","order":["mcim","official"],"enabled":["mcim","official"]}
+  ])");
+  file.close();
+  QMap<QString, QPointer<QObject>> pending;
+  MirrorRanker::probeFixture = [&](const QString &host, QObject *owner, auto finish) {
+    pending.insert(host, owner);
+    if (host == bmclHost)
+      finish(28);
+    else if (host == mcimHost || host == "api.modrinth.com")
+      finish(-1);
+  };
+  SettingsPage page;
+  QVERIFY(page.registerPage(Mirrors::page(dir, allow)));
+  page.show();
+  QTRY_COMPARE(pending.size(), 5);
+  QVERIFY(!pending.contains("libraries.minecraft.net"));
+  QVERIFY(!pending.contains("api.curseforge.com"));
+  QCOMPARE(Routes::enabled(Platform::Modrinth), QStringList({"mcim", "official"}));
+  auto *list = page.findChild<QListWidget *>("mirrorPriority");
+  auto *down = page.findChild<QPushButton *>("mirrorDown");
+  auto *toggle = page.findChild<QCheckBox *>("mirrorAutoRank");
+  QVERIFY(list && down && toggle && toggle->isChecked());
+  QVERIFY(list->item(0)->text().contains("测速中"));
+  down->click();
+  QCOMPARE(Routes::enabled(Platform::Minecraft).first(), "bmclapi");
+  QVERIFY(!pending.value("piston-meta.mojang.com"));
+  auto assets = pending.value("resources.download.minecraft.net");
+  QVERIFY(assets);
+  toggle->click();
+  QVERIFY(!assets);
+  QCOMPARE(Routes::enabled(Platform::Minecraft).first(), "bmclapi");
+  QCOMPARE(Routes::enabled(Platform::Assets).first(), "official");
+  toggle->click();
+  page.findChild<Mirrors *>()->selectService("assets");
+  // 官方源无响应，超时后仍保留为备用来源。
+  QTRY_COMPARE_WITH_TIMEOUT(Routes::enabled(Platform::Assets),
+                            QStringList({"bmclapi", "official"}), 6000);
+  QVERIFY(list->item(1)->text().contains("测速失败"));
+  toggle->click();
+  QCOMPARE(Routes::enabled(Platform::Assets).first(), "official");
+  QCOMPARE(Routes::enabled(Platform::Minecraft).first(), "bmclapi");
+}
+
 void DownloadsSettingsTest::sessionKeyAndConfiguration() {
   QTemporaryDir profile;
   QVERIFY(profile.isValid());
@@ -445,7 +594,9 @@ void DownloadsSettingsTest::sessionKeyAndConfiguration() {
 
   MockApi api;
   QVERIFY(api.listen(QHostAddress::LocalHost));
-  api.respond = [](const auto &request) {
+  api.respond = [](MockApi::Request request) {
+    if (request.url.path() == "/curseforge/v1/mods/search")
+      request.url.setPath("/v1/mods/search");
     return MockApi::curse(request, MockApi::project(), MockApi::file());
   };
   CurseForgeSource::setFixturePort(api.serverPort());
@@ -519,11 +670,12 @@ void DownloadsSettingsTest::sessionKeyAndConfiguration() {
   QVERIFY(!CurseForgeSource::configured());
   QVERIFY(!form.clear->isEnabled());
   QVERIFY(form.status->text().contains("未设置"));
-  auto rejected = source.search({});
-  QTRY_VERIFY(rejected.isFinished());
-  QVERIFY(!rejected.result().has_value());
-  QCOMPARE(rejected.result().error().code, ModSourceError::Code::AccessDenied);
-  QCOMPARE(api.received.size(), 1);
+  auto mirrored = source.search({});
+  QTRY_VERIFY(mirrored.isFinished());
+  QVERIFY(mirrored.result().has_value());
+  QCOMPARE(api.received.size(), 2);
+  QCOMPARE(api.received.last().url.path(), "/curseforge/v1/mods/search");
+  QVERIFY(!api.received.last().keyMatches);
 
   QVERIFY(context.requireInit && !context.settings.initialized);
   QVERIFY(!context.settings.scanJavaOnStartup);
@@ -531,6 +683,15 @@ void DownloadsSettingsTest::sessionKeyAndConfiguration() {
   QCOMPARE(config.readAll(), original);
   QCOMPARE(context.launcherProfileDir.entryList(QDir::Files | QDir::Hidden),
            QStringList{"launcher.json"});
+
+  auto *list = form.section->findChild<QListWidget *>("mirrorPriority");
+  QVERIFY(list && list->count() == 2);
+  list->item(1)->setCheckState(Qt::Unchecked);
+  auto rejected = source.search({});
+  QTRY_VERIFY(rejected.isFinished());
+  QVERIFY(!rejected.result().has_value());
+  QCOMPARE(rejected.result().error().code, ModSourceError::Code::AccessDenied);
+  QCOMPARE(api.received.size(), 2);
 }
 
 void DownloadsSettingsTest::invalidKeyAndExternalChanges() {

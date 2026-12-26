@@ -130,12 +130,18 @@ QStringList strings(const QJsonValue &array) {
 QString projectType(ResourceKind kind) {
   switch (kind) {
   case ResourceKind::Mod: return "mod";
+  case ResourceKind::Modpack: return "modpack";
   case ResourceKind::ResourcePack: return "resourcepack";
   case ResourceKind::ShaderPack: return "shader";
   case ResourceKind::DataPack: return "datapack";
   case ResourceKind::World: return {};
   }
   return {};
+}
+
+bool matchesPackType(const QJsonObject &project, ResourceKind kind) {
+  return kind != ResourceKind::Modpack || !project.contains("project_type") ||
+         project["project_type"] == "modpack";
 }
 
 ModSummary summary(const QJsonObject &object, const QString &id,
@@ -368,7 +374,7 @@ QFuture<Result<ModSearchPage>> ModrinthSource::search(ModSearchQuery query) {
   QJsonArray facets{QJsonArray{"project_type:" + type}};
   if (!query.filter.minecraftVersion.isEmpty())
     facets.append(QJsonArray{"versions:" + query.filter.minecraftVersion});
-  if (kind == ResourceKind::Mod && !query.filter.loader.isEmpty())
+  if (query.filter.filtersLoader())
     facets.append(QJsonArray{"categories:" + query.filter.loader});
   QUrlQuery params;
   params.addQueryItem("query", query.keyword);
@@ -391,6 +397,9 @@ QFuture<Result<ModSearchPage>> ModrinthSource::search(ModSearchQuery query) {
       if (!validId(id))
         return finish(promise, error(Code::InvalidData,
                                      QCoreApplication::translate("ModSource", "Modrinth 返回了无效的项目 ID。")));
+      if (!matchesPackType(entry, kind))
+        return finish(promise, error(Code::InvalidData,
+                                     QCoreApplication::translate("ModSource", "Modrinth 返回了无效的项目信息。")));
       page.projects.append(summary(entry, id, mirrorSnapshot, kind));
     }
     const auto next = offset + page.projects.size();
@@ -430,13 +439,13 @@ QFuture<Result<ModInfo>> ModrinthSource::getModInfo(ModInfoQuery query) {
                             mirrorSnapshot](const QString &id,
                                             std::optional<ModRelease> version) {
     auto completeProject = [this, promise, filter, offset, mirrorSnapshot,
-                            version =
-                                std::move(version)](Response response) mutable {
+                            requestedId = id, version = std::move(version)](Response response) mutable {
       if (!response)
         return finish(promise, std::unexpected(response.error()));
       const auto project = response->object();
       const auto id = project["id"].toString();
-      if (!validId(id))
+      if (!validId(id) || !matchesPackType(project, filter.kind) ||
+          (filter.kind == ResourceKind::Modpack && id != requestedId))
         return finish(promise, error(Code::InvalidData,
                                      QCoreApplication::translate("ModSource", "Modrinth 返回了无效的项目信息。")));
       cachedProjectId = id;
@@ -450,7 +459,7 @@ QFuture<Result<ModInfo>> ModrinthSource::getModInfo(ModInfoQuery query) {
       }
       QUrlQuery params;
       QString loader;
-      if (filter.kind == ResourceKind::Mod)
+      if (filter.filtersLoader())
         loader = filter.loader;
       else if (filter.kind == ResourceKind::DataPack)
         loader = "datapack"; // 同一个项目可能同时发布 JAR 和数据包。

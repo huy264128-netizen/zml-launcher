@@ -19,6 +19,7 @@
 #include <QPointer>
 #include <QSaveFile>
 #include <QTemporaryDir>
+#include <QTemporaryFile>
 #include <QTimer>
 #include <QtConcurrentRun>
 #include <algorithm>
@@ -100,7 +101,25 @@ Result<bool> verified(const QString &path, const File &expected, const Cancel &c
     return true;
 }
 
-Result<void> promote(const QDir &root, const QString &source, const File &file, const Cancel &cancelled) {
+// 按实际 JAR 所属目录核对托管标记。继承链和 jar 字段可指向另一目录，
+// 不能用子版本的标志、目录名或相同的 Minecraft/加载器组合推断所有权。
+bool managedClient(const QDir &root, const QString &path) {
+    const auto marker = QFileInfo(path).dir().filePath("zml/version.json");
+    if (!destination(root, marker, false)) return false;
+    QFile input(marker);
+    return input.open(QIODevice::ReadOnly) && input.size() <= 64 * 1024 &&
+           QJsonDocument::fromJson(input.readAll()).object()["managed"] == true;
+}
+
+bool protectedClient(const QDir &root, const File &file) {
+    return file.kind == File::Kind::Client && QFileInfo::exists(file.path) &&
+           !managedClient(root, file.path);
+}
+
+enum class ClientWrite { Standard, CreateOnly, ManagedRepair };
+
+Result<void> promote(const QDir &root, const QString &source, const File &file, const Cancel &cancelled,
+                     ClientWrite clientWrite = ClientWrite::Standard) {
     auto check = verified(source, file, cancelled);
     if (!check) return std::unexpected(check.error());
     if (!*check)
@@ -108,8 +127,14 @@ Result<void> promote(const QDir &root, const QString &source, const File &file, 
     auto safe = destination(root, file.path, true);
     if (!safe) return safe;
     QFile input(source);
-    QSaveFile output(file.path);
-    if (!input.open(QIODevice::ReadOnly) || !output.open(QIODevice::WriteOnly))
+    // 缺失的本地客户端只允许首次发布。下载期间用户放入的 JAR 也不能被覆盖。
+    const bool createOnly = clientWrite == ClientWrite::CreateOnly;
+    QTemporaryFile local(file.path + ".XXXXXX");
+    QSaveFile replacement(file.path);
+    QFileDevice &output = createOnly ? static_cast<QFileDevice &>(local)
+                                     : static_cast<QFileDevice &>(replacement);
+    if (!input.open(QIODevice::ReadOnly) ||
+        !(createOnly ? local.open() : replacement.open(QIODevice::WriteOnly)))
         return std::unexpected(QCoreApplication::translate("InstallVersion", "无法将下载的文件保存到目标位置：%1").arg(file.path));
     while (!input.atEnd()) {
         if (*cancelled) return std::unexpected(QCoreApplication::translate("InstallVersion", "安装已中断。"));
@@ -117,12 +142,18 @@ Result<void> promote(const QDir &root, const QString &source, const File &file, 
         if (input.error() != QFileDevice::NoError || output.write(bytes) != bytes.size())
             return std::unexpected(QCoreApplication::translate("InstallVersion", "无法复制下载的文件：%1").arg(file.path));
     }
-    if (*cancelled || !output.commit())
+    if (*cancelled || (clientWrite == ClientWrite::ManagedRepair && !managedClient(root, file.path)) ||
+        !(createOnly ? local.flush() && local.rename(file.path) : replacement.commit()))
         return std::unexpected(QCoreApplication::translate("InstallVersion", "无法保存下载的文件：%1").arg(file.path));
+    if (createOnly) local.setAutoRemove(false);
     return {};
 }
 
-struct CacheCheck { QList<File> missing; qint64 valid = 0; };
+struct CacheCheck {
+    QList<File> missing;
+    qint64 completed = 0;
+    ClientWrite clientWrite = ClientWrite::Standard;
+};
 Result<QList<File>> uniqueFiles(const QList<File> &files, QHash<QString, File> &knownPaths) {
     QList<File> unique;
     for (const auto &file : files) {
@@ -140,14 +171,21 @@ Result<QList<File>> uniqueFiles(const QList<File> &files, QHash<QString, File> &
     return unique;
 }
 
-Result<CacheCheck> checkCache(const QDir &root, const QList<File> &files, const Cancel &cancelled) {
+Result<CacheCheck> checkCache(const QDir &root, const QList<File> &files, const Cancel &cancelled,
+                              bool repair = false) {
     CacheCheck result;
     for (const auto &file : files) {
         if (auto safe = destination(root, file.path, false); !safe)
             return std::unexpected(safe.error());
+        // installationPlan 仅包含一个客户端。查缓存时固定写入范围，下载期间标记变化不能扩大它。
+        const bool client = repair && file.kind == File::Kind::Client;
+        if (client)
+            result.clientWrite = QFileInfo::exists(file.path) && managedClient(root, file.path)
+                                    ? ClientWrite::ManagedRepair : ClientWrite::CreateOnly;
         auto check = verified(file.path, file, cancelled);
         if (!check) return std::unexpected(check.error());
-        if (*check) ++result.valid;
+        if (*check || (client && result.clientWrite == ClientWrite::CreateOnly && QFileInfo::exists(file.path)))
+            ++result.completed;
         else result.missing.append(file);
     }
     return result;
@@ -202,6 +240,9 @@ Result<void> publishVersion(const QDir &root, const QString &versionName, const 
         if (!document.isObject())
             return std::unexpected(QCoreApplication::translate("InstallVersion", "游戏版本配置无效：%1").arg(configPath));
         configuration = document.object();
+        if (json.isEmpty() && loader.isEmpty() && configuration["managed"] == managed &&
+            configuration["minecraftVersion"] == baseId)
+            return {};
     }
     for (auto it = loader.begin(); it != loader.end(); ++it) configuration.insert(it.key(), it.value());
     configuration.insert("managed", managed);
@@ -232,7 +273,8 @@ Result<InstallationCheck> GameInstaller::checkInstallation(const QDir &root, con
         summary.total += unique->size();
         summary.invalid += result->missing.size();
         for (const auto &file : result->missing) {
-            if (!validUrl(file.url)) ++summary.unavailable;
+            if (protectedClient(root, file)) summary.localClientMismatch = true;
+            else if (!validUrl(file.url)) ++summary.unavailable;
             if (file.kind == File::Kind::AssetIndex) summary.assetIndexMissing = true;
             if (summary.examples.size() < 8) summary.examples.append(root.relativeFilePath(file.path));
         }
@@ -318,12 +360,20 @@ public:
 
     void startJson(const Version &source, Version &target) {
         if (!begin()) return;
+        if (owner->approveRepair && !owner->approveRepair(source)) {
+            failure(tr("版本信息已变化，修复计划已失效。"));
+            return;
+        }
         targetVersion = &target;
         version = source;
         version.directory = QDir(root.absoluteFilePath("versions/" + name));
         const auto loaded = version.loadJson();
         if (!loaded) {
             failure(loaded.error().path + ": " + loaded.error().message);
+            return;
+        }
+        if (owner->approveRepair && !owner->approveRepair(version)) {
+            failure(tr("版本信息已变化，修复计划已失效。"));
             return;
         }
         startCore();
@@ -433,6 +483,7 @@ private:
     QHash<DownloadTask *, std::shared_ptr<Transfer>> transfers;
     QHash<QString, File> knownPaths;
     QList<File> queue;
+    ClientWrite clientWrite = ClientWrite::Standard;
     qsizetype cursor = 0;
     int workers = 0;
     quint64 sequence = 0;
@@ -548,12 +599,14 @@ private:
         if (!unique) { failure(unique.error()); return; }
         total += unique->size();
         notifyProgress();
-        background([root = root, files = std::move(*unique), cancel = cancelled] {
-            return checkCache(root, files, cancel);
+        background([root = root, files = std::move(*unique), cancel = cancelled,
+                    repair = targetVersion && !loaderBase && stage == Stage::Core] {
+            return checkCache(root, files, cancel, repair);
         }, [this](Result<CacheCheck> result) {
             if (reported) return;
             if (!result) { failure(result.error()); return; }
-            completed += result->valid;
+            completed += result->completed;
+            clientWrite = result->clientWrite;
             queue = std::move(result->missing);
             cursor = 0;
             notifyProgress();
@@ -583,6 +636,13 @@ private:
             if (stage == Stage::LoaderChecksum || stage == Stage::LoaderArchive)
                 for (const auto &alternate : loaderAlternates)
                     urls.append(alternate + (stage == Stage::LoaderChecksum ? ".sha1" : ""));
+            if (owner && owner->approveSource &&
+                std::any_of(urls.cbegin(), urls.cend(), [this](const QString &url) {
+                    return !owner->approveSource(QUrl(url));
+                })) {
+                failure(tr("此下载来源不在批准的安装范围内。"));
+                return;
+            }
             // 登记会同步发出 taskAdded，接收方可能立即关闭安装器。
             // 保持工作区和安装锁直到拿到任务身份，并只撤销本次创建的任务。
             ++workers;
@@ -661,13 +721,15 @@ private:
         const auto completedStage = stage;
         const bool staging = metadata || stage == Stage::LoaderProfile || stage == Stage::LoaderChecksum || stage == Stage::LoaderArchive;
         background([root = staging ? QDir(workspace->path()) : root, source = transfer->temporaryPath,
-                    file = transfer->file, cancel = cancelled, metadata, completedStage]() -> Result<void> {
+                    file = transfer->file, cancel = cancelled, metadata, completedStage,
+                    writeMode = transfer->file.kind == File::Kind::Client
+                                    ? clientWrite : ClientWrite::Standard]() -> Result<void> {
             if ((completedStage == Stage::LoaderChecksum && QFileInfo(source).size() > 1024) ||
                 (completedStage == Stage::LoaderArchive && QFileInfo(source).size() > 256LL * 1024 * 1024))
                 return std::unexpected(QCoreApplication::translate("InstallVersion", "加载器安装包或校验文件过大。"));
             if ((metadata || completedStage == Stage::LoaderProfile) && QFileInfo(source).size() > 16 * 1024 * 1024)
                 return std::unexpected(QCoreApplication::translate("InstallVersion", "游戏版本 JSON 文件超过 16 MiB。"));
-            return promote(root, source, file, cancel);
+            return promote(root, source, file, cancel, writeMode);
         }, [this, transfer, metadata, completedStage](Result<void> result) {
             transfers.remove(transfer->task.data());
             if (reported) return;
@@ -976,6 +1038,11 @@ private:
     }
 
     void finalize() {
+        if (targetVersion && !loaderBase && owner && owner->approveRepair &&
+            !owner->approveRepair(version)) {
+            failure(tr("版本信息已变化，修复计划已失效。"));
+            return;
+        }
         stage = Stage::Publishing;
         background([root = root, name = name, base = version.spec.minecraftVersion,
                     managed = managed, json = sourceJson, cancel = cancelled, loader = loaderConfiguration] {

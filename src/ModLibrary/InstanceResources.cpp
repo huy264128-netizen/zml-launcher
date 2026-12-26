@@ -188,6 +188,8 @@ QString InstanceResources::label(ResourceKind kind) {
   switch (kind) {
   case ResourceKind::Mod:
     return QCoreApplication::translate("ModLibrary", "模组");
+  case ResourceKind::Modpack:
+    return QCoreApplication::translate("ModLibrary", "整合包");
   case ResourceKind::ResourcePack:
     return QCoreApplication::translate("ModLibrary", "资源包");
   case ResourceKind::ShaderPack:
@@ -220,6 +222,8 @@ Result<QDir> InstanceResources::directory(const QDir &game,
                                           bool enabled) {
   QString path;
   switch (target.kind) {
+  case ResourceKind::Modpack:
+    return std::unexpected(QCoreApplication::translate("ModLibrary", "请将整合包导入为新实例。"));
   case ResourceKind::ResourcePack:
     path = "resourcepacks";
     break;
@@ -370,6 +374,8 @@ InstanceResources::install(const ResourceTarget &target, const ModRef &ref,
       (ref.sourceId != "local" && file.urls.isEmpty()))
     return std::unexpected(
         QCoreApplication::translate("ModLibrary", "只能安装来源允许分发且提供文件大小和校验值的 ZIP。"));
+  if (guard && !guard(reservation))
+    return std::unexpected(QCoreApplication::translate("ModLibrary", "资源已改变，请刷新后重试。"));
   const auto enabled = directory(game, target);
   if (!enabled)
     return std::unexpected(enabled.error());
@@ -408,6 +414,8 @@ InstanceResources::install(const ResourceTarget &target, const ModRef &ref,
   const auto content = inspect(zip, target.kind, QDir(staging.path()));
   if (!content)
     return std::unexpected(content.error());
+  if (guard && !guard(reservation))
+    return std::unexpected(QCoreApplication::translate("ModLibrary", "资源已改变，请刷新后重试。"));
 
   if (map) {
     const auto cache = archives(game, name);
@@ -460,6 +468,8 @@ Result<void> InstanceResources::change(const InstalledResource &item,
   auto lock = InstanceModLock::acquire(game);
   if (!lock)
     return std::unexpected(lock.error());
+  if (guard && !guard(*lock))
+    return std::unexpected(QCoreApplication::translate("ModLibrary", "资源已改变，请刷新后重试。"));
   if (item.cacheOnly() && action != Action::Remove)
     return std::unexpected(
         QCoreApplication::translate("ModLibrary", "仅剩安装包缓存，无法启用或禁用存档。"));

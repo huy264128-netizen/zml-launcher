@@ -7,6 +7,7 @@ set(CMAKE_AUTOMOC ON)
 set(CMAKE_AUTOGEN_PARALLEL 1)
 find_package(Qt6 6.9 REQUIRED COMPONENTS Concurrent Network NetworkAuth Widgets Test)
 find_package(LibArchive REQUIRED)
+find_package(ZLIB REQUIRED)
 enable_testing()
 
 # Real AppContext, ChatPage, settings service and HTTP client. Only the keychain
@@ -33,6 +34,8 @@ add_library(assistant_fixture STATIC
     ../../src/Agent/InstanceDiagnostics.cpp ../../src/Agent/InstanceCrashEvidence.cpp
     ../../src/Gui/GameLogParser.cpp
     ../../src/Agent/InstanceAccess.cpp ../../src/Agent/InstanceLogs.cpp
+    ../../src/Agent/ConfigAssistant.cpp ../../src/Agent/ConfigDocument.cpp
+    ../../src/Agent/ConfigPlan.cpp ../../src/Agent/ConfigTransaction.cpp
     ../../src/Agent/InstanceModTools.cpp ../../src/Agent/InstanceFiles.cpp
     ../../src/AppContext/AppContext.cpp ../../src/AppContext/ConfigManager.cpp
     ../../src/Account/Profile.cpp ../../src/GameInstance/dotMinecraft.cpp
@@ -45,7 +48,8 @@ add_library(assistant_fixture STATIC
     ../../src/JvmArgManager/JvmArgs.cpp ../../src/JvmArgManager/JvmArgParser.cpp
     ../../src/JvmArgManager/JvmArgConfig.cpp
     ../../src/ModLibrary/InstanceMods.cpp ../../src/ModLibrary/ModMetadata.cpp
-    ../../src/ModLibrary/ModHashIndex.cpp ../../src/ModLibrary/ModLibrary.cpp
+    ../../src/ModLibrary/ModHashIndex.cpp ../../src/ModLibrary/ModProbe.cpp ../../src/Download/DownloadRange.cpp
+    ../../src/ModLibrary/ModLibrary.cpp
     ../../src/ModLibrary/InstanceModManager.cpp ../../src/ModSource/ModrinthSource.cpp
     ../../src/InstallVersion/Modpack.cpp ${update_sources}
     ../../src/Download/DownloadTask.cpp ../../include/Download/DownloadManager.hpp)
@@ -63,6 +67,7 @@ target_sources(assistant_fixture PRIVATE
     ../../src/InstallVersion/PackImport.cpp)
 target_compile_definitions(assistant_fixture PUBLIC ZML_RESOURCE_TESTS)
 target_include_directories(assistant_fixture BEFORE PUBLIC fakes ../../include)
+target_link_libraries(assistant_fixture PRIVATE ZLIB::ZLIB)
 target_link_libraries(assistant_fixture PUBLIC Qt6::Concurrent Qt6::Network
     Qt6::NetworkAuth Qt6::Widgets LibArchive::LibArchive)
 

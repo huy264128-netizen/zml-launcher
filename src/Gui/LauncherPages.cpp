@@ -1,4 +1,5 @@
 #include "Gui/LauncherPages.hpp"
+#include "../Agent/DownloadAssistant_p.hpp"
 #include "Account/SkinService.hpp"
 #include "Automation/InstanceAutomation.hpp"
 #include "AppContext/AppContext.hpp"
@@ -6,6 +7,7 @@
 #include "Gui/AccountsSettingsSection.hpp"
 #include "Gui/AssistantSettingsSection.hpp"
 #include "Gui/ChatPage.hpp"
+#include "../Agent/HistoryAssistant_p.hpp"
 #include "Gui/CloudSettingsSection.hpp"
 #include "Gui/CurseForgeSettings.hpp"
 #include "Gui/DownloadCenterWidget.hpp"
@@ -277,6 +279,7 @@ struct StorageCoordinator {
 
 HomePage *registerLauncherPages(TabManager &tabManager, AppContext &context, DownloadManager &downloads,
                                 GameInstaller &managementInstaller) {
+  zml::agent::detail::observeDownloads(downloads);
   auto *home = new HomePage(context, downloads, nullptr, &managementInstaller);
   tabManager.createTab(QObject::tr("首页"), home);
   auto *management = home->instancePanel();
@@ -286,7 +289,8 @@ HomePage *registerLauncherPages(TabManager &tabManager, AppContext &context, Dow
                    &policies, &zml::automation::InstanceAutomation::gameStarted);
   QObject::connect(&home->runSessions(), &RunSessionManager::gameExited,
                    &policies, &zml::automation::InstanceAutomation::gameExited);
-  tabManager.createTab(QObject::tr("下载中心"), new DownloadCenterWidget(downloads));
+  auto *downloadCenter = new DownloadCenterWidget(downloads);
+  tabManager.createTab(QObject::tr("下载中心"), downloadCenter);
   auto *resourceDownload = new ResourceDownloadPage(context, downloads, {});
   resourceDownload->setChangeGuards(protection);
   home->setCloseGuard([resources = QPointer<ResourceDownloadPage>(resourceDownload)] {
@@ -300,6 +304,19 @@ HomePage *registerLauncherPages(TabManager &tabManager, AppContext &context, Dow
                    resourceDownload, &ResourceDownloadPage::reloadInstances);
   QObject::connect(home, &HomePage::gameDirectorySaved, resourceDownload, &ResourceDownloadPage::reloadInstances);
   tabManager.createTab(QObject::tr("资源下载"), resourceDownload);
+  QObject::connect(resourceDownload, &ResourceDownloadPage::modpackImportRequested,
+                   management, [&tabManager, home, management, resourceDownload](
+                       const QString &sourceId, const ModFile &file) {
+    if (management->hasActiveWork() || management->currentMinecraftDirectory().isEmpty()) {
+      QMessageBox::information(resourceDownload, QObject::tr("导入整合包"),
+          management->currentMinecraftDirectory().isEmpty()
+              ? QObject::tr("请先在首页选择或新建游戏目录，再导入整合包。")
+              : QObject::tr("实例管理正忙，请稍后再导入整合包。"));
+      return;
+    }
+    tabManager.selectTab(home);
+    management->importOnlineModpack(sourceId, file);
+  });
   QObject::connect(management, &InstanceManagementPage::downloadModsRequested,
                    resourceDownload, [&tabManager, resourceDownload, management](const QString &dir) {
     if (resourceDownload->selectInstance(dir))
@@ -319,16 +336,66 @@ HomePage *registerLauncherPages(TabManager &tabManager, AppContext &context, Dow
                    management, &InstanceManagementPage::refreshResources);
   QObject::connect(resourceDownload, &ResourceDownloadPage::modsChanged,
                    management, &InstanceManagementPage::refreshMods);
+  auto storageCoordinator = std::make_shared<StorageCoordinator>(
+      context, downloads, home, management, resourceDownload);
   auto *chat = new ChatPage(context.assistantSettings());
+  chat->setNavigationHandler(
+      [&tabManager, chat, home = QPointer<HomePage>(home),
+       center = QPointer<DownloadCenterWidget>(downloadCenter)](
+          AssistantTranscript::Destination destination, const zml::agent::InstanceTarget &target) {
+        using enum AssistantTranscript::Destination;
+        if (!home || home->isClosing() || !target.identity || !target.current()) return false;
+        if (destination == Downloads && center) {
+          tabManager.selectTab(center);
+          return true;
+        }
+        const auto game = target.directory;
+        const auto root = QFileInfo(QFileInfo(game).dir().absolutePath()).dir().absolutePath();
+        if (destination == Snapshots)
+          return home->instancePanel()->openLifecycleFor(root, game, *target.identity, chat, true);
+        if (destination != Instance) return false;
+        const auto visit = [&tabManager, home, root, game, id = *target.identity] {
+          if (!home || home->isClosing() || !home->openInstanceSettingsFor(root, game, id))
+            return false;
+          tabManager.selectTab(home);
+          return true;
+        };
+        if (home->selectedInstanceDirectory() == game) return visit();
+        auto *question = new QMessageBox(
+            QMessageBox::Question, QObject::tr("切换首页实例？"),
+            QObject::tr("将首页启动目标切换到下列实例并保存选择。未保存的启动设置可能丢失。不会启动游戏。\n%1")
+                .arg(QDir::toNativeSeparators(game)),
+            QMessageBox::Yes | QMessageBox::Cancel, chat);
+        question->setTextFormat(Qt::PlainText);
+        question->setObjectName("assistantSwitchInstance");
+        question->setDefaultButton(QMessageBox::Cancel);
+        question->setAttribute(Qt::WA_DeleteOnClose);
+        QObject::connect(question, &QDialog::finished, chat, [visit, chat](int result) {
+          if (result == QMessageBox::Yes && !visit())
+            QMessageBox::information(chat, QObject::tr("查看实例"),
+                                     QObject::tr("实例已变化或正在使用，无法切换。"));
+        });
+        question->open();
+        return true;
+      });
   chat->setPreferredInstance([home = QPointer<HomePage>(home)] {
     return home ? home->selectedInstanceDirectory() : QString{};
   });
-  chat->setInstanceSource([&context, &downloads, protection, home = QPointer<HomePage>(home),
+  chat->setInstanceSource([&context, &downloads, protection, storageCoordinator,
+                           home = QPointer<HomePage>(home),
                            management = QPointer<InstanceManagementPage>(management),
                            resources = QPointer<ResourceDownloadPage>(resourceDownload),
+                           maintenance = zml::agent::detail::maintenance::workspace(
+                               context, management->automation(),
+                               [page = QPointer<HomePage>(home),
+                                resources = QPointer<ResourceDownloadPage>(resourceDownload)] {
+                                 return page && page->canModifyGlobalSettings() &&
+                                        (!resources || !resources->hasActiveWork());
+                               }),
                            chat = QPointer<ChatPage>(chat)] {
     zml::agent::ModServices mods{&downloads, {}, protection};
     zml::agent::InstanceServices services;
+    services.maintenance = maintenance;
     if (home) services.sessions = &home->runSessions();
     services.launchReady = [home] { return home && home->canStartSession(); };
     services.instancesChanged = [&context, home, management, resources, chat](
@@ -342,9 +409,21 @@ HomePage *registerLauncherPages(TabManager &tabManager, AppContext &context, Dow
       if (resources) resources->reloadInstances();
       if (chat) chat->reloadInstances();
     };
-    return zml::agent::instanceTargets(context, std::move(mods), std::move(services));
+    auto targets = zml::agent::instanceTargets(context, std::move(mods), std::move(services));
+    const auto audit = [storageCoordinator]() -> std::optional<zml::agent::detail::StorageInput> {
+      auto input = storageCoordinator->snapshot();
+      if (!input)
+        return {};
+      return zml::agent::detail::StorageInput{std::move(input->request), input->revision,
+                                              input->allowReclaim};
+    };
+    for (auto &target : targets)
+      target.downloadExtensions.append(zml::agent::detail::storagePreview(target, audit));
+    return targets;
   });
   chat->setSessionDirectory(context.launcherProfileDir);
+  QObject::connect(chat, &ChatPage::instanceResourcesChanged, management, &InstanceManagementPage::refreshResources);
+  QObject::connect(chat, &ChatPage::instanceResourcesChanged, resourceDownload, &ResourceDownloadPage::reloadInstances);
   QObject::connect(chat, &ChatPage::instanceModsChanged, management, &InstanceManagementPage::refreshMods);
   QObject::connect(chat, &ChatPage::instanceModsChanged, resourceDownload, &ResourceDownloadPage::reloadInstances);
   QObject::connect(management, &InstanceManagementPage::rootsRefreshed, chat, &ChatPage::reloadInstances);
@@ -375,6 +454,12 @@ HomePage *registerLauncherPages(TabManager &tabManager, AppContext &context, Dow
   generalServices.setupDeferred = [&tabManager, homeRef] {
     if (homeRef)
       tabManager.selectTab(homeRef);
+  };
+  generalServices.setupCompleted = [&tabManager, homeRef] {
+    if (homeRef) {
+      homeRef->showGettingStarted();
+      tabManager.selectTab(homeRef);
+    }
   };
   generalServices.connectChanges = [homeRef, managementRef](GeneralSettingsSection &section) {
     if (homeRef) {
@@ -522,8 +607,6 @@ HomePage *registerLauncherPages(TabManager &tabManager, AppContext &context, Dow
   registerSection(CloudSettingsSection::makePage(context, std::move(cloudAccess)));
 
   // 70 storage 存储与备份
-  auto storageCoordinator = std::make_shared<StorageCoordinator>(
-      context, downloads, home, management, resourceDownload);
   home->setStorageLeaseGuard([gate = storageCoordinator->gate] {
     std::scoped_lock lock(gate->mutex);
     return !gate->activeLease.expired();

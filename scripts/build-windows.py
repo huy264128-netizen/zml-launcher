@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build a pinned, static Windows x64 SDK, ZML, and a source-inclusive ZIP on Linux."""
+"""Build a pinned static Windows x64 SDK, ZML, and a portable ZIP on Linux."""
 import argparse
 import hashlib
 import json
@@ -169,6 +169,7 @@ class Build:
         shutil.copy2(ROOT / "LICENSE", out / "LICENSE")
         shutil.copy2(ROOT / "docs/Privacy.md", out / "Privacy.md")
         shutil.copy2(MANIFEST, out / MANIFEST.name)
+        source_commit = self.args.source_commit
         (out / "THIRD-PARTY-NOTICES.txt").write_text(
             "ZML Launcher is an unofficial launcher for Minecraft: Java Edition.\n"
             "Mojang and Microsoft do not approve, endorse, or associate with this project.\n\n"
@@ -178,14 +179,17 @@ class Build:
             "QtKeychain 0.18.0 (BSD-3-Clause), zlib 1.4 (Zlib),\n"
             "LibArchive 3.8.9 (BSD and component licenses), MinGW GCC runtime (GCC runtime exception).\n"
             "JNI headers: OpenJDK 17.0.17+10 (GPLv2 with Classpath exception).\n"
-            "See sources/ for the exact dependency sources, licenses, and build scripts.\n"
-            "aria2 and the game JVM are separate programs, not embedded in this executable.\n",
+            + ("See SOURCE.txt and windows-dependencies.json for exact corresponding sources and build scripts.\n"
+               if source_commit else "See sources/ for the exact dependency sources, licenses, and build scripts.\n")
+            + "aria2 and the game JVM are separate programs, not embedded in this executable.\n",
             encoding="utf-8")
         sources = out / "sources"
-        sources.mkdir(exist_ok=True)
+        if not source_commit:
+            sources.mkdir(exist_ok=True)
         for entry in self.manifest["archives"]:
             archive = download(entry, self.sdk / "downloads")
-            shutil.copy2(archive, sources / entry["file"])
+            if not source_commit:
+                shutil.copy2(archive, sources / entry["file"])
             # Read only license files from the verified archive, never from an old SDK tree.
             found = False
             with tarfile.open(archive) as package:
@@ -217,16 +221,24 @@ class Build:
                 raise RuntimeError(f"License text unavailable for {component}")
         for entry in self.manifest["jni"]:
             header = download(entry, self.sdk / "jni")
-            destination = sources / "openjdk-jni" / entry["file"]
+            if source_commit and entry["file"].startswith("include/"):
+                continue
+            destination = (out / "licenses" if source_commit else sources) / "openjdk-jni" / entry["file"]
             destination.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(header, destination)
-        source = sources / "zml-source.tar.gz"
         if self.args.source_archive:
             subprocess.run([sys.executable, ROOT / "scripts/ci/source.py", "--verify",
                             self.args.source_archive], check=True)
-            shutil.copyfile(self.args.source_archive, source)
+            if source_commit:
+                sys.path.insert(0, str(ROOT / "scripts/ci"))
+                from packages import source_reference
+                (out / "SOURCE.txt").write_bytes(source_reference(source_commit, digest(self.args.source_archive)))
+            else:
+                shutil.copyfile(self.args.source_archive, sources / "zml-source.tar.gz")
+        elif source_commit:
+            raise RuntimeError("Binary-only CI packaging requires the exact source archive")
         else:
-            subprocess.run([sys.executable, ROOT / "scripts/ci/source.py", source], check=True)
+            subprocess.run([sys.executable, ROOT / "scripts/ci/source.py", sources / "zml-source.tar.gz"], check=True)
         (out / "build-info.json").write_text(json.dumps({
             "compiler": subprocess.check_output(["x86_64-w64-mingw32-g++", "--version"], text=True).splitlines()[0],
             "imports": imports, "exe_sha256": digest(exe),
@@ -249,9 +261,12 @@ def main():
     parser.add_argument("--build-dir", type=Path, default=ROOT / "build/windows-x64")
     parser.add_argument("--qt-host-path", type=Path, default=Path("/usr"))
     parser.add_argument("--source-archive", type=Path, help="exact source snapshot used by this build")
+    parser.add_argument("--source-commit", help="immutable public Git commit; omit bundled sources from the ZIP")
     parser.add_argument("--release-version", default="0.0.0", help="stable major.minor.patch for the app build")
     parser.add_argument("--jobs", type=int, default=4)
     args = parser.parse_args()
+    if args.source_commit and (not re.fullmatch(r"[0-9a-f]{40}", args.source_commit) or not args.source_archive):
+        parser.error("--source-commit requires a full SHA and --source-archive")
     if sys.version_info < (3, 12) or args.jobs < 1:
         parser.error("Python 3.12+ and a positive --jobs value are required")
     for tool in ["cmake", "ninja", "curl", "javac", "x86_64-w64-mingw32-g++", "x86_64-w64-mingw32-objdump"]:

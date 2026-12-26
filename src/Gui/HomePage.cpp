@@ -1,4 +1,7 @@
 #include "Gui/HomePage.hpp"
+#include "LauncherSpacing_p.hpp"
+#include "GettingStartedStep_p.hpp"
+#include "../Download/InstanceTaskObserver_p.hpp"
 #include "Download/DownloadManager.hpp"
 #include "InstallVersion/GameInstaller.hpp"
 #include "Gui/InstanceTreeWidget.hpp"
@@ -19,6 +22,8 @@
 #include <QScrollArea>
 #include <QStackedWidget>
 #include <QTabBar>
+#include <QTabWidget>
+#include <QToolButton>
 
 #include <QCheckBox>
 #include <QComboBox>
@@ -54,8 +59,35 @@ HomePage::HomePage(AppContext &context, DownloadManager &downloads, QWidget *par
       authSession(new MinecraftAuthSession(this)), updater(new LauncherUpdater(downloads, this)),
       settingsSkins(new SkinService(this)) {
     auto *layout = new QVBoxLayout(this);
-    layout->setContentsMargins(0, 0, 0, 0);
-    layout->addWidget(management);
+    layout->setContentsMargins(LauncherSpacing::page);
+    layout->setSpacing(12);
+    management->layout()->setContentsMargins(0, 0, 0, 0);
+    guide = new GettingStartedStep(this);
+    guide->hide();
+    layout->addWidget(guide);
+    // 窄窗口只滚动实例面板，让引导的操作按钮始终留在可见区域内。
+    auto *body = new QScrollArea(this);
+    body->setFrameShape(QFrame::NoFrame);
+    body->setWidgetResizable(true);
+    body->setWidget(management);
+    layout->addWidget(body, 1);
+    guideButton = new QToolButton(management->navigation);
+    guideButton->setObjectName("showGettingStarted");
+    guideButton->setText(tr("入门引导"));
+    management->sidebarHeading->addWidget(guideButton);
+    connect(guideButton, &QToolButton::clicked, this, &HomePage::showGettingStarted);
+    auto *collapse = new QToolButton(guide);
+    collapse->setObjectName("hideGettingStarted");
+    collapse->setText(tr("收起引导"));
+    guide->layout()->addWidget(collapse);
+    const auto hideGuide = [this] {
+        guide->hide();
+        guideButton->show();
+    };
+    connect(collapse, &QToolButton::clicked, this, hideGuide);
+    connect(sessions, &RunSessionManager::gameStarted, this, hideGuide);
+    connect(management->tabs, &QTabWidget::currentChanged, this, &HomePage::updateGettingStarted);
+    connect(management, &InstanceManagementPage::selectedInstanceChanged, this, &HomePage::updateGettingStarted);
     auto *launchPanel = new QWidget(this);
     auto *left = new QVBoxLayout(launchPanel);
     left->setContentsMargins(0, 0, 0, 0);
@@ -79,18 +111,18 @@ HomePage::HomePage(AppContext &context, DownloadManager &downloads, QWidget *par
     contentTabs.createTab(tr("游戏日志"), sessionViews->logPage());
     contentTabs.createTab(tr("运行监控"), sessionViews->monitorPage());
 
-    auto *launchSettingsScroll = new QScrollArea(right);
+    launchSettingsScroll = new QScrollArea(right);
     launchSettingsScroll->setFrameShape(QFrame::NoFrame);
     launchSettingsScroll->setWidgetResizable(true);
     launchSettingsPage = new QWidget(launchSettingsScroll);
     launchSettingsPage->setObjectName("launchSettingsPage");
     auto *settingsLayout = new QVBoxLayout(launchSettingsPage);
-    settingsLayout->setContentsMargins(12, 10, 12, 10);
+    settingsLayout->setContentsMargins(LauncherSpacing::card);
     settings = new QWidget(launchSettingsPage);
     settingsLayout->addWidget(settings);
     auto *form = new QFormLayout(settings);
     form->setSpacing(10);
-    form->setContentsMargins(0, 4, 0, 4);
+    form->setContentsMargins(0, 6, 0, 6);
     form->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
     form->setRowWrapPolicy(QFormLayout::WrapLongRows);
     gameRoot = management->directories->lineEdit();
@@ -193,7 +225,7 @@ HomePage::HomePage(AppContext &context, DownloadManager &downloads, QWidget *par
     contentTabs.createTab(tr("服务器"), serverPage);
     contentTabs.createTab(tr("启动诊断"), diagnosticsPage);
     contentTabs.setupTabView(tabs, stack);
-    connect(tabs, &QTabBar::currentChanged, this, [this, launchSettingsScroll](int index) {
+    connect(tabs, &QTabBar::currentChanged, this, [this](int index) {
         auto *current = homeStack->widget(index);
         if (current == launchSettingsScroll) {
             settingsStatus->clear();
@@ -211,7 +243,7 @@ HomePage::HomePage(AppContext &context, DownloadManager &downloads, QWidget *par
 
     launch = new QPushButton(tr("启动游戏"), launchPanel);
     launch->setObjectName("launchGame");
-    launch->setMinimumHeight(46);
+    launch->setMinimumHeight(50);
     launch->setDefault(true);
     left->addWidget(launch);
     launchHint = plainLabel(launchPanel, "launchHint");
@@ -365,6 +397,71 @@ void HomePage::openLauncherSettings() {
     emit settingsRequested(QStringLiteral("general"));
 }
 
+void HomePage::showGettingStarted() {
+    guideButton->hide();
+    guide->show();
+    updateGettingStarted();
+}
+
+void HomePage::showLaunchSettings() {
+    management->tabs->setCurrentWidget(management->runtimePage);
+    homeStack->setCurrentWidget(launchSettingsScroll);
+}
+
+void HomePage::updateGettingStarted() {
+    if (guide->isHidden()) return;
+    if (management->busy || repairTarget) {
+        guide->setStep(2, tr("正在处理实例"), tr("请等待当前操作完成。下载进度可以在「下载中心」查看。"));
+    } else if (savingAccounts || authSession->isBusy() || reloadingAccounts || (loadingAccounts && !onlineLoadFailed)) {
+        guide->setStep(3, tr("正在处理微软账号"), tr("请等待账号读取或登录完成。"));
+    } else if (!directoryMatchesInput()) {
+        guide->setStep(1, tr("选择游戏目录"),
+                       tr("输入路径后点「加载目录」，或在常规设置中选择存放游戏的文件夹。"),
+                       tr("设置目录"), [this] { openLauncherSettings(); });
+    } else if (management->creating && management->tabs->currentWidget() == management->settings) {
+        guide->setStep(2, tr("创建游戏实例"),
+                       tr("填好名称，选择 Minecraft 版本，再点「创建并安装」。玩原版时，模组加载器全部保留为「无」。"));
+    } else if (!versions->count()) {
+        guide->setStep(2, tr("创建第一个游戏实例"),
+                       tr("每个实例都有独立的存档和模组。可以从原版开始，也可以在左侧导入整合包。"),
+                       tr("新建实例"), [this] {
+            // 返回填写中的表单时保留名称和版本选择。
+            if (management->creating) management->tabs->setCurrentWidget(management->settings);
+            else management->newButton->click();
+            management->instanceName->setFocus();
+        });
+    } else if (versions->currentIndex() < 0) {
+        guide->setStep(2, tr("选择游戏实例"),
+                       tr("双击左侧的实例名称，或在「启动设置」中选择要玩的实例。"),
+                       tr("选择实例"), [this] {
+            showLaunchSettings();
+            versions->setFocus();
+        });
+    } else if (onlineLoadFailed || !onlineAccounts->count()) {
+        guide->setStep(3, onlineLoadFailed ? tr("重新读取微软账号") : tr("登录微软账号"),
+                       onlineLoadFailed ? accountHint()
+                           : tr("请登录拥有 Minecraft Java 版的微软账号。登录成功后，点顶栏「首页」继续。"),
+                       tr("游戏账号"), [this] { emit settingsRequested(QStringLiteral("accounts")); });
+    } else if (onlineAccounts->currentIndex() < 0) {
+        guide->setStep(3, tr("选择微软账号"), accountHint(), tr("选择账号"), [this] {
+            showLaunchSettings();
+            onlineAccounts->setFocus();
+        });
+    } else if (const auto *entry = selectedRun(); entry && entry->active()) {
+        guide->setStep(4, tr("查看运行状态"), tr("在「启动与运行」中查看游戏日志和运行监控。"));
+    } else if (!launch->isEnabled()) {
+        guide->setStep(4, tr("检查启动条件"), tr("在「启动诊断」中检查实例的游戏版本、Java 和账号。"),
+                       tr("启动诊断"), [this] {
+            management->tabs->setCurrentWidget(management->runtimePage);
+            openDiagnostics();
+        });
+    } else {
+        guide->setStep(4, tr("启动游戏"),
+                       tr("点击左下角「启动游戏」。Java 默认按游戏版本自动匹配，也可以在「启动设置」中指定。"),
+                       tr("启动设置"), [this] { showLaunchSettings(); });
+    }
+}
+
 bool HomePage::canModifyGlobalSettings() const {
     return !isBusy() && !management->hasActiveWork() && !(installer && installer->isInstalling()) &&
            !javaPrompt && !exitPrompt && !(backgroundActive && backgroundActive());
@@ -378,6 +475,31 @@ QString HomePage::selectedInstanceDirectory() const {
     const auto index = versions->currentIndex();
     if (!minecraft || index < 0 || index >= minecraft->instances.size()) return {};
     return minecraft->instances.at(index).directory.path();
+}
+
+bool HomePage::openInstanceSettingsFor(const QString &root, const QString &game, const FileIdentity &identity) {
+    // 切换选择须由用户先确认，不能把同名实例或相同版本当作目标。
+    const auto stillPresent = [&] {
+        const auto id = directoryIdentity(QFileInfo(game).filesystemFilePath());
+        if (!id || *id != identity || navigationBusy() || management->hasActiveWork()) return false;
+        for (const auto &mc : std::as_const(context.minecraftDirs)) {
+            if (mc.dotMinecraftDirectory.absolutePath() != root) continue;
+            for (const auto &instance : mc.instances)
+                if (instance.directory.absolutePath() == game) return true;
+        }
+        return false;
+    };
+    if (!stillPresent()) return false;
+    if (currentMinecraftDirectory() != root) reloadDirectory(root);
+    if (!minecraft || currentMinecraftDirectory() != root || !stillPresent()) return false;
+    const auto index = versions->findData(QDir(game).dirName());
+    if (index < 0 || index >= minecraft->instances.size() ||
+        minecraft->instances.at(index).directory.absolutePath() != game) return false;
+    versions->setCurrentIndex(index);
+    if (selectedInstanceDirectory() != game) return false;
+    // 进入启动设置，不触发版本安装页的在线清单刷新。
+    showLaunchSettings();
+    return true;
 }
 
 AccountsSettingsSection::Access HomePage::accountsSettingsAccess() const {
@@ -542,8 +664,11 @@ void HomePage::openJavaRuntime(QWidget *parent, int major, JavaRuntimeDialog::Mo
     if (mode != JavaRuntimeDialog::Mode::Manage) {
         javaPrompt = dialog;
         emit settingsAccessChanged();
-        if (const auto *entry = sessions->find(runId))
+        if (const auto *entry = sessions->find(runId)) {
             dialog->setWindowTitle(tr("%1 · %2").arg(entry->name(), dialog->windowTitle()));
+            if (auto added = zml::downloads::forInstance(downloads, QDir(entry->instancePath())))
+                connect(dialog, &JavaRuntimeDialog::taskAdded, dialog, std::move(added));
+        }
         connect(dialog, &QDialog::finished, this, [this, runId, dialog, major](int result) {
             if (javaPrompt != dialog) return;
             javaPrompt.clear();
@@ -788,14 +913,18 @@ bool HomePage::navigationBusy() const {
     return closing || repairTarget || management->busy || (refreshing.runId.isNull() && (authSession->isBusy() || savingAccounts));
 }
 
+bool HomePage::directoryMatchesInput() const {
+    if (!minecraft) return false;
+    const auto path = QFileInfo(gameRoot->text().trimmed()).canonicalFilePath();
+    return !path.isEmpty() && path == minecraft->dotMinecraftDirectory.canonicalPath();
+}
+
 bool HomePage::canLaunchSelected() const {
     const auto *entry = selectedRun();
     if (navigationBusy() || (entry && entry->active()) || savingAccounts || loadingAccounts)
         return false;
     const auto index = versions->currentIndex();
-    const auto path = QFileInfo(gameRoot->text().trimmed()).canonicalFilePath();
-    if (!minecraft || index < 0 || index >= minecraft->instances.size() ||
-        path.isEmpty() || path != minecraft->dotMinecraftDirectory.canonicalPath())
+    if (!directoryMatchesInput() || index < 0 || index >= minecraft->instances.size())
         return false;
     if (onlineAccounts->currentIndex() < 0 || !LaunchModes::parse(backend->currentData().toString()))
         return false;
@@ -1074,9 +1203,7 @@ void HomePage::updateActions() {
     management->navigation->setEnabled(!navigating);
     management->settings->setEnabled(!closing && !repairTarget);
     const auto index = versions->currentIndex();
-    const auto path = QFileInfo(gameRoot->text().trimmed()).canonicalFilePath();
-    const bool selected = minecraft && index >= 0 && index < minecraft->instances.size() &&
-        !path.isEmpty() && path == minecraft->dotMinecraftDirectory.canonicalPath();
+    const bool selected = directoryMatchesInput() && index >= 0 && index < minecraft->instances.size();
     editArguments->setEnabled(!blocked && selected);
     graalVM->setEnabled(!blocked && selected);
     saveSettings->setEnabled(!blocked && !loadingAccounts && selected);
@@ -1104,6 +1231,7 @@ void HomePage::updateActions() {
             : onlineAccounts->count() ? tr("启动游戏 · 请先选择账号") : tr("启动游戏 · 请先登录"));
         launch->setToolTip(hint);
     }
+    updateGettingStarted();
     emit settingsAccessChanged();
 }
 
@@ -1159,7 +1287,7 @@ GameInstaller &HomePage::homeInstaller() {
         if (!repairTarget || repairTarget->directory.dirName() != name) return;
         repairTarget.reset();
         error->hide();
-        status->setText(tr("已修复版本依赖，可以重新启动游戏。"));
+        status->setText(tr("已完成依赖修复，请查看最新的启动诊断结果。"));
         updateActions();
         if (homeStack->currentWidget() == diagnosticsPage) refreshDiagnosticsPage();
     });
@@ -1210,6 +1338,13 @@ void HomePage::repairDiagnosticsVersion(const std::shared_ptr<const Version> &sn
         showError(tr("版本已改变，请重新加载游戏目录后再检查。"));
         return;
     }
+    QObject::disconnect(repairDownloads);
+    if (auto added = zml::downloads::forInstance(downloads, target.directory))
+        repairDownloads = connect(installer, &GameInstaller::installationTaskAdded, this,
+            [this, added](const QString &id, DownloadTaskPtr task) {
+                if (repairTarget && repairTarget->directory.dirName() == id)
+                    added(std::move(task));
+            });
     repairTarget = std::move(version);
     error->hide();
     status->setText(tr("正在修复游戏文件，可在「下载中心」查看进度。"));

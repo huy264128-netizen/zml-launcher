@@ -3,6 +3,7 @@
 #include "Account/OAuth.hpp"
 #include "AppContext/AppContext.hpp"
 #include "GameRunner/RunSessionManager.hpp"
+#include "File/HardLink.hpp"
 #include "Gui/AccountsSettingsSection.hpp"
 #include "Gui/JavaRuntimeDialog.hpp"
 #include "Gui/TabManager.hpp"
@@ -23,7 +24,10 @@ class QDialog;
 class QProgressDialog;
 class QStackedWidget;
 class QTabBar;
+class QToolButton;
+class QScrollArea;
 class QVBoxLayout;
+class GettingStartedStep;
 class InstanceManagementPage;
 class LaunchDiagnosticsDialog;
 class ServerDialog;
@@ -49,6 +53,7 @@ public:
     }
     [[nodiscard]] QString currentMinecraftDirectory() const;
     [[nodiscard]] QString selectedInstanceDirectory() const;
+    bool openInstanceSettingsFor(const QString &root, const QString &game, const FileIdentity &identity);
     void refreshInstances(const DotMinecraft &root, const QString &restoredName);
     void setCloseGuard(std::function<bool()> pending) { backgroundActive = std::move(pending); }
     void setStorageLeaseGuard(std::function<bool()> reserved) { storageLeaseActive = std::move(reserved); }
@@ -67,6 +72,7 @@ public:
 public slots:
     void reloadDirectory(const QString &path);
     void openLauncherSettings();
+    void showGettingStarted();
     void refreshLaunchOptions();
 
 signals:
@@ -84,6 +90,9 @@ protected:
 
 private:
     void directoryLoaded();
+    [[nodiscard]] bool directoryMatchesInput() const;
+    void updateGettingStarted();
+    void showLaunchSettings();
     void rebuildVersionList();
     void selectVersion();
     void refreshJava(bool scan);
@@ -150,9 +159,13 @@ private:
     void handleOnlineProfilesReady(bool ok, const QString &err);
     GameInstaller *installer = nullptr;
     std::shared_ptr<Version> repairTarget;
+    QMetaObject::Connection repairDownloads;
     TabManager contentTabs;
+    GettingStartedStep *guide;
+    QToolButton *guideButton;
     QTabBar *homeTabs = nullptr;
     QStackedWidget *homeStack = nullptr;
+    QScrollArea *launchSettingsScroll;
     QWidget *launchSettingsPage = nullptr;
     ServerDialog *serverPage = nullptr;
     bool serverTargetCaptured = false;

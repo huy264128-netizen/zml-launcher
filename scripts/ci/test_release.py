@@ -118,10 +118,11 @@ class Bundle(unittest.TestCase):
         self.enterContext(patch.object(packages, "ROOT", checkout))
         digest = hashlib.sha256(b"test").hexdigest()
         sdk = json.dumps({"archives": [{"file": "qt.tar.xz", "directory": "qt", "sha256": digest}],
-                          "jni": [{"file": "jni.h", "sha256": digest}]})
+                          "jni": [{"file": "include/jni.h", "sha256": digest},
+                                  {"file": "LICENSE", "sha256": digest}]})
         (checkout / "cmake/windows-dependencies.json").write_text(sdk)
         (self.directory / "LICENSE").write_bytes(license_text)
-        snapshot = self.directory / f"zml-source-{TAG}.tar.gz"
+        self.snapshot = snapshot = Path(temp.name) / f"zml-source-{TAG}.tar.gz"
         self.enterContext(patch.object(source, "source_files", return_value=source.REQUIRED))
         with tarfile.open(snapshot, "w:gz") as archive:
             for name in sorted(source.REQUIRED):
@@ -138,7 +139,7 @@ class Bundle(unittest.TestCase):
                 archive.writestr(info, "binary")
                 archive.writestr(folder + "/LICENSE", license_text)
                 archive.writestr(folder + "/zml-version.txt", VERSION + "\n")
-                archive.write(snapshot, folder + "/sources/zml-source.tar.gz")
+                archive.writestr(folder + "/SOURCE.txt", packages.source_reference(COMMIT, packages.sha256(snapshot)))
                 archive.writestr(folder + "/Privacy.md", "test")
                 if exe == "zml":
                     extras = ["INSTALL.txt", "licenses/MaoTL-LICENSE",
@@ -147,10 +148,10 @@ class Bundle(unittest.TestCase):
                     archive.writestr(folder + "/windows-dependencies.json", sdk)
                     extras = ["build-info.json", "THIRD-PARTY-NOTICES.txt", "licenses/MaoTL/LICENSE",
                               "licenses/gcc-runtime/copyright", "licenses/mingw-w64/copyright",
-                              "licenses/qt/LICENSE", "sources/qt.tar.xz", "sources/openjdk-jni/jni.h"]
+                              "licenses/qt/LICENSE", "licenses/openjdk-jni/LICENSE"]
                 for name in extras:
                     archive.writestr(folder + "/" + name, "test")
-        packages.seal(self.directory, VERSION, COMMIT)
+        packages.seal(self.directory, VERSION, COMMIT, source_archive=self.snapshot)
 
     def test_native_packages_required_and_bound_to_manifest(self):
         manifest = json.loads((self.directory / "manifest.json").read_text())
@@ -161,49 +162,65 @@ class Bundle(unittest.TestCase):
                 self.assertEqual(manifest["assets"][name]["sha256"], packages.sha256(path))
                 path.unlink()
                 with self.assertRaisesRegex(ValueError, "Missing"):
-                    packages.seal(self.directory, VERSION, COMMIT, verify=True)
+                    packages.seal(self.directory, VERSION, COMMIT, verify=True, source_archive=self.snapshot)
                 path.write_bytes(b"changed")
                 with self.assertRaisesRegex(ValueError, "manifest"):
-                    packages.seal(self.directory, VERSION, COMMIT, verify=True)
+                    packages.seal(self.directory, VERSION, COMMIT, verify=True, source_archive=self.snapshot)
                 path.write_bytes(name.encode())
 
     def test_manifest_enforces_commit_bytes_and_allowlist(self):
-        packages.seal(self.directory, VERSION, COMMIT, verify=True)
+        packages.seal(self.directory, VERSION, COMMIT, verify=True, source_archive=self.snapshot)
         with self.assertRaises(ValueError):
-            packages.seal(self.directory, VERSION, "b" * 40, verify=True)
+            packages.seal(self.directory, VERSION, "b" * 40, verify=True, source_archive=self.snapshot)
         secret = self.directory / ".env"
         secret.touch()
         with self.assertRaises(ValueError):
-            packages.seal(self.directory, VERSION, COMMIT, verify=True)
+            packages.seal(self.directory, VERSION, COMMIT, verify=True, source_archive=self.snapshot)
         secret.unlink()
         (self.directory / f"zml_{VERSION}_amd64.deb").write_bytes(b"changed")
         with self.assertRaises(ValueError):
-            packages.seal(self.directory, VERSION, COMMIT, verify=True)
+            packages.seal(self.directory, VERSION, COMMIT, verify=True, source_archive=self.snapshot)
 
     def test_wrong_version_or_unsafe_zip(self):
         archive = self.directory / "zml-linux-x64.zip"
-        source_hash = packages.sha256(self.directory / f"zml-source-{TAG}.tar.gz")
+        source_hash = packages.sha256(self.snapshot)
         with self.assertRaises(ValueError):
-            packages.inspect_zip(archive, "0.1.9", source_hash)
+            packages.inspect_zip(archive, "0.1.9", COMMIT, source_hash)
         with zipfile.ZipFile(archive, "a") as package:
             package.writestr("zml-linux-x64/../data", "x")
         with self.assertRaises(ValueError):
-            packages.inspect_zip(archive, VERSION, source_hash)
+            packages.inspect_zip(archive, VERSION, COMMIT, source_hash)
 
     def test_source_must_match_the_checkout(self):
         with patch.object(source, "source_files", return_value=source.REQUIRED | {"README.md"}):
             with self.assertRaises(ValueError):
-                packages.seal(self.directory, VERSION, COMMIT, verify=True)
-        with tarfile.open(self.directory / f"zml-source-{TAG}.tar.gz", "w:gz") as archive:
+                packages.seal(self.directory, VERSION, COMMIT, verify=True, source_archive=self.snapshot)
+        with tarfile.open(self.snapshot, "w:gz") as archive:
             archive.add(source.ROOT / "LICENSE", arcname="zml/src/Main/main.cpp")
         with self.assertRaisesRegex(ValueError, "differs from checkout"):
-            packages.seal(self.directory, VERSION, COMMIT, verify=True)
+            packages.seal(self.directory, VERSION, COMMIT, verify=True, source_archive=self.snapshot)
+
+    def test_source_payload_is_not_a_release_asset_or_zip_member(self):
+        self.assertNotIn(self.snapshot.name, json.loads((self.directory / "manifest.json").read_text())["assets"])
+        for platform in packages.PLATFORMS:
+            with zipfile.ZipFile(self.directory / (platform + ".zip")) as archive:
+                self.assertFalse(any("/sources/" in name for name in archive.namelist()))
+                self.assertIn(platform + "/SOURCE.txt", archive.namelist())
+        extra = self.directory / self.snapshot.name
+        extra.write_bytes(self.snapshot.read_bytes())
+        with self.assertRaisesRegex(ValueError, "Missing or unexpected"):
+            packages.seal(self.directory, VERSION, COMMIT, verify=True, source_archive=self.snapshot)
+        extra.unlink()
+        with zipfile.ZipFile(self.directory / "zml-windows-x64.zip", "a") as archive:
+            archive.writestr("zml-windows-x64/sources/qt.tar.xz", "test")
+        with self.assertRaisesRegex(ValueError, "Unexpected zml-windows-x64 contents"):
+            packages.seal(self.directory, VERSION, COMMIT, verify=True, source_archive=self.snapshot)
 
     def test_private_file_inside_a_zip_is_rejected(self):
         with zipfile.ZipFile(self.directory / "zml-windows-x64.zip", "a") as archive:
             archive.writestr("zml-windows-x64/zml/onlineProfiles.json", "[]")
         with self.assertRaisesRegex(ValueError, "Unexpected zml-windows-x64 contents"):
-            packages.seal(self.directory, VERSION, COMMIT, verify=True)
+            packages.seal(self.directory, VERSION, COMMIT, verify=True, source_archive=self.snapshot)
 
     def test_only_publish_after_github_matches_every_asset(self):
         base = f"https://github.com/{release.REPOSITORY}/releases/"
@@ -219,10 +236,10 @@ class Bundle(unittest.TestCase):
                  patch.object(release, "api", return_value=dict(draft, draft=False)) as publish:
                 if tamper:
                     with self.assertRaises(ValueError):
-                        release.publish(TAG, COMMIT, self.directory)
+                        release.publish(TAG, COMMIT, self.directory, source_archive=self.snapshot)
                     publish.assert_not_called()
                 else:
-                    release.publish(TAG, COMMIT, self.directory)
+                    release.publish(TAG, COMMIT, self.directory, source_archive=self.snapshot)
                     publish.assert_called_once()
                     self.assertIn("draft=false", publish.call_args.args)
                 self.assertIn("--verify-tag", create.call_args.args[0])

@@ -16,6 +16,7 @@
 #include <QPainter>
 #include <QPainterPath>
 #include <QPushButton>
+#include <QScrollArea>
 #include <QSignalBlocker>
 #include <QSpinBox>
 #include <QTimer>
@@ -116,7 +117,8 @@ makeAssistantSettingsPage(AppContext &context,
             if (bind)
               bind(*section);
             return section;
-          }};
+          },
+          true};
 }
 
 AssistantSettingsSection::AssistantSettingsSection(AppContext &context,
@@ -126,7 +128,20 @@ AssistantSettingsSection::AssistantSettingsSection(AppContext &context,
       settings(context.assistantSettings()),
       canConfigure(std::move(canConfigure)) {
   setObjectName("assistantSettingsSection");
-  auto *column = new QVBoxLayout(this);
+  auto *layout = new QVBoxLayout(this);
+  layout->setContentsMargins(0, 0, 0, 0);
+  layout->setSpacing(8);
+  auto *scroll = new QScrollArea(this);
+  scroll->setObjectName("assistantSettingsScroll");
+  scroll->setAccessibleName(tr("模型与连接设置"));
+  scroll->setFrameShape(QFrame::NoFrame);
+  scroll->setWidgetResizable(true);
+  scroll->viewport()->setAutoFillBackground(false);
+  auto *body = new QWidget(scroll);
+  scroll->setWidget(body);
+  body->setAutoFillBackground(false);
+  layout->addWidget(scroll, 1);
+  auto *column = new QVBoxLayout(body);
   column->setContentsMargins(0, 0, 4, 0);
   column->setSpacing(12);
   column->addWidget(
@@ -252,8 +267,11 @@ AssistantSettingsSection::AssistantSettingsSection(AppContext &context,
   testRow->addWidget(status, 1);
   column->addLayout(testRow);
 
-  // 两组按钮在宽窗口内同排，窄窗口或较长的译文可整组换行。
-  auto *actions = new QFormLayout;
+  // 保存、另存与草稿操作始终可见。删除和清空仍放在正文，远离保存操作。
+  auto *footer = new QWidget(this);
+  footer->setObjectName("assistantSettingsActions");
+  auto *actions = new QFormLayout(footer);
+  actions->setContentsMargins(0, 4, 4, 0);
   actions->setRowWrapPolicy(QFormLayout::WrapLongRows);
   actions->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
   auto *persist = new QWidget(this);
@@ -272,7 +290,7 @@ AssistantSettingsSection::AssistantSettingsSection(AppContext &context,
   draftActions->addWidget(cancel);
   draftActions->addStretch();
   actions->addRow(persist, draftActions);
-  column->addLayout(actions);
+  layout->addWidget(footer);
   clearRow = new QWidget(this);
   auto *remove = new QHBoxLayout(clearRow);
   remove->setContentsMargins(0, 8, 0, 0);

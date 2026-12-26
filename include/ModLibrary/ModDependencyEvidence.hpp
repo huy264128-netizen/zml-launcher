@@ -2,10 +2,10 @@
 
 #include "ModLibrary/InstanceModManager.hpp"
 #include "ModLibrary/ModMetadata.hpp"
+#include "ModLibrary/ModVersions.hpp"
 #include <QCoreApplication>
 #include <QCryptographicHash>
 #include <QFile>
-#include <QVersionNumber>
 #include <stop_token>
 
 namespace ModDependencyAudit {
@@ -28,56 +28,10 @@ struct File {
   bool after = false;
 };
 
-enum class Match { No, Unknown, Yes };
-
-// 只核对单一数字版本、比较符和简单 Maven 区间。其余表达式保留原文。
+using ModVersions::Match;
+// 已安装文件审计不假设加载器的范围语法。
 inline Match versionMatch(const QString &version, const QString &constraint) {
-  const auto range = constraint.trimmed();
-  if (range.isEmpty() || range == "*")
-    return Match::Yes;
-  const auto number = [](const QString &text) {
-    qsizetype end = 0;
-    const auto value = QVersionNumber::fromString(text, &end);
-    return end == text.size() ? value : QVersionNumber{};
-  };
-  const auto actual = number(version);
-  if (actual.isNull())
-    return Match::Unknown;
-  const auto compare = [&](QString text, const QString &op) {
-    const auto required = number(text.trimmed());
-    if (required.isNull())
-      return Match::Unknown;
-    const auto order =
-        QVersionNumber::compare(actual.normalized(), required.normalized());
-    const bool matches = op == ">="   ? order >= 0
-                         : op == "<=" ? order <= 0
-                         : op == ">"  ? order > 0
-                         : op == "<"  ? order < 0
-                                      : order == 0;
-    return matches ? Match::Yes : Match::No;
-  };
-  if ((range.startsWith('[') || range.startsWith('(')) &&
-      (range.endsWith(']') || range.endsWith(')'))) {
-    const auto ends = range.mid(1, range.size() - 2).split(',');
-    if (ends.size() == 1 && range.startsWith('[') && range.endsWith(']'))
-      return compare(ends.front(), "=");
-    if (ends.size() != 2)
-      return Match::Unknown;
-    const auto lower =
-        ends[0].trimmed().isEmpty()
-            ? Match::Yes
-            : compare(ends[0], range.front() == '[' ? ">=" : ">");
-    const auto upper = ends[1].trimmed().isEmpty()
-                           ? Match::Yes
-                           : compare(ends[1], range.back() == ']' ? "<=" : "<");
-    if (lower == Match::Unknown || upper == Match::Unknown)
-      return Match::Unknown;
-    return lower == Match::Yes && upper == Match::Yes ? Match::Yes : Match::No;
-  }
-  for (const QString op : {">=", "<=", ">", "<", "="})
-    if (range.startsWith(op))
-      return compare(range.mid(op.size()), op);
-  return compare(range, "=");
+  return ModVersions::numericMatch(version, constraint);
 }
 
 inline Match matches(const File &provider, const Relation &relation) {

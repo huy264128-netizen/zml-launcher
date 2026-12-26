@@ -115,9 +115,12 @@ QJsonObject checkInstallation(CrashEvidence &evidence,
   if (check.contains("error") || check["missingOrInvalid"].toInteger(-1) < 0)
     return {{"available", false}};
   QJsonObject result{{"available", true}};
-  integers(result, check, {"total", "missingOrInvalid", "unavailable"});
-  flags(result, check, {"assetIndexMissing"});
-  if (result["missingOrInvalid"].toInteger() ||
+  integers(result, check, {"total", "missingOrInvalid", "unavailable", "repairCandidates"});
+  flags(result, check, {"assetIndexMissing", "localClientMismatch"});
+  if (result["localClientMismatch"].toBool())
+    evidence.note("localClientMismatch", "check_installation",
+                  QStringLiteral("本地客户端 JAR 与清单不符。修复会保留该文件，请自行核对定制版本来源和备份。"));
+  if (result["repairCandidates"].toInteger(result["missingOrInvalid"].toInteger()) ||
       result["assetIndexMissing"].toBool())
     evidence.note("installationFiles", "check_installation",
                   QStringLiteral("当前依赖校验发现缺失或损坏，请到首页启动诊断"

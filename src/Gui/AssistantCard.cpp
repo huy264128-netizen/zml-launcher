@@ -71,7 +71,7 @@ AssistantCard::AssistantCard(const Content &content, QWidget *parent)
   setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Maximum);
   // 卡片、徽标与按钮样式由主窗口样式表（LauncherStyle_p.hpp）统一提供。
   auto *column = new QVBoxLayout(this);
-  column->setContentsMargins(15, 12, 15, 12);
+  column->setContentsMargins(18, 15, 18, 15);
   column->setSpacing(8);
   auto *header = new QHBoxLayout;
   header->addWidget(new CardBadge(question, this));
@@ -95,7 +95,7 @@ AssistantCard::AssistantCard(const Content &content, QWidget *parent)
   header->addWidget(badge);
   auto *toggle = new QToolButton(this);
   toggle->setObjectName("toggleApprovalDetails");
-  toggle->setFixedSize(28, 28);
+  toggle->setFixedSize(32, 32);
   toggle->setCheckable(true);
   toggle->setCursor(Qt::PointingHandCursor);
   header->addWidget(toggle);

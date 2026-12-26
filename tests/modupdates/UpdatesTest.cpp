@@ -173,6 +173,82 @@ private slots:
     QVERIFY(f.downloads.requests.isEmpty());
   }
 
+  void manifestConstraints() {
+    Fixture f;
+    qputenv("XDG_CACHE_HOME", f.temp.path().toUtf8());
+    f.add("main", 1, "old.jar");
+    f.add("main", 2, "main2.jar", {dep("helper")},
+          zip({{"fabric.mod.json",
+                R"({"id":"main","version":"2","depends":{"helper":"<3"}})"}}));
+    f.add("main", 3, "main3.jar", {dep("unused")}, jar("main", "3"));
+    f.add("unused", 1, "unused.jar");
+    f.add("helper", 2, "helper2.jar", {}, jar("helper", "2"));
+    f.add("helper", 3, "helper3.jar", {}, jar("helper", "3"));
+    f.add(
+        "retained", 1, "retained.jar", {},
+        zip({{"fabric.mod.json",
+              R"({"id":"retained","version":"1","depends":{"main":"<3"}})"}}));
+    f.add("retained", 2, "not-selected.jar");
+    QVERIFY(f.install("main"));
+    QVERIFY(f.install("retained"));
+    auto source = f.source();
+    int reads = 0;
+    source.ranges = [&](const QUrl &url, qint64 first, qint64 last) {
+      ++reads;
+      const auto bytes = f.downloads.payloads.value(url.toString());
+      return DownloadRange{
+          bytes.mid(first, last - first + 1), bytes.size(), {}};
+    };
+    const auto catalog = checkMods(f.t, source, Channel::Stable);
+    const auto locked = planMods(catalog, {{"old.jar", "main3"}}, source);
+    QVERIFY(!executable(locked));
+    QVERIFY2(preview(locked).contains("<3"), qPrintable(preview(locked)));
+    const QMap<QString, QString> automatic{{"old.jar", {}}};
+    const auto plan = planMods(catalog, automatic, source);
+    QVERIFY2(executable(plan), qPrintable(preview(plan)));
+    const auto text = preview(plan);
+    QVERIFY(text.contains("main2.jar") && text.contains("helper2.jar"));
+    QVERIFY(!text.contains("unused") && !text.contains("main3.jar") &&
+            !text.contains("helper3.jar") &&
+            !text.contains("not-selected.jar"));
+    QVERIFY(f.downloads.requests.isEmpty());
+    const auto before = reads;
+    const auto again = planMods(catalog, automatic, source);
+    QCOMPARE(preview(again), text);
+    QCOMPARE(reads, before);
+    QCOMPARE(f.run(again), QString{});
+    QVERIFY(f.t.instance.exists("mods/main2.jar"));
+    QVERIFY(f.t.instance.exists("mods/helper2.jar"));
+    QVERIFY(f.t.instance.exists("mods/retained.jar"));
+    QCOMPARE(f.downloads.requests.size(), 2);
+  }
+
+  void manifestMismatch() {
+    Fixture f;
+    qputenv("XDG_CACHE_HOME", f.temp.path().toUtf8());
+    f.add("changed", 1, "old.jar");
+    const auto release =
+        f.add("changed", 2, "new.jar", {}, jar("changed", "2"));
+    QVERIFY(f.install("changed"));
+    auto source = f.source();
+    // 分段预览通过条目 CRC，但 CDN 给出的预览内容与之后校验通过的完整 JAR
+    // 不同。
+    const auto other = jar("changed", "3");
+    QCOMPARE(other.size(), release.files.first().size);
+    source.ranges = [&](const QUrl &, qint64 first, qint64 last) {
+      return DownloadRange{
+          other.mid(first, last - first + 1), other.size(), {}};
+    };
+    const auto catalog = checkMods(f.t, source, Channel::Stable);
+    const auto plan = planMods(catalog, {{"old.jar", "changed2"}}, source);
+    QVERIFY2(executable(plan), qPrintable(preview(plan)));
+    const auto error = f.run(plan);
+    QVERIFY2(error.contains("清单与预览不一致"), qPrintable(error));
+    QVERIFY(f.t.instance.exists("mods/old.jar"));
+    QVERIFY(!f.t.instance.exists("mods/new.jar"));
+    QVERIFY(!f.t.instance.exists("zml/last-mod-update.json"));
+  }
+
   void disabledAndUnknown() {
     Fixture f;
     f.add("alpha", 1, "alpha.jar");
@@ -610,8 +686,9 @@ void UpdatesTest::dialogMods() {
   QVERIFY(!details->toPlainText().contains("b2.jar"));
   auto *version =
       qobject_cast<QComboBox *>(table->itemWidget(table->topLevelItem(0), 2));
-  QVERIFY(version && version->count() == 2);
-  version->setCurrentIndex(1);
+  QVERIFY(version && version->count() == 3 &&
+          version->currentData().toString().isEmpty());
+  version->setCurrentIndex(2);
   QVERIFY(!applyButton->isEnabled());
   QTest::mouseClick(dialog.findChild<QPushButton *>("clearUpdates"),
                     Qt::LeftButton);

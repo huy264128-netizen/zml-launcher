@@ -137,13 +137,14 @@ QList<ToolSpec> attach(InstanceTarget &instance, Target target,
   instance.canDownloadMods = manager && plan;
   if (!plan)
     return tools;
+  target.allowMetadataRanges = manager && manager->supportsMetadataRanges();
   tools.append(
       {"mod_updates",
        QCoreApplication::translate("Agent", "检查模组更新"),
        QStringLiteral(
            "只读联网。check 列出已核验且可更新的项目和精确候选。preview 用 "
            "selection 预览同源批量更新。install_preview 预览一个精确发布。"
-           "dependencies 只分析已启用项目的必需前置。不会下载或写入。"),
+           "dependencies 只分析已启用项目的必需前置。预览可分段读取并缓存 JAR 清单，不修改实例。"),
        QCoreApplication::translate(
            "Agent", "检查哪些模组有稳定更新，预览要更换的版本和新增前置。"),
        {{"source", QStringLiteral("默认 modrinth，必须沿用查询时的来源"),

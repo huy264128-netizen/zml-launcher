@@ -257,11 +257,13 @@ SourcePlan reviewSourceMods(const Catalog &catalog,
       const auto row =
           std::ranges::find(catalog.projects, name, &Candidate::fileName);
       if (row == catalog.projects.cend() || row->project.sourceId != cf::id ||
-          row->project.projectId != ref.projectId ||
-          std::ranges::find(row->upgrades, ref.releaseId,
-                            &ModRelease::releaseId) == row->upgrades.cend())
+          row->project.projectId != ref.projectId || row->upgrades.isEmpty() ||
+          (!ref.releaseId.isEmpty() &&
+           std::ranges::find(row->upgrades, ref.releaseId,
+                             &ModRelease::releaseId) == row->upgrades.cend()))
         return fail(QCoreApplication::translate("ModUpdate", "无效的发布选择 · ") + name);
-      refs << ref;
+      if (!ref.releaseId.isEmpty())
+        refs << ref;
     }
   }
   if (!pending.isEmpty())
@@ -270,6 +272,8 @@ SourcePlan reviewSourceMods(const Catalog &catalog,
   if (!pins)
     return fail(pins.error());
 
+  cf::Pins seen;
+  const auto resolver = modFiles(source, target, nullptr, &seen, locals);
   verified.projects.clear();
   for (auto it = roots.cbegin(); it != roots.cend(); ++it) {
     const auto name = it.key();
@@ -296,7 +300,28 @@ SourcePlan reviewSourceMods(const Catalog &catalog,
           row->project.projectId != ref.projectId ||
           !cf::sameRelease(row->current, old.release))
         return fail(QCoreApplication::translate("ModUpdate", "检查后项目或已安装发布已变化 · ") + name);
-      if (selection.contains(name)) {
+      if (selection.contains(name) && selection.value(name).isEmpty()) {
+        // 用本次授权重新获取候选及直链。仅允许检查时可见且仍未变化的升级，
+        // 最终选中的发布与新增前置一同进入确认后的精确文件复核。
+        const auto fresh =
+            candidates(target, resolver, ref, catalog.channel, false);
+        if (!fresh)
+          return fail(fresh.error());
+        if (!cf::sameRelease(fresh->current, old.release))
+          return fail(QCoreApplication::translate(
+                          "ModUpdate", "已安装发布已变化，请重新检查 · ") +
+                      name);
+        for (const auto &release : fresh->upgrades) {
+          const auto match = std::ranges::find(row->upgrades, release.releaseId,
+                                               &ModRelease::releaseId);
+          if (match != row->upgrades.cend() && cf::sameRelease(*match, release))
+            current.upgrades.append(release);
+        }
+        if (current.upgrades.isEmpty())
+          return fail(QCoreApplication::translate(
+                          "ModUpdate", "升级候选已变化，请重新检查 · ") +
+                      name);
+      } else if (selection.contains(name)) {
         const auto chosen = selection.value(name);
         const auto &next = *pins->constFind(chosen);
         const auto match =
@@ -314,8 +339,6 @@ SourcePlan reviewSourceMods(const Catalog &catalog,
     verified.projects << std::move(current);
   }
 
-  cf::Pins seen;
-  const auto resolver = modFiles(source, target, nullptr, &seen, locals);
   verified.channel = dependencyChannel;
   const auto result = planMods(verified, selection, resolver, install);
   if (!executable(result)) {

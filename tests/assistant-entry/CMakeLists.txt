@@ -18,4 +18,7 @@ foreach(lang zh_CN en)
     add_test(NAME assistant_entry_${lang} COMMAND Python3::Interpreter
         "${CMAKE_CURRENT_SOURCE_DIR}/entry.py" "$<TARGET_FILE:zml>" "${lang}")
     set_tests_properties(assistant_entry_${lang} PROPERTIES TIMEOUT 80 LABELS integration)
+    add_test(NAME assistant_guide_${lang} COMMAND Python3::Interpreter
+        "${CMAKE_CURRENT_SOURCE_DIR}/entry.py" "$<TARGET_FILE:zml>" "${lang}" guide)
+    set_tests_properties(assistant_guide_${lang} PROPERTIES TIMEOUT 80 LABELS integration)
 endforeach()

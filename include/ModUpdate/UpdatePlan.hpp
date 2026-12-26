@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Download/DownloadRange.hpp"
 #include "GameInstance/version.hpp"
 #include "ModLibrary/InstanceModManager.hpp"
 #include "ModSource/ModResolver.hpp"
@@ -17,6 +18,7 @@ struct Source {
   ModInfoLookup lookup;
   std::function<Result<ModRef>(const QString &sha512)> archive;
   Cancellation cancelled;
+  RangeLookup ranges; // 可注入分段来源，优先于默认的下载后端。
 };
 [[nodiscard]] Source modrinth(Cancellation cancelled = {});
 
@@ -29,6 +31,8 @@ struct Target {
   QString loader;
   bool versionAsInstance = false;
   std::optional<FileIdentity> directoryId;
+  bool allowMetadataRanges =
+      false; // 下载后端能力快照，工作线程不访问管理器对象。
   [[nodiscard]] ModLibrary library() const { return ModLibrary(root, hashes); }
 };
 
@@ -61,13 +65,14 @@ using Plan = std::shared_ptr<const Details>;
 [[nodiscard]] QString preview(const Plan &plan);
 [[nodiscard]] QDir planInstance(const Plan &plan);
 
-// 以下函数为同步的后台操作。检查和预览不会下载 JAR 或发布实例文件。
-// 只读预览可指定当前索引，不触发重建和 mods.json 的持久化。
+// 以下函数为同步的后台操作。预览可分段读取远程清单，不提交 JAR
+// 下载或发布实例文件。 只读预览可指定当前索引，不触发重建和 mods.json
+// 的持久化。
 enum class IndexMode { Refresh, Snapshot };
 [[nodiscard]] Catalog checkMods(const Target &target, const Source &source,
                                 ModRelease::Channel channel,
                                 IndexMode mode = IndexMode::Refresh);
-// 已安装文件名 → 选中的精确发布 ID。未选择的项目保留原版本并参与约束检查。
+// 已安装文件名 → 精确发布 ID，空 ID 在可用升级中自动选版。未勾选项固定。
 [[nodiscard]] Plan planMods(const Catalog &catalog,
                             const QMap<QString, QString> &selection,
                             const Source &source,

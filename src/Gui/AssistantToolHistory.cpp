@@ -168,6 +168,18 @@ public:
     name->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
     name->setText(QStringLiteral("%1 · %2").arg(number).arg(call.title));
     row->addWidget(name, 1);
+    using enum AssistantTranscript::Destination;
+    if (call.destination != None) {
+      open = new QToolButton(this);
+      open->setObjectName("openToolDestination");
+      open->setText(call.destination == Downloads
+                        ? AssistantTranscript::tr("下载中心")
+                    : call.destination == Snapshots
+                        ? AssistantTranscript::tr("查看快照")
+                        : AssistantTranscript::tr("查看实例"));
+      open->hide();
+      row->addWidget(open);
+    }
     badge->setObjectName("toolCallState");
     badge->setTextFormat(Qt::PlainText);
     row->addWidget(badge);
@@ -205,9 +217,12 @@ public:
         (state == State::Succeeded && reported != State::Submitted))
       showState(reported);
     toggle->setEnabled(true);
+    if (open)
+      open->setVisible(state != State::Declined && state != State::Skipped);
   }
 
   State state = State::Queued;
+  QToolButton *open = nullptr;
 
 private:
   void showState(State next) {
@@ -228,7 +243,7 @@ private:
   void buildDetails() {
     details = new QWidget(this);
     auto *box = new QVBoxLayout(details);
-    box->setContentsMargins(8, 0, 8, 6);
+    box->setContentsMargins(10, 0, 10, 8);
     auto *row = new QHBoxLayout;
     auto *caption = new QLabel(details);
     caption->setTextFormat(Qt::PlainText);
@@ -272,8 +287,10 @@ private:
           {AssistantTranscript::tr("只显示部分结果"),
            AssistantTranscript::tr("点击「复制结果（JSON）」可获取完整内容")});
     const int lines = qBound(2, 256 - budget, 6);
-    tree->setFixedHeight((lines + 1) * (tree->fontMetrics().height() + 12) +
-                         22);
+    tree->ensurePolished();
+    tree->setFixedHeight(lines * tree->sizeHintForRow(0) +
+                         tree->header()->sizeHint().height() + 2 * tree->frameWidth() +
+                         tree->horizontalScrollBar()->sizeHint().height());
     box->addWidget(tree);
     column->addWidget(details);
   }
@@ -294,7 +311,7 @@ public:
     setObjectName("toolHistory");
     setProperty("toolMessageId", batch);
     auto *column = new QVBoxLayout(this);
-    column->setContentsMargins(12, 7, 12, 8);
+    column->setContentsMargins(16, 10, 16, 10);
     column->setSpacing(5);
     auto *header = new QHBoxLayout;
     auto *toggle = new QToolButton(this);
@@ -311,7 +328,7 @@ public:
     column->addLayout(header);
     auto *body = new QWidget(this);
     auto *rows = new QVBoxLayout(body);
-    rows->setContentsMargins(2, 0, 2, 0);
+    rows->setContentsMargins(4, 0, 4, 0);
     rows->setSpacing(4);
     for (const auto &call : calls) {
       auto *row = new CallRow(call, entries.size() + 1, body);
@@ -365,6 +382,11 @@ void AssistantTranscript::beginTools(const QUuid &batch,
   }
   finishMessage(preamble);
   auto *group = new ToolHistory(batch, calls, widget());
+  for (const auto &call : calls) {
+    if (auto *button = group->entries.value(call.id)->open)
+      connect(button, &QToolButton::clicked, this,
+              [this, destination = call.destination] { emit navigate(destination); });
+  }
   // 用户主动展开历史时保留当前阅读位置，避免结果把刚点击的标题推离视口。
   for (auto *toggle : group->findChildren<QToolButton *>())
     connect(toggle, &QToolButton::pressed, this, [this, toggle] {

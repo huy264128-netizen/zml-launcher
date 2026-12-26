@@ -160,6 +160,12 @@ private:
           if (!downloaded.isEmpty()) {
             if (const auto parsed = readModMetadata(downloaded))
               downloadedMeta = *parsed;
+            if (planned.preview &&
+                (!downloadedMeta ||
+                 !downloadedMeta->sameConstraints(*planned.preview)))
+              return {StepResult::Action::Failed,
+                      tr("%1 的 JAR 清单与选版预览不一致，请重新解析。")
+                          .arg(planned.title)};
             if (downloadedMeta && instanceMods.isInitialized()) {
               QList<InstalledModRecord> unexpectedMatches;
               QSet<QString> seenFiles;

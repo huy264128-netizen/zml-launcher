@@ -41,6 +41,7 @@ target_link_libraries(downloads_test_context PUBLIC Qt6::Concurrent Qt6::Network
 add_executable(settings_downloads_test DownloadsSettingsTest.cpp
     ../../include/Gui/DownloadsSettingsSection.hpp ../../src/Gui/DownloadsSettingsSection.cpp
     ../../src/Gui/MirrorSettingsSection.cpp ../../include/Gui/MirrorSettingsSection.hpp
+    ../../src/Download/MirrorRanker.cpp ../../include/Download/MirrorRanker.hpp
     ../../include/Gui/SettingsPage.hpp ../../src/Gui/SettingsPage.cpp
     ../../include/Gui/TopBar.hpp ../../src/Gui/TopBar.cpp
     ../../src/Gui/TabManager.cpp ../../src/Gui/MainWindow.cpp

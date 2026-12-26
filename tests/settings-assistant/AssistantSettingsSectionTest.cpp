@@ -177,7 +177,9 @@ private slots:
     QCOMPARE(f.service.state(), Phase::Ready);
     QVERIFY(ui.section->canWrite() && !ui.section->state().dirty);
     QCOMPARE(ui.section->state().error, Error::None);
-    QVERIFY(ui.section->findChildren<QScrollArea *>().isEmpty());
+    QCOMPARE(ui.section->findChildren<QScrollArea *>().size(), 1);
+    QVERIFY(!qobject_cast<QScrollArea *>(
+        control<QStackedWidget>(&f.page, "settingsContent")->currentWidget()));
     QVERIFY(ui.section->findChildren<QDialog *>().isEmpty());
     QVERIFY(ui.section->findChildren<QTabBar *>().isEmpty());
     QVERIFY(control<QPushButton>(&f.page, "settingsApply")->isHidden());
@@ -760,9 +762,9 @@ private slots:
                       bar->tabRect(2).center());
     QTRY_VERIFY(page->isVisible());
     Form ui{control<AssistantSettingsSection>(page)};
-    auto *area = qobject_cast<QScrollArea *>(
-        control<QStackedWidget>(page, "settingsContent")->currentWidget());
-    QVERIFY(area && area->widget() == ui.section);
+    auto *area = control<QScrollArea>(ui.section, "assistantSettingsScroll");
+    QVERIFY(area->widget()->isAncestorOf(ui.name));
+    QVERIFY(!area->isAncestorOf(ui.save));
     QVERIFY(window.styleSheet().contains("QListView"));
     QTRY_COMPARE(area->horizontalScrollBar()->maximum(), 0);
     ui.name->setText("demo");
@@ -776,9 +778,18 @@ private slots:
     QTRY_VERIFY(area->verticalScrollBar()->maximum() > 0);
     QTRY_COMPARE(area->horizontalScrollBar()->maximum(), 0);
     QVERIFY(ui.save->isEnabled());
-    area->ensureWidgetVisible(ui.save);
-    QTRY_VERIFY(window.rect().contains(
-        ui.save->mapTo(&window, ui.save->rect().center())));
+    const auto positionBefore = ui.save->mapTo(&window, QPoint{});
+    for (const auto value : {0, area->verticalScrollBar()->maximum()}) {
+      area->verticalScrollBar()->setValue(value);
+      QCoreApplication::processEvents();
+      QCOMPARE(ui.save->mapTo(&window, QPoint{}), positionBefore);
+      for (auto *action : {ui.save, ui.once, ui.discard,
+                           control<QPushButton>(ui.section, "addAssistantProfile")}) {
+        if (action->isVisible())
+          QVERIFY(window.rect().contains(QRect(action->mapTo(&window, QPoint{}),
+                                              action->size())));
+      }
+    }
     auto *outer =
         qobject_cast<QScrollArea *>(window.layout()->itemAt(1)->widget());
     QVERIFY(outer);

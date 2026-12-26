@@ -17,7 +17,7 @@ struct Fixture {
   QTemporaryDir work;
   AppContext context{QDir(work.filePath("config"))};
   bool allowed = true;
-  int saved = 0, deferred = 0, bound = 0;
+  int saved = 0, deferred = 0, completed = 0, bound = 0;
   QAction permission;
   SettingsPage page;
   QPointer<GeneralSettingsSection> section;
@@ -26,6 +26,7 @@ struct Fixture {
     return {.canSave = [this] { return allowed; },
             .refreshHome = [this] { ++saved; },
             .setupDeferred = [this] { ++deferred; },
+            .setupCompleted = [this] { ++completed; },
             .connectChanges =
                 [this](GeneralSettingsSection &created) {
                   ++bound;
@@ -343,6 +344,10 @@ void GeneralSettingsTest::firstUse() {
   QVERIFY(f.button("settingsDiscard")->isHidden());
   auto *finish = f.button("saveLauncherSettings");
   auto *later = f.button("deferLauncherSettings");
+  auto *options = f.page.findChild<QToolButton *>("setupOptions");
+  QVERIFY(options && options->isVisible() && !f.mode()->isVisible());
+  options->click();
+  QVERIFY(f.mode()->isVisible() && !f.section->state().dirty);
   QCOMPARE(finish->text(), "完成设置");
   QCOMPARE(later->text(), "稍后设置");
   QVERIFY(finish->isEnabled() && later->isEnabled());
@@ -350,11 +355,15 @@ void GeneralSettingsTest::firstUse() {
   const auto draft = f.work.filePath("later");
   f.directory()->setEditText(draft);
   f.mode()->setCurrentIndex(f.mode()->findData("jni"));
+  options->click();
+  QVERIFY(!f.mode()->isVisible());
+  QCOMPARE(f.mode()->currentData().toString(), "jni");
   emit f.section->applyRequested();
   QVERIFY(!QFileInfo::exists(draft));
   QVERIFY(!f.page.close());
   later->click();
   QCOMPARE(f.deferred, 1);
+  QCOMPARE(f.completed, 0);
   QCOMPARE(f.saved, 0);
   QCOMPARE(entered(f), initial);
   QCOMPARE(f.mode()->currentData().toString(), "process");
@@ -369,6 +378,7 @@ void GeneralSettingsTest::firstUse() {
   f.context.jvmList.append({QDir(f.work.filePath("java")), "21", "fixture"});
   finish->click();
   QCOMPARE(f.saved, 1);
+  QCOMPARE(f.completed, 1);
   QVERIFY(!f.context.requireInit && f.context.settings.initialized);
   QVERIFY(f.context.settings.checkLauncherUpdates);
   QVERIFY(f.page.pendingPageKeys().isEmpty());
@@ -382,6 +392,7 @@ void GeneralSettingsTest::firstUse() {
   // 首次结束后仍使用同一缓存页，不能再次触发“稍后设置”。
   QCOMPARE(finish->text(), "应用");
   QCOMPARE(later->text(), "取消更改");
+  QVERIFY(!options->isVisible() && f.mode()->isVisible());
   QVERIFY(!finish->isEnabled() && !later->isEnabled());
   f.mode()->setCurrentIndex(f.mode()->findData("jni"));
   later->click();
@@ -390,6 +401,7 @@ void GeneralSettingsTest::firstUse() {
   f.mode()->setCurrentIndex(f.mode()->findData("jni"));
   finish->click();
   QCOMPARE(f.saved, 2);
+  QCOMPARE(f.completed, 1);
   QCOMPARE(f.context.settings.defaultLaunchMode, "jni");
   QCOMPARE(f.context.minecraftDirs.front().launchMode, "process");
   QVERIFY(!f.context.requireInit);
@@ -413,10 +425,12 @@ void GeneralSettingsTest::firstUseRetry() {
   QCOMPARE(f.section->state().error, Error::Save);
   QCOMPARE(readFile(f.context.dotMinecraftConfig), original);
   QCOMPARE(f.saved, 0);
+  QCOMPARE(f.completed, 0);
   QVERIFY(!f.page.close());
   QVERIFY(QDir().rmdir(f.context.javaConfig));
   finish->click();
   QCOMPARE(f.saved, 1);
+  QCOMPARE(f.completed, 1);
   QVERIFY(!f.context.requireInit);
   QCOMPARE(f.context.settings.defaultDirectory, path);
   QCOMPARE(f.context.minecraftDirs.front().launchMode, "jni");

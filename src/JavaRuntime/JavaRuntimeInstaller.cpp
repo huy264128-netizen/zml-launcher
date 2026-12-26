@@ -84,6 +84,10 @@ public:
 
     void start(int minimum) {
         if (!owner) return;
+        if (owner->approveRegistration && !owner->approveRegistration()) {
+            abort(tr("Java 安装目标或配置已变化，请重新确认。"));
+            return;
+        }
         const auto selected = targetFor(owner->context, minimum);
         if (!selected) { abort(selected.error()); return; }
         target = *selected;
@@ -138,6 +142,10 @@ private:
 
     void finish(const Installation &installation) {
         if (!owner) return;
+        if (owner->approveRegistration && !owner->approveRegistration()) {
+            abort(tr("Java 安装目标或配置已变化，请重新确认。"));
+            return;
+        }
         const auto path = installation.home.absolutePath();
         if (auto result = registerRuntime(owner->context, installation.home); !result) {
             abort(tr("已安装至 %1，但无法登记到 Java 列表。可重试或手动添加该目录。\n%2")

@@ -9,6 +9,7 @@ class DownloadManager;
 class RunSessionManager;
 namespace zml::agent {
 struct FileEdits;
+namespace detail::maintenance { struct Workspace; }
 // 审批只影响执行方式。可用工具由实例和本机服务决定。
 enum class InstanceApproval {
   Logs,
@@ -20,11 +21,25 @@ enum class InstanceApproval {
   Instances,
   Restore,
   Run,
+  VersionOnline,
+  RuntimeSettings,
+  InstallJava,
+  SwitchVersion,
+  InstallVersion,
+  RepairVersion,
   Mods,
   InstallMods,
   CurseForgeOnline,
   ModImpact,
-  UndoMods
+  UndoMods,
+  ResourcePreview,
+  ChangeResources,
+  InstallResources,
+  BackupWorld,
+  DownloadRead,
+  PauseDownload,
+  ResumeDownload,
+  StorageRead
 };
 [[nodiscard]] std::optional<InstanceApproval>
 queryApproval(const QString &tool, const QJsonObject &args);
@@ -43,20 +58,25 @@ struct InstanceTarget {
   bool canDownloadMods = false;
   ReviewTool changeInstance, controlRun;
   AsyncTool runStatus, jniMetrics, jniThreads;
+  std::function<QList<ToolSpec>()> historyExtensions;
+  std::function<QString()> maintenanceProgress;
   // 仅在已确认的文件写入期间持有。生产目录与启动、同步和快照共用跨进程锁。
   using ReserveFiles = std::function<std::shared_ptr<const void>()>;
   ReserveFiles reserveFiles;
   DiagnosticRunSource diagnosticRun; // 仅在 GUI 线程取得诊断快照。
+  QList<ToolSpec> versionExtensions;
   [[nodiscard]] bool sameInstance(const InstanceTarget &other) const {
     return directory == other.directory && identity == other.identity;
   }
   [[nodiscard]] bool current() const;
   QStringList modSources{"modrinth"};
   QList<ToolSpec> modExtensions;
+  QList<ToolSpec> resourceExtensions;
+  QList<ToolSpec> downloadExtensions;
 };
 using InstanceSource = std::function<QList<InstanceTarget>()>;
 struct ModServices {
-  DownloadManager *downloads = nullptr; // 仅确认后在下载管理器所属线程使用。
+  DownloadManager *downloads = nullptr; // 所属线程绑定实例观察器，查询和操作分别审批。
   std::function<void(DownloadTaskPtr)> taskAdded;
   ModChangeGuards protection;
 };
@@ -67,6 +87,7 @@ struct InstanceServices {
   using Refresh =
       std::function<void(const QString &root, const QString &restoredName)>;
   Refresh instancesChanged;
+  std::shared_ptr<detail::maintenance::Workspace> maintenance;
 };
 [[nodiscard]] QList<InstanceTarget>
 instanceTargets(const AppContext &context, ModServices mods = {},

@@ -131,6 +131,7 @@ private slots:
     CurseForgeSource source;
     const QList<QPair<ResourceKind, int>> kinds{
         {ResourceKind::Mod, 6},
+        {ResourceKind::Modpack, 4471},
         {ResourceKind::ResourcePack, 12},
         {ResourceKind::ShaderPack, 6552},
         {ResourceKind::DataPack, 6945},
@@ -150,7 +151,7 @@ private slots:
       QCOMPARE(params.queryItemValue("gameId"), "432");
       QCOMPARE(params.queryItemValue("gameVersion"), "1.21.1");
       QCOMPARE(params.queryItemValue("modLoaderType").toInt(),
-               kind == ResourceKind::Mod ? 5 : 0);
+               kind == ResourceKind::Mod || kind == ResourceKind::Modpack ? 5 : 0);
       auto info =
           await(source.getModInfo({result->projects.first().ref, filter, "1"}));
       QVERIFY(info);
@@ -308,6 +309,7 @@ private slots:
          {},
          false});
     const QList<QPair<ResourceKind, QString>> facets{
+        {ResourceKind::Modpack, "modpack"},
         {ResourceKind::ResourcePack, "resourcepack"},
         {ResourceKind::ShaderPack, "shader"},
         {ResourceKind::DataPack, "datapack"},
@@ -319,17 +321,42 @@ private slots:
       const auto params = QUrlQuery(api.received.last().url)
                               .queryItemValue("facets", QUrl::FullyDecoded);
       QVERIFY(params.contains("project_type:" + tag));
-      QCOMPARE(params.contains("categories:quilt"), kind == ResourceKind::Mod);
+      const bool byLoader = kind == ResourceKind::Mod || kind == ResourceKind::Modpack;
+      QCOMPARE(params.contains("categories:quilt"), byLoader);
+      QCOMPARE(result->projects.first().kind, kind);
+      QCOMPARE(result->projects.first().projectUrl.path(), "/" + tag + "/proj");
       QVERIFY(
           await(source.getModInfo({result->projects.first().ref, filter, {}})));
       const auto loaders = QUrlQuery(api.received.last().url)
                                .queryItemValue("loaders", QUrl::FullyDecoded);
-      QCOMPARE(loaders.contains("quilt"), kind == ResourceKind::Mod);
+      QCOMPARE(loaders.contains("quilt"), byLoader);
       QCOMPARE(loaders.contains("datapack"), kind == ResourceKind::DataPack);
     }
     for (const auto &request : api.received)
       QVERIFY(!request.keyMatches);
     QVERIFY(!await(source.search({{}, {{}, {}, ResourceKind::World}, {}})));
+  }
+
+  void modpackIdentity() {
+    const ModFilter pack{{}, {}, ResourceKind::Modpack};
+    CurseForgeSource curse;
+    QVERIFY(!await(curse.search({"demo", pack, {}})));
+    api.received.clear();
+    ModrinthSource source({"fixture", "fixture",
+                           QUrl(QString("http://127.0.0.1:%1/v2/").arg(api.serverPort())), {}, false});
+    QJsonObject data{{"project_id", "pack"}, {"id", "pack"}, {"project_type", "mod"}};
+    api.respond = [&](const MockApi::Request &request) {
+      if (request.url.path().endsWith("/search"))
+        return QJsonDocument(QJsonObject{{"hits", QJsonArray{data}}});
+      return QJsonDocument(data);
+    };
+    QVERIFY(!await(source.search({"demo", pack, {}})));
+    const ModRef project{"modrinth", "pack", {}};
+    QVERIFY(!await(source.getModInfo({project, pack, {}})));
+    data["project_type"] = "modpack";
+    data["id"] = "other";
+    QVERIFY(!await(source.getModInfo({project, pack, {}})));
+    QCOMPARE(api.received.size(), 3);
   }
 };
 

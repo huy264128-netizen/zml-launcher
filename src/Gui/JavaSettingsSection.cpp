@@ -383,9 +383,9 @@ void JavaSettingsSection::render(const QString &selected) {
         draft.preferred);
   preferred->setCurrentIndex(preferred->findData(draft.preferred));
   if (runtimes->count() > 0) {
-    const int height = qMax(runtimes->sizeHintForRow(0),
-                            runtimes->fontMetrics().height() + 10);
-    runtimes->setFixedHeight(height * qMin(runtimes->count(), 3) + 6);
+    runtimes->ensurePolished();
+    runtimes->setFixedHeight(runtimes->sizeHintForRow(0) * qMin(runtimes->count(), 3) +
+                             2 * runtimes->frameWidth());
   }
   runtimes->setVisible(runtimes->count() > 0);
   runtimes->setCurrentRow(row < 0 && runtimes->count() ? 0 : row);

@@ -41,8 +41,12 @@ case "$target" in
         [[ $("$triplet-g++" -dumpversion) == 13* ]]
         "$triplet-g++" -v 2>&1 | grep -F 'Thread model: posix'
         python3 scripts/build-windows.py --stage host
+        source_options=()
+        if [[ -n ${ZML_SOURCE_COMMIT:-} ]]; then
+            source_options+=(--source-commit "$ZML_SOURCE_COMMIT")
+        fi
         python3 scripts/build-windows.py --qt-host-path "$host" --jobs "$JOBS" \
-            --release-version "$version" --source-archive zml-source.tar.gz
+            --release-version "$version" --source-archive zml-source.tar.gz "${source_options[@]}"
         probe=build/windows-probe
         cmake -S tests/player-services -B "$probe" -G Ninja -DCMAKE_BUILD_TYPE=Release \
             -DCMAKE_TOOLCHAIN_FILE="$PWD/cmake/toolchains/windows-mingw-x64.cmake" \

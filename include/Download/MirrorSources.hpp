@@ -24,27 +24,31 @@ struct Service {
   Platform platform;
   const char *id;
   const char *mirror;
+  const char *officialHost;
 };
 
 inline constexpr Service services[] = {
-    {Platform::Minecraft, "minecraft", "bmclapi"},
-    {Platform::Assets, "assets", "bmclapi"},
-    {Platform::Libraries, "libraries", "bmclapi"},
-    {Platform::Forge, "forge", "bmclapi"},
-    {Platform::NeoForge, "neoforge", "bmclapi"},
-    {Platform::Fabric, "fabric", "bmclapi"},
-    {Platform::Quilt, "quilt", "bmclapi"},
-    {Platform::Modrinth, "modrinth", "mcim"},
-    {Platform::CurseForge, "curseforge", "mcim"}};
+    {Platform::Minecraft, "minecraft", "bmclapi", "piston-meta.mojang.com"},
+    {Platform::Assets, "assets", "bmclapi", "resources.download.minecraft.net"},
+    {Platform::Libraries, "libraries", "bmclapi", "libraries.minecraft.net"},
+    {Platform::Forge, "forge", "bmclapi", "maven.minecraftforge.net"},
+    {Platform::NeoForge, "neoforge", "bmclapi", "maven.neoforged.net"},
+    {Platform::Fabric, "fabric", "bmclapi", "meta.fabricmc.net"},
+    {Platform::Quilt, "quilt", "bmclapi", "meta.quiltmc.org"},
+    {Platform::Modrinth, "modrinth", "mcim", "api.modrinth.com"},
+    {Platform::CurseForge, "curseforge", "mcim", "api.curseforge.com"}};
+
+inline constexpr auto mcimHost = "mod.mcimirror.top";
+inline constexpr auto bmclHost = "bmclapi2.bangbang93.com";
 
 inline QUrl apiBase(Platform platform, bool mirror) {
+  if (platform != Platform::Modrinth && platform != Platform::CurseForge)
+    return {};
+  const auto &service = services[static_cast<int>(platform)];
+  const auto base = QStringLiteral("https://") + (mirror ? mcimHost : service.officialHost);
   if (platform == Platform::Modrinth)
-    return QUrl(mirror ? "https://mod.mcimirror.top/modrinth/v2/"
-                       : "https://api.modrinth.com/v2/");
-  if (platform == Platform::CurseForge)
-    return QUrl(mirror ? "https://mod.mcimirror.top/curseforge/v1/"
-                       : "https://api.curseforge.com/v1/");
-  return {};
+    return QUrl(base + (mirror ? "/modrinth/v2/" : "/v2/"));
+  return QUrl(base + (mirror ? "/curseforge/v1/" : "/v1/"));
 }
 
 inline constexpr auto userAgent =
@@ -91,8 +95,8 @@ inline std::optional<Target> target(const QUrl &url) {
     return {};
   const auto host = url.host();
   const auto path = url.path(QUrl::FullyEncoded);
-  const QString mcim = "https://mod.mcimirror.top";
-  const QString bmcl = "https://bmclapi2.bangbang93.com";
+  static const QString mcim = QStringLiteral("https://") + mcimHost;
+  static const QString bmcl = QStringLiteral("https://") + bmclHost;
   if (host == "cdn.modrinth.com")
     return Target{Platform::Modrinth, mcim + path};
   // MCIM 不支持替换 mediafilez.forgecdn.net。

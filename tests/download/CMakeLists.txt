@@ -49,6 +49,7 @@ endif()
 find_package(Qt6 6.9 REQUIRED COMPONENTS Concurrent)
 find_package(Qt6Keychain CONFIG REQUIRED)
 find_package(LibArchive REQUIRED)
+find_package(ZLIB REQUIRED)
 get_filename_component(root "${CMAKE_CURRENT_SOURCE_DIR}/../.." ABSOLUTE)
 set(consumers
     src/InstallVersion/GameInstallation.cpp src/InstallVersion/GameInstaller.cpp
@@ -68,6 +69,7 @@ add_executable(download_consumer_test ConsumerTest.cpp ${consumers}
     ../../include/JavaRuntime/JavaRuntimeInstaller.hpp
     ../../src/Update/ReleasePackage.cpp ../../include/Update/LauncherUpdater.hpp
     ../../src/ModLibrary/InstanceResources.cpp ../../src/File/ResourceZip.cpp
+    ../../src/ModLibrary/ModProbe.cpp ../../src/Download/DownloadRange.cpp
     ../../src/ModLibrary/ModLibrary.cpp ../../src/ModLibrary/ModHashIndex.cpp
     ../../src/ModLibrary/InstanceMods.cpp ../../src/ModLibrary/ModMetadata.cpp
     ../../src/ModLibrary/InstanceModManager.cpp ../../src/ModSource/ModrinthSource.cpp
@@ -86,6 +88,7 @@ target_compile_definitions(download_consumer_test PRIVATE ZML_UPDATE_TESTS ZML_R
 if(ZML_DOWNLOAD_INTEGRATED)
     target_compile_definitions(download_consumer_test PRIVATE ZML_DOWNLOAD_WIRING)
 endif()
+target_link_libraries(download_consumer_test PRIVATE ZLIB::ZLIB)
 target_link_libraries(download_consumer_test PRIVATE download_views Qt6::Concurrent
     Qt6::Test Qt6Keychain::Qt6Keychain LibArchive::LibArchive)
 add_test(NAME download_consumers COMMAND download_consumer_test)

@@ -42,6 +42,7 @@ void finish(const std::shared_ptr<QPromise<Result<T>>> &promise,
 }
 
 const QHash<ResourceKind, int> classes{{ResourceKind::Mod, 6},
+                                       {ResourceKind::Modpack, 4471},
                                        {ResourceKind::ResourcePack, 12},
                                        {ResourceKind::ShaderPack, 6552},
                                        {ResourceKind::DataPack, 6945},
@@ -66,7 +67,7 @@ Result<QUrlQuery> parameters(const ModFilter &filter, const QString &cursor) {
                       QString::number(qMin(pageSize, maxResults - offset)));
   if (!filter.minecraftVersion.isEmpty())
     params.addQueryItem("gameVersion", filter.minecraftVersion);
-  if (filter.kind == ResourceKind::Mod && !filter.loader.isEmpty()) {
+  if (filter.filtersLoader()) {
     if (!loaders.contains(filter.loader))
       return error(Code::InvalidQuery, QCoreApplication::translate("ModSource", "CurseForge 不支持该加载器筛选。"));
     params.addQueryItem("modLoaderType",
@@ -419,8 +420,7 @@ QFuture<Result<ModInfo>> CurseForgeSource::getModInfo(ModInfoQuery query) {
                         !file->minecraftVersions.contains(
                             query.filter.minecraftVersion))
                       continue;
-                    if (!exact && query.filter.kind == ResourceKind::Mod &&
-                        !query.filter.loader.isEmpty() &&
+                    if (!exact && query.filter.filtersLoader() &&
                         !file->loaders.contains(query.filter.loader))
                       continue;
                     info.releases.append(std::move(*file));

@@ -15,6 +15,7 @@ public:
 
 signals:
     void installing(const QString &description);
+    void taskAdded(DownloadTaskPtr task);
     void succeeded(const Version &version);
     void failed(const QString &message, const QString &path = {});
 

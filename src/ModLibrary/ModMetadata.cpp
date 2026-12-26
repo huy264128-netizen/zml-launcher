@@ -80,19 +80,22 @@ QString parseManifestVersion(const QByteArray &bytes) {
     else
       unfolded.append(line);
   }
+  QString specification;
   for (const auto &line : unfolded) {
+    if (line.isEmpty())
+      break;
     const int colon = line.indexOf(':');
     if (colon <= 0)
       continue;
     const QString key = line.left(colon).trimmed();
-    if (key.compare("Implementation-Version", Qt::CaseInsensitive) == 0 ||
-        key.compare("Specification-Version", Qt::CaseInsensitive) == 0) {
-      const QString val = line.mid(colon + 1).trimmed();
-      if (!val.isEmpty())
-        return val;
-    }
+    const QString val = line.mid(colon + 1).trimmed();
+    if (key.compare("Implementation-Version", Qt::CaseInsensitive) == 0 &&
+        !val.isEmpty())
+      return val;
+    if (key.compare("Specification-Version", Qt::CaseInsensitive) == 0)
+      specification = val;
   }
-  return {};
+  return specification;
 }
 
 void addModId(QStringList &ids, const QString &raw) {
@@ -158,8 +161,9 @@ ModMetadata parseFabricJson(const QByteArray &bytes) {
                             : "optional";
       for (auto it = deps.begin();
            it != deps.end() && result.relations.size() < 128; ++it)
-        result.relations.append(
-            {it.key().left(96).toLower(), kind, relationRange(it.value())});
+        result.relations.append({it.key().left(96).toLower(), kind,
+                                 relationRange(it.value()),
+                                 QByteArrayView(field) == "conflicts"});
     }
   }
   return result;
@@ -350,7 +354,9 @@ ModMetadata parseModsToml(const QByteArray &bytes, const QString &loaderName) {
 
     if (dependency) {
       const auto parsed = parseTomlStringValue(value).left(96);
-      if (key == "modId")
+      if (key == "side" && parsed == "SERVER")
+        dependency->warningOnly = true;
+      else if (key == "modId")
         dependency->id = parsed.toLower();
       else if (key == "versionRange")
         dependency->versionRange = parsed;
@@ -451,6 +457,17 @@ std::expected<ModMetadata, QString> readModMetadata(const QString &jarPath,
         QString::fromUtf8(archive_error_string(reader.get())));
   }
 
+  auto result = parseModManifests(manifests);
+  if (!allowUnknown && result.modIds.isEmpty()) {
+    return std::unexpected(
+        QCoreApplication::translate("ModLibrary",
+                                    "在 %1 中未找到可识别的模组说明文件。")
+            .arg(jarPath));
+  }
+  return result;
+}
+
+ModMetadata parseModManifests(const QHash<QString, QByteArray> &manifests) {
   ModMetadata result;
   if (manifests.contains(QStringLiteral("META-INF/neoforge.mods.toml"))) {
     mergeInfo(result,
@@ -484,10 +501,6 @@ std::expected<ModMetadata, QString> readModMetadata(const QString &jarPath,
       result.version = manifestVersion;
   }
 
-  if (!allowUnknown && result.modIds.isEmpty()) {
-    return std::unexpected(
-        QCoreApplication::translate("ModLibrary", "在 %1 中未找到可识别的模组说明文件。").arg(jarPath));
-  }
   return result;
 }
 

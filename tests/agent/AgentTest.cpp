@@ -680,14 +680,8 @@ data: {"candidates":[{"content":{"parts":[{"text":"案"}]},"finishReason":"STOP"
     QVERIFY(picker->itemText(1) != picker->itemText(2));
     picker->setCurrentIndex(2);
     QVERIFY(messages->toPlainText().isEmpty());
-    auto *quick = page->findChild<QPushButton *>("instance_info");
-    QVERIFY(quick && quick->isVisible());
     QCOMPARE(input->toPlainText(), "another");
-    QVERIFY(!quick->isEnabled());
-    input->clear();
-    QVERIFY(quick->isEnabled());
-    quick->click();
-    QVERIFY(!input->toPlainText().isEmpty());
+    input->setPlainText("查看实例信息");
     const QByteArray info =
         R"({"status":"completed","output":[{"type":"function_call","name":"instance_info","call_id":"q","arguments":"{}"}]})";
     server.replies = {
@@ -707,8 +701,7 @@ data: {"candidates":[{"content":{"parts":[{"text":"案"}]},"finishReason":"STOP"
         "duplicate_mods", "log_summary",   "read_log_errors", "list_config",
         "read_config",    "search_files",  "edit_config",     "manage_file"};
     QCOMPARE(names, expected);
-    QCOMPARE(request["tool_choice"].toObject()["name"].toString(),
-             "instance_info");
+    QVERIFY(!request.contains("tool_choice"));
     QCOMPARE(request["input"].toArray().size(), 2);
     const auto rules = request["input"].toArray().first().toObject();
     QCOMPARE(rules["role"].toString(), "developer");

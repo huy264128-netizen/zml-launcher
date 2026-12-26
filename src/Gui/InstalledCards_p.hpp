@@ -1,6 +1,7 @@
 #pragma once
 
 #include "LauncherIcon_p.hpp"
+#include "LauncherSpacing_p.hpp"
 #include "ResourceItemStyle_p.hpp"
 #include <QComboBox>
 #include <QHBoxLayout>
@@ -60,7 +61,7 @@ inline QRect switchArea(const QRect &row, const QFontMetrics &metrics) {
                        "InstalledModsModel", "已禁用")) +
                        4);
   const int height = 22 + metrics.height();
-  return {row.right() - width - 7, row.center().y() - height / 2 + 1, width,
+  return {row.right() - width - 11, row.center().y() - height / 2 + 1, width,
           height};
 }
 
@@ -114,8 +115,8 @@ public:
     const auto fill = drawPanel(*p, card, palette, selected, hover, focus);
 
     const QString name = index.data().toString();
-    const QRect icon(card.left() + 12, card.center().y() - iconSize / 2 + 1,
-                     iconSize, iconSize);
+    const QRect icon(card.left() + LauncherSpacing::card.left(),
+                     card.center().y() - iconSize / 2 + 1, iconSize, iconSize);
     const auto &image = content.image;
     if (image.isNull()) {
       ResourceItemStyle::drawInitial(*p, icon, name, content.fallback, palette,
@@ -140,7 +141,7 @@ public:
 
     const auto label = fm.elidedText(content.badge, Qt::ElideRight, width / 3);
     const int badgeWidth =
-        label.isEmpty() ? 0 : fm.horizontalAdvance(label) + 14;
+        label.isEmpty() ? 0 : fm.horizontalAdvance(label) + 18;
     const int titleWidth =
         std::max(0, width - (badgeWidth ? badgeWidth + 8 : 0));
     const QString text = titleFm.elidedText(name, Qt::ElideRight, titleWidth);
@@ -151,8 +152,8 @@ public:
     p->setFont(small);
     if (badgeWidth) {
       const QRect tag(left + titleFm.horizontalAdvance(text) + 8,
-                      middle - fm.height() / 2 - 2, badgeWidth,
-                      fm.height() + 4);
+                      middle - fm.height() / 2 - 3, badgeWidth,
+                      fm.height() + 6);
       const auto amber = dark ? QColor("#ffc666") : QColor("#945000");
       p->setPen(Qt::NoPen);
       p->setBrush(warning ? mixColor(fill, amber, 0.14)
@@ -230,7 +231,7 @@ protected:
 private:
   void updateHeight() {
     table->verticalHeader()->setDefaultSectionSize(
-        std::max(74, table->fontMetrics().height() * 2 + 32));
+        std::max(80, table->fontMetrics().height() * 2 + 38));
   }
 
   QModelIndex switchAt(const QPoint &point) const {

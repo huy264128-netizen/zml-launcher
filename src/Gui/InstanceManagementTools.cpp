@@ -56,7 +56,7 @@ void InstanceManagementPage::rescanRootsForStorage(const QStringList &) {
 }
 
 bool InstanceManagementPage::openLifecycleFor(const QString &root, const QString &game,
-                                              const FileIdentity &identity, QWidget *parent) {
+                                              const FileIdentity &identity, QWidget *parent, bool snapshots) {
     if (busy || hasActiveWork()) return false;
     const auto actual = directoryIdentity(QFileInfo(game).filesystemFilePath());
     if (!actual || *actual != identity || policies->isRunning(QDir(game))) return false;
@@ -77,6 +77,7 @@ bool InstanceManagementPage::openLifecycleFor(const QString &root, const QString
         if (result == QDialog::Accepted) rescanRoots(root);
         emit storageContextChanged();
     });
+    if (snapshots) dialog->showSnapshots();
     dialog->open();
     return true;
 }

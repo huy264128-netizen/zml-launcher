@@ -1,5 +1,8 @@
 #include "Gui/SettingsPage.hpp"
+#include "LauncherSpacing_p.hpp"
 #include <QCloseEvent>
+#include <QDialog>
+#include <QDialogButtonBox>
 #include <QFrame>
 #include <QHBoxLayout>
 #include <QLabel>
@@ -9,6 +12,7 @@
 #include <QSignalBlocker>
 #include <QStackedWidget>
 #include <QStyle>
+#include <QTimer>
 #include <QVBoxLayout>
 #include <utility>
 
@@ -71,6 +75,131 @@ QString describe(const SettingsSection &section) {
 }
 } // namespace
 
+class SettingsPage::CloseDialog final : public QDialog {
+public:
+  explicit CloseDialog(SettingsPage &page)
+      : QDialog(&page), page(page), key(page.blockedKey) {
+    setObjectName("settingsClosePrompt");
+    setWindowTitle(SettingsPage::tr("退出启动器"));
+    setAttribute(Qt::WA_DeleteOnClose);
+    setMinimumWidth(qBound(400, fontMetrics().height() * 22, 520));
+    auto *layout = new QVBoxLayout(this);
+    layout->setContentsMargins(LauncherSpacing::dialog);
+    layout->setSpacing(12);
+    heading = new QLabel(this);
+    detail = new QLabel(this);
+    auto font = heading->font();
+    font.setWeight(QFont::DemiBold);
+    if (font.pointSizeF() > 0)
+      font.setPointSizeF(font.pointSizeF() + 2);
+    heading->setFont(font);
+    for (auto *label : {heading, detail}) {
+      label->setTextFormat(Qt::PlainText);
+      label->setWordWrap(true);
+      layout->addWidget(label);
+    }
+    auto *buttons = new QDialogButtonBox(QDialogButtonBox::Save |
+                                             QDialogButtonBox::Discard |
+                                             QDialogButtonBox::Cancel,
+                                         this);
+    layout->addWidget(buttons);
+    save = buttons->button(QDialogButtonBox::Save);
+    discard = buttons->button(QDialogButtonBox::Discard);
+    back = buttons->button(QDialogButtonBox::Cancel);
+    save->setAutoDefault(false);
+    discard->setAutoDefault(false);
+    back->setDefault(true);
+    back->setFocus();
+    connect(back, &QPushButton::clicked, this, &QDialog::reject);
+    connect(save, &QPushButton::clicked, this, [this] { submit(true); });
+    connect(discard, &QPushButton::clicked, this, [this] { submit(false); });
+    refresh();
+  }
+
+  void refresh() {
+    const auto &entry = *page.entries.constFind(key);
+    if (!entry.section)
+      return reject();
+    const auto &section = *entry.section;
+    const auto state = section.state();
+    if (!state.dirty && !state.busy) {
+      // 只有用户在此对话框明确提交并成功后才继续退出。
+      if (submitted && state.error == SettingsSection::Error::None)
+        accept();
+      else
+        reject();
+      return;
+    }
+    if (!state.busy)
+      submitted = false;
+    QStringList others;
+    for (const auto &pending : page.pendingPageKeys())
+      if (pending != key)
+        others << page.entries.constFind(pending)->page.title;
+
+    const auto &title = entry.page.title;
+    const bool explicitEdit = canDiscard(section);
+    QString hint;
+    if (state.busy) {
+      heading->setText(
+          submitted ? SettingsPage::tr("正在保存「%1」…").arg(title)
+                    : SettingsPage::tr("「%1」有操作正在进行").arg(title));
+      hint =
+          submitted
+              ? SettingsPage::tr("保存成功后将继续退出。取消退出不会中断保存。")
+              : SettingsPage::tr("请等待操作结束后再退出。");
+    } else {
+      heading->setText(SettingsPage::tr("「%1」有未保存的更改").arg(title));
+      if (state.error == SettingsSection::Error::Validation)
+        hint = SettingsPage::tr("请返回检查输入，或放弃本页更改。");
+      else if (!explicitEdit)
+        hint =
+            SettingsPage::tr("请返回设置，在本页完成操作或放弃更改后再退出。");
+      else if (!section.canWrite())
+        hint = SettingsPage::tr("当前无法保存。你可以返回设置或放弃本页更改。");
+      else if (state.error == SettingsSection::Error::Save)
+        hint = SettingsPage::tr(
+            "保存失败，更改已保留。请重试或返回设置查看原因。");
+      else
+        hint = SettingsPage::tr("退出前要保存本页的更改吗？");
+    }
+    if (!others.isEmpty())
+      hint += "\n" + SettingsPage::tr("还需处理其他设置（%1）。")
+                         .arg(others.join(QStringLiteral(" · ")));
+    detail->setText(hint);
+    back->setText(submitted ? SettingsPage::tr("取消退出")
+                            : SettingsPage::tr("返回设置"));
+    save->setText(others.isEmpty() ? SettingsPage::tr("保存并退出")
+                                   : SettingsPage::tr("保存本页"));
+    discard->setText(others.isEmpty() ? SettingsPage::tr("放弃并退出")
+                                      : SettingsPage::tr("放弃本页更改"));
+    save->setVisible(explicitEdit);
+    save->setEnabled(canApply(section));
+    discard->setVisible(explicitEdit);
+    adjustSize();
+  }
+
+private:
+  void submit(bool apply) {
+    auto *section = page.entries.constFind(key)->section.data();
+    if (!section || !(apply ? canApply(*section) : canDiscard(*section)))
+      return;
+    submitted = true;
+    if (apply)
+      emit section->applyRequested();
+    else
+      emit section->discardRequested();
+    if (isVisible())
+      refresh();
+  }
+
+  SettingsPage &page;
+  const QString key;
+  QLabel *heading, *detail;
+  QPushButton *save, *discard, *back;
+  bool submitted = false;
+};
+
 SettingsSection::SettingsSection(SaveMode mode, QWidget *parent)
     : QWidget(parent), mode(mode) {}
 
@@ -85,7 +214,7 @@ SettingsPage::SettingsPage(QWidget *parent) : QWidget(parent) {
   setObjectName("settingsPage");
   setAccessibleName(tr("设置"));
   auto *layout = new QHBoxLayout(this);
-  layout->setContentsMargins(16, 14, 16, 14);
+  layout->setContentsMargins(LauncherSpacing::page);
   layout->setSpacing(14);
   navigation = new CategoryList(this);
   navigation->setObjectName("settingsNavigation");
@@ -108,25 +237,27 @@ SettingsPage::SettingsPage(QWidget *parent) : QWidget(parent) {
   panel->setObjectName("settingsPanel");
   layout->addWidget(panel, 1);
   auto *column = new QVBoxLayout(panel);
-  column->setContentsMargins(18, 16, 18, 16);
+  column->setContentsMargins(LauncherSpacing::panel);
   column->setSpacing(10);
+  auto *header = new QHBoxLayout;
+  column->addLayout(header);
   title = new QLabel(tr("设置"), panel);
   title->setObjectName("settingsTitle");
   title->setTextFormat(Qt::PlainText);
-  title->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
   title->setWordWrap(true);
   auto heading = title->font();
   heading.setWeight(QFont::DemiBold);
   if (heading.pointSizeF() > 0)
     heading.setPointSizeF(heading.pointSizeF() + 3);
   title->setFont(heading);
-  column->addWidget(title);
+  header->addWidget(title);
   status = new QLabel(panel);
   status->setObjectName("settingsStatus");
   status->setTextFormat(Qt::PlainText);
+  status->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
   status->setWordWrap(true);
   status->hide();
-  column->addWidget(status);
+  header->addWidget(status, 1);
 
   content = new QStackedWidget(panel);
   content->setObjectName("settingsContent");
@@ -194,13 +325,21 @@ bool SettingsPage::registerPage(Page page) {
   item->setData(Qt::AccessibleTextRole, page.title);
   item->setToolTip(page.title);
   // 每个分类独立滚动。长表单和隐藏页的最小尺寸不会把整个窗口撑开。
-  auto *area = new QScrollArea(content);
-  area->setFrameShape(QFrame::NoFrame);
-  area->setWidgetResizable(true);
-  area->viewport()->setAutoFillBackground(false);
-  area->setAccessibleName(page.title);
-  content->addWidget(area);
-  entries.insert(key, Entry{std::move(page), item, area, {}});
+  QWidget *container;
+  if (page.scrollsInternally) {
+    container = new QWidget(content);
+    auto *layout = new QVBoxLayout(container);
+    layout->setContentsMargins(0, 0, 0, 0);
+  } else {
+    auto *area = new QScrollArea(content);
+    area->setFrameShape(QFrame::NoFrame);
+    area->setWidgetResizable(true);
+    area->viewport()->setAutoFillBackground(false);
+    container = area;
+  }
+  container->setAccessibleName(page.title);
+  content->addWidget(container);
+  entries.insert(key, Entry{std::move(page), item, container, {}});
   {
     const QSignalBlocker blocker(navigation);
     navigation->insertItem(row, item);
@@ -257,6 +396,8 @@ void SettingsPage::updateEntry(Entry &entry) {
   entry.item->setText(QString::fromUtf8(marker) + page.title);
   entry.item->setToolTip(text.isEmpty() ? page.title : page.title + "\n" + text);
   entry.item->setData(Qt::AccessibleDescriptionRole, text);
+  if (closePrompt)
+    closePrompt->refresh();
   if (blockedKey == page.key && !state.dirty && !state.busy)
     blockedKey.clear();
   if (currentPageKey() != page.key)
@@ -284,9 +425,11 @@ void SettingsPage::refreshCurrentPage() {
   auto &entry = entries[key];
   title->setText(entry.page.title);
   if (!entry.section) {
-    auto *section = entry.page.create(entry.area->viewport());
+    auto *area = qobject_cast<QScrollArea *>(entry.container);
+    auto *parent = area ? area->viewport() : entry.container;
+    auto *section = entry.page.create(parent);
     if (!section || (section->parentWidget() &&
-                     section->parentWidget() != entry.area->viewport())) {
+                     section->parentWidget() != parent)) {
       placeholder->setText(tr("无法打开此分类，请重试。"));
       entry.item->setText("! " + entry.page.title);
       entry.item->setData(Qt::AccessibleDescriptionRole, placeholder->text());
@@ -299,7 +442,10 @@ void SettingsPage::refreshCurrentPage() {
       return;
     }
     entry.section = section;
-    entry.area->setWidget(section);
+    if (area)
+      area->setWidget(section);
+    else
+      entry.container->layout()->addWidget(section);
     section->setAutoFillBackground(false);
     if (section->accessibleName().isEmpty())
       section->setAccessibleName(entry.page.title);
@@ -307,7 +453,7 @@ void SettingsPage::refreshCurrentPage() {
             [this, key] { updateEntry(entries[key]); });
   }
   retry->hide();
-  content->setCurrentWidget(entry.area);
+  content->setCurrentWidget(entry.container);
   updateEntry(entry);
   // 刷新不可替换草稿或覆盖尚未返回的操作结果。
   if (!entry.section->state().dirty && !entry.section->state().busy)
@@ -353,6 +499,11 @@ void SettingsPage::changeEvent(QEvent *event) {
 }
 
 bool SettingsPage::blockClose() {
+  if (closePrompt) {
+    closePrompt->raise();
+    closePrompt->activateWindow();
+    return true;
+  }
   const auto pending = pendingPageKeys();
   if (pending.isEmpty())
     return false;
@@ -362,6 +513,16 @@ bool SettingsPage::blockClose() {
   (void)selectPage(key);
   updateEntry(entries[key]);
   emit closeBlocked(key);
+  if (!blockedKey.isEmpty()) {
+    closePrompt = new CloseDialog(*this);
+    connect(closePrompt, &QDialog::finished, this, [this](int result) {
+      closePrompt.clear();
+      // 重新走窗口关闭流程，检查其他分类和首页的游戏会话。
+      if (result == QDialog::Accepted && host)
+        QTimer::singleShot(0, host, &QWidget::close);
+    });
+    closePrompt->open();
+  }
   return true;
 }
 

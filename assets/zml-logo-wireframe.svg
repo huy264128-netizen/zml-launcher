@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 24 24" role="img" aria-labelledby="title">
+  <title id="title">ZML · 黑底白色线框方块（含背面棱线）</title>
+  <rect width="24" height="24" fill="#000"/>
+
+  <!-- Adjacent strokes share endpoints. Later round caps cover earlier ones. -->
+  <g fill="none" stroke-width="1.8" stroke-linecap="round">
+    <path stroke="#393939" d="M12 12.9 19.5 16.65"/>
+    <path stroke="#555555" d="M12 12.9 4.5 16.65"/>
+    <path stroke="#484848" d="M12 3.6V12.9"/>
+
+    <path stroke="#a4a4a4" d="M19.5 16.65 12 20.4"/>
+    <path stroke="#bcbcbc" d="M4.5 16.65 12 20.4"/>
+
+    <path stroke="#888888" d="M19.5 7.35V16.65"/>
+    <path stroke="#dedede" d="M4.5 7.35V16.65 M12 11.1V20.4"/>
+
+    <path stroke="#dedede" d="M12 3.6 19.5 7.35"/>
+    <path stroke="#fff" d="M12 3.6 4.5 7.35"/>
+    <path stroke="#bcbcbc" d="M19.5 7.35 12 11.1"/>
+    <path stroke="#fff" d="M4.5 7.35 12 11.1"/>
+  </g>
+</svg>

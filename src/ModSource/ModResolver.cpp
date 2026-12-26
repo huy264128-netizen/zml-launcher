@@ -1,4 +1,5 @@
 #include "ModSource/ModResolver.hpp"
+#include "ModConstraints_p.hpp"
 #include "ModLibrary/ModMetadata.hpp"
 #include <QCoreApplication>
 #include <QFileInfo>
@@ -9,6 +10,7 @@ struct Requirement {
   ModRef ref;
   QStringList path;
   QString optionalKey;
+  QString parent;
 };
 
 struct Selected {
@@ -44,8 +46,11 @@ int localRank(const ModFile &file, const QDir &target,
       instanceModDirectory(QFileInfo(target.path()).dir(), false);
   for (auto it = file.hashes.cbegin(); it != file.hashes.cend(); ++it) {
     const auto existing = index.find(it.value());
-    if (existing.modFiles.contains(target.absoluteFilePath(file.fileName)))
-      return 3;
+    for (const auto &path : existing.modFiles) {
+      if (QFileInfo(path).absolutePath() == target.absolutePath())
+        return 3;
+      rank = qMax(rank, 1);
+    }
     for (const auto &path : existing.disabledFiles)
       if (QFileInfo(path).absolutePath() == disabled.absolutePath())
         rank = 2;
@@ -83,6 +88,8 @@ bool recordMatchesRelease(const InstalledModRecord &record,
         return true;
     }
   }
+  if (!record.releaseId.isEmpty() && !release.releaseId.isEmpty())
+    return false;
   if (!record.version.isEmpty() && !release.version.isEmpty() &&
       record.version == release.version)
     return true;
@@ -103,8 +110,9 @@ bool installed(const ModRelease &release, const QDir &target,
   return false;
 }
 
-QStringList detectCachedModIds(const ModFile &file, const QDir &target,
-                               const ModHashIndex &index) {
+std::optional<ModMetadata> cachedMetadata(const ModFile &file,
+                                          const QDir &target,
+                                          const ModHashIndex &index) {
   QStringList candidates;
   const QString direct = target.absoluteFilePath(file.fileName);
   // 同名本地文件可能是完全无关的模组，不能用它推断下载项的 ID 并安排卸载。
@@ -121,7 +129,7 @@ QStringList detectCachedModIds(const ModFile &file, const QDir &target,
     if (!hashesMatchFile(file, index.hashes(path)))
       continue;
     if (const auto meta = readModMetadata(path))
-      return meta->modIds;
+      return *meta;
   }
   return {};
 }
@@ -143,12 +151,14 @@ QString displayVersion(const InstalledModRecord &record) {
 }
 } // namespace
 
-ModInstallPlan resolveMods(const ModRef &root, const ModFilter &filter,
-                           const QDir &target, const ModHashIndex &index,
-                           const QSet<QString> &selectedOptional,
-                           const ModInfoLookup &lookup,
-                           const InstanceModIndex &installedMods,
-                           const QHash<QString, QString> &selectedVersions) {
+using Reply = std::expected<ModInfo, ModSourceError>;
+static ModInstallPlan
+resolveBranch(const ModRef &root, const ModFilter &filter, const QDir &target,
+              const ModHashIndex &index, const QSet<QString> &selectedOptional,
+              const ModInfoLookup &lookup,
+              const InstanceModIndex &installedMods,
+              const QHash<QString, QString> &selectedVersions,
+              ModConstraints::Branch &branch, QHash<QString, Reply> &cache) {
   ModInstallPlan plan;
   QHash<QString, Selected> selected;
   QSet<QString> attempted;
@@ -168,8 +178,6 @@ ModInstallPlan resolveMods(const ModRef &root, const ModFilter &filter,
     }
   }
 
-  using Reply = std::expected<ModInfo, ModSourceError>;
-  QHash<QString, Reply> cache;
   const auto fetch = [&](const ModRef &ref, const ModFilter &criteria = {}) {
     const auto key = modProjectKey(ref) + ':' + ref.releaseId + ':' +
                      criteria.minecraftVersion + ':' + criteria.loader;
@@ -228,6 +236,8 @@ ModInstallPlan resolveMods(const ModRef &root, const ModFilter &filter,
       if (!canonicalize(item))
         continue;
       const auto key = modProjectKey(item.ref);
+      if (!item.parent.isEmpty())
+        branch.parents[key].append(item.parent);
       if (rootKey.isEmpty())
         rootKey = key;
       if (!groups.contains(key))
@@ -240,6 +250,7 @@ ModInstallPlan resolveMods(const ModRef &root, const ModFilter &filter,
       const auto &requests = groups[key];
       const bool isRootNode = (key == rootKey);
       const auto report = [&](const QString &message) {
+        branch.conflict(key);
         for (const auto &item : requests)
           plan.unresolved.append(item.path.join(" → ") + " · " + message);
       };
@@ -253,7 +264,10 @@ ModInstallPlan resolveMods(const ModRef &root, const ModFilter &filter,
         if (!item.ref.releaseId.isEmpty())
           pinned.insert(item.ref.releaseId);
       }
-      const auto requestedVersion = selectedVersions.value(key);
+      const auto userVersion = selectedVersions.value(key);
+      const auto requestedVersion = userVersion.isEmpty() && pinned.isEmpty()
+                                        ? branch.choices.value(key)
+                                        : userVersion;
       if (!requestedVersion.isEmpty() && !pinned.isEmpty() &&
           !pinned.contains(requestedVersion)) {
         report(QCoreApplication::translate("ModSource", "所选版本与依赖指定的固定版本冲突。"));
@@ -263,6 +277,9 @@ ModInstallPlan resolveMods(const ModRef &root, const ModFilter &filter,
           prior != selected.cend()) {
         if (!pinned.isEmpty() &&
             (pinned.size() != 1 || !pinned.contains(prior->ref.releaseId))) {
+          if (pinned.size() == 1 && userVersion.isEmpty() &&
+              branch.alternatives.contains(key))
+            branch.pins.insert(key, *pinned.cbegin());
           report(QCoreApplication::translate("ModSource", "固定版本与已选版本冲突，已选路径为 ") +
                  prior->path.join(" → ") + " / " + prior->ref.releaseId);
         } else if (!pinned.isEmpty()) {
@@ -284,13 +301,15 @@ ModInstallPlan resolveMods(const ModRef &root, const ModFilter &filter,
       ref.releaseId = pinned.isEmpty() ? QString{} : *pinned.cbegin();
       auto response = fetch(ref, pinned.isEmpty() ? filter : ModFilter{});
       if (!response) {
-        report(response.error().message);
+        for (const auto &item : requests)
+          plan.unresolved.append(item.path.join(" → ") + " · " +
+                                 response.error().message);
         continue;
       }
 
       const ModRelease *best = nullptr;
       options.project = response->project;
-      int bestRank = -1;
+      QList<QPair<int, const ModRelease *>> ordered;
       QList<const ModRelease *> compatibleReleases;
       for (const auto &candidate : response->releases) {
         const auto *file = installFile(candidate);
@@ -302,14 +321,24 @@ ModInstallPlan resolveMods(const ModRef &root, const ModFilter &filter,
         compatibleReleases.append(&candidate);
         if (pinned.isEmpty() && !candidate.releaseId.isEmpty())
           options.versions.append({candidate.releaseId, candidate.version});
-        if (!requestedVersion.isEmpty() &&
-            candidate.releaseId != requestedVersion)
-          continue;
-        const auto rank = localRank(*file, target, index);
-        if (!best || rank > bestRank ||
-            (rank == bestRank && candidate.publishedAt > best->publishedAt)) {
-          best = &candidate;
-          bestRank = rank;
+        ordered.append({localRank(*file, target, index), &candidate});
+      }
+      std::stable_sort(
+          ordered.begin(), ordered.end(), [](const auto &a, const auto &b) {
+            return a.first != b.first
+                       ? a.first > b.first
+                       : a.second->publishedAt > b.second->publishedAt;
+          });
+      for (const auto &[rank, candidate] : ordered) {
+        if (!best && (requestedVersion.isEmpty() ||
+                      candidate->releaseId == requestedVersion)) {
+          best = candidate;
+          if (userVersion.isEmpty() && pinned.isEmpty())
+            branch.alternatives.insert(key, QList<ModConstraints::Candidate>{});
+        } else if (best && branch.alternatives.contains(key) &&
+                   !candidate->releaseId.isEmpty()) {
+          branch.alternatives[key].append(
+              {candidate->releaseId, *installFile(*candidate), {}});
         }
       }
       if (!best) {
@@ -328,7 +357,8 @@ ModInstallPlan resolveMods(const ModRef &root, const ModFilter &filter,
       selected.insert(key, {ref, title, *best, requests.first().path});
 
       // 基于本地缓存、项目记录与已有发布版本识别该节点的 modId 及本地已有记录。
-      QStringList candidateModIds = detectCachedModIds(*bestFile, target, index);
+      const auto cached = cachedMetadata(*bestFile, target, index);
+      QStringList candidateModIds = cached ? cached->modIds : QStringList{};
       QList<InstalledModRecord> matchedExisting;
       QSet<QString> matchedFiles;
       const auto appendMatched = [&](const InstalledModRecord &rec) {
@@ -492,6 +522,10 @@ ModInstallPlan resolveMods(const ModRef &root, const ModFilter &filter,
           }
 
           if (usableRecord) {
+            // 本地可复用项可能根本不在兼容发布列表里，冲突后仍要尝试首选发布。
+            if (!isPinned && !sameAsTarget(*usableRecord))
+              branch.alternatives[key].prepend(
+                  {best->releaseId, *bestFile, {}});
             plan.skipped.append(
                 {ref, title, bestFile->fileName, candidateModIds,
                  displayVersion(*usableRecord), usableRecord->fileName,
@@ -531,7 +565,7 @@ ModInstallPlan resolveMods(const ModRef &root, const ModFilter &filter,
                             label == dependencyRef.releaseId
                         ? label
                         : label + " / " + dependencyRef.releaseId);
-        Requirement item{dependencyRef, path};
+        Requirement item{dependencyRef, path, {}, key};
         switch (dependency.kind) {
         case ModDependency::Kind::Required:
           layer.append(std::move(item));
@@ -572,6 +606,8 @@ ModInstallPlan resolveMods(const ModRef &root, const ModFilter &filter,
     if (conflict != selected.cend() &&
         (item.ref.releaseId.isEmpty() ||
          item.ref.releaseId == conflict->ref.releaseId)) {
+      branch.conflict(modProjectKey(item.ref));
+      branch.conflict(item.parent);
       plan.unresolved.append(item.path.join(" → ") + QCoreApplication::translate("ModSource", " · 与已选模组不兼容。"));
       continue;
     }
@@ -634,4 +670,50 @@ ModInstallPlan resolveMods(const ModRef &root, const ModFilter &filter,
   std::ranges::reverse(plan.files);
   plan.unresolved.removeDuplicates();
   return plan;
+}
+
+ModInstallPlan resolveMods(const ModRef &root, const ModFilter &filter,
+                           const QDir &target, const ModHashIndex &index,
+                           const QSet<QString> &selectedOptional,
+                           const ModInfoLookup &lookup,
+                           const InstanceModIndex &installedMods,
+                           const QHash<QString, QString> &selectedVersions,
+                           const ModMetadataLookup &metadata) {
+  using namespace ModConstraints;
+  QHash<QString, Reply> cache;
+  Metadata installed;
+  for (const auto &rec : installedMods.records())
+    if (auto meta = readModMetadata(target.absoluteFilePath(rec.fileName)))
+      installed.insert(rec.fileName, *meta);
+  Manifests manifests([&](const ModFile &file, bool allowRemote) {
+    auto value = cachedMetadata(file, target, index);
+    if (!value && allowRemote && metadata)
+      value = metadata(file);
+    return value;
+  });
+  Search search;
+  search.push({});
+  ModInstallPlan first;
+  bool initial = true;
+  while (!search.pending.isEmpty()) {
+    Branch branch;
+    branch.choices = search.pending.dequeue();
+    branch.requireMetadata = bool(metadata);
+    auto plan =
+        resolveBranch(root, filter, target, index, selectedOptional, lookup,
+                      installedMods, selectedVersions, branch, cache);
+    if (plan.unresolved.isEmpty())
+      validate(branch, plan, installed, manifests);
+    if (plan.unresolved.isEmpty())
+      return plan;
+    if (initial) {
+      first = std::move(plan);
+      initial = false;
+    }
+    search.expand(branch);
+  }
+  if (search.exhausted)
+    first.unresolved.prepend(QCoreApplication::translate(
+        "ModSource", "已达到选版搜索上限，尚未确认可行组合。"));
+  return first;
 }

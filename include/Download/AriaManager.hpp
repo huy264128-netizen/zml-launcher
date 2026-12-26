@@ -38,6 +38,7 @@ public:
                               QString directory, QString fileName,
                               QString displayName = {}) override;
   void refreshTask(const DownloadTaskPtr &task) override;
+  bool supportsMetadataRanges() const override { return true; }
   bool ownsPolling() const override { return true; }
   int concurrency() const override { return concurrency_; }
   bool setConcurrency(int value) override;

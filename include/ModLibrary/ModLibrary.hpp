@@ -46,10 +46,12 @@ public:
   // 用户手动删除实例后可执行扫描。返回本次回收的文件数。
   [[nodiscard]] std::expected<qsizetype, QString> collectUnused() const;
 
+  // 核对普通文件、大小和支持的摘要。调用方应先确认来源提供了所需的摘要。
+  static std::expected<ModHashIndex::Hashes, QString>
+  checkFile(const QString &path, const ModFile &file);
+
 private:
   friend class InstanceModManager;
   QDir library;
   ModHashIndex index;
-  static std::expected<ModHashIndex::Hashes, QString>
-  checkFile(const QString &path, const ModFile &file);
 };

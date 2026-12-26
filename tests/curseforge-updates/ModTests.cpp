@@ -189,6 +189,40 @@ private slots:
     QVERIFY(!executable(planUndo(f.t)));
   }
 
+  void automaticManifestSelection() {
+    Scene f;
+    f.addFile(11, 101, "old.jar");
+    f.addFile(11, 102, "compatible.jar");
+    f.addFile(11, 103, "latest.jar");
+    QVERIFY(f.installFile(101));
+    // 另一实例已有两份候选。当前实例中的未知来源模组限制目标版本。
+    for (const int id : {102, 103})
+      QVERIFY(fixture::write(
+          f.peer.filePath("mods/" + QString::number(id) + ".jar"),
+          f.bytes.value(id)));
+    const auto retained = fixture::zip(
+        {{"fabric.mod.json",
+          R"({"id":"other","version":"1","depends":{"test11":"<103"}})"}});
+    QVERIFY(fixture::write(f.path("mods/other.jar"), retained));
+    f.t.hashes.rebuild();
+    const auto catalog = f.check();
+    const auto manual = f.plan(catalog, {{"old.jar", "103"}});
+    QVERIFY(!manual.executable());
+    QVERIFY2(manual.preview().contains("<103"), qPrintable(manual.preview()));
+    const auto plan = f.plan(catalog, {{"old.jar", {}}});
+    QVERIFY2(plan.executable(), qPrintable(plan.preview()));
+    QVERIFY(plan.preview().contains("compatible.jar"));
+    QVERIFY(!plan.preview().contains("latest.jar"));
+    f.mods[11]["allowModDistribution"] = false;
+    QVERIFY(f.applyPlan(plan).contains("分发"));
+    QVERIFY(f.downloads.requests.isEmpty());
+    f.mods[11]["allowModDistribution"] = true;
+    QCOMPARE(f.applyPlan(plan), QString{});
+    QCOMPARE(f.read("mods/compatible.jar"), f.bytes.value(102));
+    QCOMPARE(f.read("mods/other.jar"), retained);
+    QVERIFY(!f.t.instance.exists("mods/latest.jar"));
+  }
+
   void restrictionsAndStaleMetadata() {
     Scene f;
     f.addFile(11, 101, "same.jar");

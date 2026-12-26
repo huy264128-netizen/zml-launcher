@@ -7,6 +7,7 @@ class QComboBox;
 class QLabel;
 class QPushButton;
 class QShowEvent;
+class QToolButton;
 
 class GeneralSettingsSection final : public SettingsSection {
   Q_OBJECT
@@ -17,6 +18,7 @@ public:
     std::function<bool()> canSave;
     std::function<void()> refreshHome;
     std::function<void()> setupDeferred;
+    std::function<void()> setupCompleted;
     // 在惰性创建后绑定外部权限和目录变动，接收者使用传入的子页。
     std::function<void(GeneralSettingsSection &)> connectChanges;
   };
@@ -59,6 +61,9 @@ private:
   QPushButton *addExisting;
   QPushButton *newDirectory;
   QLabel *welcome;
+  QLabel *deferHint;
+  QToolButton *setupOptions;
+  QWidget *preferencesPanel;
   QLabel *directoryInfo;
   QLabel *message;
   QPushButton *retry;

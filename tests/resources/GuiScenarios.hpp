@@ -600,6 +600,175 @@ inline void resourceCards(AppContext &context, DotMinecraft &root, const QDir &t
     QVERIFY(game.exists("saves/Demo/level.dat"));
 }
 
+inline void modpackSearch(AppContext &context, const QDir &game, const QJsonObject &metadata) {
+    MockApi api;
+    QVERIFY(api.listen(QHostAddress::LocalHost));
+    ModrinthSource::setFixturePort(api.serverPort());
+    CurseForgeSource::setFixturePort(api.serverPort());
+    QVERIFY(CurseForgeSource::setSessionKey("mock-token"));
+    auto reset = qScopeGuard([] {
+        ModrinthSource::setFixturePort(0);
+        CurseForgeSource::setFixturePort(0);
+        CurseForgeSource::setSessionKey({});
+    });
+    const QDir base(game.filePath("versions/[Managed]base"));
+    QVERIFY(write(base.filePath("[Managed]base.json"), QJsonDocument(metadata).toJson()));
+    QVERIFY(write(base.filePath("[Managed]base.jar"), read(game.filePath("versions/base/base.jar"))));
+    QVERIFY(write(base.filePath("zml/version.json"), R"({"managed":true,"minecraftVersion":"base"})"));
+    const auto pack = archiveFiles({
+        {"modrinth.index.json", R"({"formatVersion":1,"game":"minecraft","name":"Sky Islands","versionId":"1.0","dependencies":{"minecraft":"base"},"files":[]})"},
+        {"overrides/config/sky.txt", "clouds"}});
+    const QString url = "https://cdn.modrinth.com/data/sky/versions/r1/sky.mrpack";
+    auto curseProject = MockApi::project(4471);
+    auto curseManifest = manifest();
+    curseManifest["files"] = QJsonArray{};
+    const auto zip = archiveFiles({{"manifest.json", QJsonDocument(curseManifest).toJson()}});
+    auto curseFile = MockApi::file("sky.zip", zip, "1.21.1");
+    api.respond = [&](const MockApi::Request &req) {
+        const auto path = req.url.path();
+        if (path.startsWith("/v1/"))
+            return MockApi::curse(req, curseProject, curseFile);
+        const QJsonObject project{{"project_id", "sky"}, {"id", "sky"}, {"project_type", "modpack"},
+                                  {"title", "Sky Islands"}, {"description", "Explore floating islands."}};
+        if (path.endsWith("/search"))
+            return QJsonDocument(QJsonObject{{"hits", QJsonArray{project}}, {"total_hits", 1}});
+        if (!path.endsWith("/version"))
+            return QJsonDocument(project);
+        QJsonObject file{{"filename", "sky.mrpack"}, {"url", url}, {"size", pack.size()},
+                         {"hashes", descriptor(pack)}};
+        auto extra = file;
+        extra["filename"] = "server.zip";
+        extra["primary"] = true;
+        auto unsafe = file;
+        unsafe["filename"] = "../escape.mrpack";
+        QJsonObject release{{"id", "r1"}, {"project_id", "sky"}, {"version_number", "1.0"},
+                            {"version_type", "release"}, {"game_versions", QJsonArray{"base"}},
+                            {"files", QJsonArray{extra, unsafe, file}}};
+        auto beta = release;
+        beta["id"] = "r2";
+        beta["version_type"] = "beta";
+        beta["version_number"] = "2.0";
+        beta["files"] = QJsonArray{extra};
+        return QJsonDocument(QJsonArray{release, beta});
+    };
+
+    // 资源页首次打开时尚无可用实例，首页已加载游戏目录。
+    context.minecraftDirs.first().instances.clear();
+    context.settings.checkLauncherUpdates = false;
+    LaunchDownloads downloads;
+    GameInstaller installer(downloads, nullptr, false);
+    installer.completedManifests.set();
+    TabManager tabs;
+    auto *home = registerLauncherPages(tabs, context, downloads, installer);
+    MainWindow window(tabs);
+    window.resize(1100, 720);
+    window.show();
+    auto *store = window.findChild<ResourceDownloadPage *>();
+    auto *manager = home->instancePanel();
+    QVERIFY(store && manager);
+    tabs.selectTab(store);
+    auto *kind = store->findChild<QComboBox *>("resourceKindPicker");
+    auto *source = store->findChild<QComboBox *>("resourceSourcePicker");
+    auto *picker = store->findChild<QComboBox *>("resourceInstancePicker");
+    auto *keyword = store->findChild<QLineEdit *>("resourceKeyword");
+    auto *version = store->findChild<QLineEdit *>("modpackMinecraftVersion");
+    auto *loader = store->findChild<QComboBox *>("modpackLoader");
+    auto *search = store->findChild<QPushButton *>("resourceSearch");
+    auto *projects = store->findChild<QListWidget *>("resourceProjects");
+    auto *versions = store->findChild<QListWidget *>("resourceVersions");
+    auto *files = store->findChild<QComboBox *>("resourceFiles");
+    auto *install = store->findChild<QPushButton *>("installResource");
+    auto *status = store->findChild<QLabel *>("resourceStatus");
+    QVERIFY(kind && source && picker && keyword && version && loader && search && projects && versions && files && install && status);
+    QVERIFY(!picker->isEnabled());
+    kind->setCurrentIndex(kind->findData(int(ResourceKind::Modpack)));
+    QVERIFY(!picker->isVisible() && version->isVisible() && loader->isVisible());
+    QVERIFY(!store->findChild<QCheckBox *>("confirmModDependencies")->isVisible());
+    QVERIFY(!install->isEnabled() && install->text().contains("导入"));
+    keyword->setText("sky");
+    QTest::keyClick(keyword, Qt::Key_Return);
+    QTRY_COMPARE(projects->count(), 1);
+    const QUrlQuery query(api.received.last().url);
+    QCOMPARE(query.queryItemValue("query"), "sky");
+    QCOMPARE(query.queryItemValue("facets", QUrl::FullyDecoded), R"([["project_type:modpack"]])");
+    projects->setCurrentRow(0);
+    QTRY_COMPARE(versions->count(), 2);
+    QCOMPARE(files->count(), 1);
+    QCOMPARE(files->currentText(), "sky.mrpack");
+    QVERIFY(install->isEnabled());
+    QVERIFY(store->findChild<QPlainTextEdit *>("resourceDetails")->toPlainText().contains("modrinth.com/modpack/sky"));
+    QVERIFY(capture(window, "modpack"));
+    versions->setCurrentRow(1);
+    QVERIFY(!install->isEnabled() && !files->count());
+    versions->setCurrentRow(0);
+    QSignalSpy changed(manager, &InstanceManagementPage::instancesChanged);
+    auto *progress = manager->findChild<QLabel *>("instanceManagementStatus");
+    const QDir target(game.filePath("instances/Sky Islands"));
+    downloads.responses[url] = QByteArray(pack.size(), 'x');
+    install->click();
+    QTRY_VERIFY(home->isVisible() && !manager->hasActiveWork());
+    QVERIFY(progress->text().contains("校验") && !target.exists());
+    QCOMPARE(downloads.requests, QStringList{url});
+    QCOMPARE(downloads.tasks().first()->category(), DownloadTask::Category::Resource);
+    QTRY_VERIFY(!QDir(downloads.tasks().first()->directory()).exists());
+
+    QTimer answer;
+    QStringList confirmations;
+    QObject::connect(&answer, &QTimer::timeout, &window, [&] {
+        auto *dialog = qobject_cast<QDialog *>(QApplication::activeModalWidget());
+        if (!dialog) return;
+        auto *input = dialog->findChild<QLineEdit *>("importPackInstanceName");
+        if (!input) return dialog->reject();
+        confirmations << input->text();
+        if (input->text() == "Sky Islands")
+            dialog->accept();
+        else
+            dialog->reject();
+    });
+    answer.start(10);
+    downloads.responses[url] = pack;
+    tabs.selectTab(store);
+    install->click();
+    QTRY_VERIFY(!manager->hasActiveWork());
+    QCOMPARE(confirmations, QStringList{"Sky Islands"});
+    QVERIFY2(changed.size() == 1, qPrintable(progress->text()));
+    QCOMPARE(read(target.filePath("config/sky.txt")), "clouds");
+    QVERIFY(target.exists("zml/modpack.json"));
+    QVERIFY(!game.exists("versions/child/config/sky.txt"));
+    tabs.selectTab(store);
+    QCOMPARE(versions->count(), 2);
+    version->setText("1.21.1");
+    QCOMPARE(projects->count(), 0);
+    loader->setCurrentIndex(loader->findData("quilt"));
+    source->setCurrentIndex(source->findData("curseforge"));
+    search->click();
+    QTRY_COMPARE(projects->count(), 1);
+    const QUrlQuery params(api.received.last().url);
+    QCOMPARE(params.queryItemValue("classId"), "4471");
+    QCOMPARE(params.queryItemValue("gameVersion"), "1.21.1");
+    QCOMPARE(params.queryItemValue("modLoaderType"), "5");
+    projects->setCurrentRow(0);
+    QTRY_VERIFY(install->isEnabled());
+    QCOMPARE(files->currentText(), "sky.zip");
+    curseProject["allowModDistribution"] = false;
+    install->click();
+    QTRY_VERIFY(!store->hasActiveWork());
+    QVERIFY(status->text().contains("分发") && store->isVisible());
+    QCOMPARE(downloads.requests.size(), 2);
+    curseProject["allowModDistribution"] = true;
+    downloads.responses[curseFile["downloadUrl"].toString()] = zip;
+    install->click();
+    QTRY_COMPARE(confirmations.size(), 2);
+    QCOMPARE(confirmations.last(), "Test pack");
+    QTRY_VERIFY(!manager->hasActiveWork());
+    QCOMPARE(changed.size(), 1);
+    QVERIFY(!game.exists("instances/Test pack"));
+    tabs.selectTab(store);
+    kind->setCurrentIndex(kind->findData(int(ResourceKind::Mod)));
+    QVERIFY(picker->isVisible() && !version->isVisible() && !loader->isVisible());
+    QVERIFY(!projects->count() && !install->isEnabled());
+}
+
 inline void resourcePage(AppContext &context, DotMinecraft &root, const QDir &temp) {
     using Kind = ResourceKind;
     const QDir game(root.dotMinecraftDirectory.filePath("versions/child"));

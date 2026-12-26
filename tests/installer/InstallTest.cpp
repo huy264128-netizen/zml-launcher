@@ -763,6 +763,25 @@ private slots:
         QVERIFY(plan);
         QVERIFY(plan->files.first().path.endsWith(targetName + ".jar"));
         QVERIFY(!QFileInfo::exists(childDirectory + "/child.jar"));
+        const auto parentJar = plan->files.first().path;
+        const auto childLibrary = minecraft->dotMinecraftDirectory.filePath("libraries/test/core/2/core-2.jar");
+        const QByteArray local = "custom parent fixture, never execute";
+        QVERIFY(write(parentJar, local));
+        QCOMPARE(read(childLibrary), newer);
+        QVERIFY(write(childLibrary, "damaged library"));
+        manager->requests.clear();
+        const auto check = GameInstaller::checkInstallation(minecraft->dotMinecraftDirectory, version,
+                                                            std::make_shared<std::atomic_bool>(false));
+        QVERIFY(check && check->localClientMismatch);
+        QCOMPARE(check->repairCandidates(), 1);
+        installer->installJson(*minecraft, version, true);
+        QTRY_COMPARE_WITH_TIMEOUT(finished.count() + failed.count(), 3, 10000);
+        QVERIFY(failed.isEmpty());
+        QCOMPARE(read(parentJar), local);
+        QCOMPARE(read(childLibrary), newer);
+        QCOMPARE(read(libraryPath()), library);
+        QCOMPARE(manager->requests.size(), 1);
+        QCOMPARE(manager->requests.first().task->urls().first(), "https://example.test/new.jar");
     }
 
     void checksumFailurePreservesOldFile() {

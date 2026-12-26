@@ -150,8 +150,7 @@ void ProviderUiTest::presetAndProbe() {
   preset->setCurrentIndex(preset->findText("DeepSeek"));
   QVERIFY(key->text().isEmpty() && !key->isUndoAvailable());
   QVERIFY(!probe->isEnabled());
-  auto *area = qobject_cast<QScrollArea *>(
-      control<QStackedWidget>(&page, "settingsContent")->currentWidget());
+  auto *area = control<QScrollArea>(&page, "assistantSettingsScroll");
   QVERIFY(area);
   QTRY_COMPARE(area->horizontalScrollBar()->maximum(), 0);
 }
@@ -299,8 +298,7 @@ void ProviderUiTest::switchThroughSettingsAndChat() {
   QTRY_VERIFY(page->isVisible());
   QVERIFY(profiles->isEnabled());
   window.resize(720, 480);
-  auto *area = qobject_cast<QScrollArea *>(
-      control<QStackedWidget>(page, "settingsContent")->currentWidget());
+  auto *area = control<QScrollArea>(page, "assistantSettingsScroll");
   QVERIFY(area);
   QTRY_COMPARE(area->horizontalScrollBar()->maximum(), 0);
   profiles->setCurrentIndex(profiles->findData(firstId));
@@ -381,10 +379,7 @@ void ProviderUiTest::instanceBudgetAndTools() {
   QVERIFY(server.requests.isEmpty());
   config.limits.window = 65536;
   QVERIFY(settings.apply(config, true));
-  input->clear();
-  auto *quick = control<QPushButton>(&chat, "instance_info");
-  quick->click();
-  QVERIFY(!input->toPlainText().isEmpty());
+  input->setPlainText("Show instance information");
   server.replies = {
       {R"({"choices":[{"finish_reason":"tool_calls","message":{"role":"assistant","tool_calls":[{"type":"function","id":"demo-id","function":{"name":"instance_info","arguments":"{}"}}]}}]})"},
       {reply}};
@@ -392,11 +387,7 @@ void ProviderUiTest::instanceBudgetAndTools() {
   QTRY_COMPARE(server.requests.size(), 2);
   QTRY_VERIFY(choose->isEnabled());
   const auto request = server.requests.first();
-  const auto name = request["tool_choice"]
-                        .toObject()["function"]
-                        .toObject()["name"]
-                        .toString();
-  QCOMPARE(name, "instance_info");
+  QVERIFY(!request.contains("tool_choice"));
   QSet<QString> tools;
   for (const auto &tool : request["tools"].toArray())
     tools.insert(tool.toObject()["function"].toObject()["name"].toString());

@@ -46,7 +46,7 @@ QString launcherStyleAsset(const QString &name, const QColor &color, int units,
 // 约定：
 // - 输入控件与列表保持 palette(base)，确保暗色主题凹陷层次与调色板一致性；
 // - 按钮默认柔和填充，主操作设 primary=true（或语义 objectName），危险操作设
-//   danger=true；圆角统一为 6 / 8 / 10 / 12 档，焦点统一使用 2px 强调色边框。
+//   danger=true；按钮形状和次要操作的底色由 material-buttons.qss 提供。
 QString launcherStyle(const QPalette &palette) {
   const auto mix = [](QColor a, QColor b, float ratio) {
     return QColor::fromRgbF(std::lerp(a.redF(), b.redF(), ratio),
@@ -188,7 +188,7 @@ QString launcherStyle(const QPalette &palette) {
       {"danger", dangerColor.name()},
       {"navBorder", dark ? QStringLiteral("none")
                          : QStringLiteral("1px solid %1").arg(line.name())},
-      {"navPadding", dark ? QStringLiteral("4px") : QStringLiteral("6px")},
+      {"navPadding", dark ? QStringLiteral("6px") : QStringLiteral("8px")},
       {"checkImage", check},
       {"menuCheckImage", menuCheck},
       {"partialImage", partial},
@@ -224,12 +224,27 @@ QString launcherStyle(const QPalette &palette) {
     }
     QWidget#launcherBar { border-width: 0 0 1px 0; border-radius: 0; }
     QTabWidget::tab-bar { left: 2px; }
-    QTabWidget::pane { margin-top: 6px; padding: 4px; }
+    QTabWidget::pane { margin-top: 6px; padding: 8px; }
     QFrame#downloadTaskCard {
       background: @canvas@; border: 1px solid @line@; border-radius: 10px;
     }
     QFrame#downloadTaskCard:hover { border-color: @lineStrong@; }
     QFrame#downloadTaskCard QLabel { border: none; background: transparent; }
+    QFrame#gettingStartedStep {
+      background: @tint@; border: 1px solid @tintStrong@; border-radius: 10px;
+    }
+    QLabel#guideProgress {
+      background: @surface@; color: @accentText@; border-radius: 8px;
+      padding: 9px 13px; font-weight: 600;
+    }
+    QLabel#guideTitle { font-size: 15px; font-weight: 600; }
+    QLabel#guideDescription { color: @ink@; }
+    QLabel#firstSetupWelcome {
+      background: @tint@; color: @accentText@; border-radius: 8px;
+      padding: 7px 10px; font-weight: 600;
+    }
+    QLabel#setupDeferHint { color: @secondary@; }
+    QToolButton#showGettingStarted, QToolButton#hideGettingStarted { color: @accentText@; }
     QFrame#approvalCard, QFrame#questionCard {
       background: @surface@; border: 1px solid @line@; border-radius: 14px;
     }
@@ -246,7 +261,7 @@ QString launcherStyle(const QPalette &palette) {
       color: @secondary@;
     }
     QLabel#instanceSettingSummary { font-size: 11px; color: @secondary@; }
-    QLabel#instanceLoaderTitle { font-weight: 600; padding-top: 3px; }
+    QLabel#instanceLoaderTitle { font-weight: 600; padding-top: 5px; }
     QLabel#resourceSectionHeading, QLabel#installedModsCounts, QLabel#instanceResourceStatus { font-weight: 600; }
     QLabel#installedModsSelected { color: @accentText@; font-weight: 600; }
     QTableView#installedModsTable, QTableView#installedModsTable:focus,
@@ -254,28 +269,30 @@ QString launcherStyle(const QPalette &palette) {
       border: none; padding: 0; selection-background-color: @accent@;
     }
     QComboBox#installedModsFilter, QComboBox#installedModsSort,
-    QComboBox#instanceResourceKind, QComboBox#instanceResourceSort { padding-right: 8px; }
+    QComboBox#instanceResourceKind, QComboBox#instanceResourceSort { padding-right: 12px; }
+    QComboBox#installedModsFilter:focus, QComboBox#installedModsSort:focus,
+    QComboBox#instanceResourceKind:focus, QComboBox#instanceResourceSort:focus { padding-right: 11px; }
     QToolButton#installedModsOrder, QToolButton#instanceResourceOrder { font-size: 16px; color: @accentText@; }
     QPushButton#downloadMods, QPushButton#importLocalMods, QPushButton#checkModUpdates,
     QPushButton#instanceResourceDownload, QPushButton#instanceResourceImport, QPushButton#instanceResourceBackup,
     QPushButton#applyInstanceManagement, QPushButton#openInstanceSync, QPushButton#openInstanceAutomation {
-      padding: 6px 7px;
+      padding: 8px 10px;
     }
     QPushButton#downloadMods:focus, QPushButton#importLocalMods:focus, QPushButton#checkModUpdates:focus,
     QPushButton#instanceResourceDownload:focus, QPushButton#instanceResourceImport:focus, QPushButton#instanceResourceBackup:focus,
     QPushButton#applyInstanceManagement:focus, QPushButton#openInstanceSync:focus, QPushButton#openInstanceAutomation:focus {
-      padding: 5px 6px;
+      padding: 7px 9px;
     }
     QPushButton#refreshManagementManifests, QPushButton#openModsDirectory, QPushButton#refreshInstalledMods,
     QPushButton#instanceResourceOpen, QPushButton#instanceResourceRefresh {
-      min-width: 0; padding: 7px; border: 1px solid transparent;
+      min-width: 0; padding: 9px;
     }
     QPushButton#refreshManagementManifests:focus, QPushButton#openModsDirectory:focus, QPushButton#refreshInstalledMods:focus,
     QPushButton#instanceResourceOpen:focus, QPushButton#instanceResourceRefresh:focus {
       border-color: @accent@;
     }
-    QPushButton[modAction="true"] { min-width: 0; padding: 6px 8px; }
-    QPushButton[modAction="true"]:focus { padding: 5px 7px; }
+    QPushButton[modAction="true"] { min-width: 0; padding: 8px 11px; }
+    QPushButton[modAction="true"]:focus { padding: 7px 10px; }
     QPushButton#uninstallMods:enabled, QPushButton#instanceResourceRemove:enabled { color: @dangerText@; background: @dangerTint@; }
     QPushButton#uninstallMods:enabled:hover { color: white; background: @danger@; }
     QListWidget#resourceProjects::item, QListWidget#resourceVersions::item {
@@ -291,7 +308,7 @@ QString launcherStyle(const QPalette &palette) {
     QLabel#downloadTaskTitle { font-weight: 600; }
     QLabel#downloadTaskStatus {
       background: @subtle@; color: @secondary@; border-radius: 6px;
-      padding: 2px 8px; font-size: 12px; font-weight: 600;
+      padding: 4px 10px; font-size: 12px; font-weight: 600;
     }
     QLabel#downloadTaskCount, QLabel#downloadEmpty, QLabel#downloadTaskSource,
     QLabel#downloadTaskSize, QLabel#downloadTaskDirectory, QLabel#downloadSummary,
@@ -306,8 +323,8 @@ QString launcherStyle(const QPalette &palette) {
     QLabel#assistantLoadError {
       color: @dangerText@; font-weight: 600;
     }
-    QLabel#chatWelcome { font-size: 24px; font-weight: 600; padding: 8px; }
-    QLabel#permissionCategoryHeading { font-weight: 600; padding: 4px 0 2px 0; color: @secondary@; }
+    QLabel#chatWelcome { font-size: 24px; font-weight: 600; padding: 10px; }
+    QLabel#permissionCategoryHeading { font-weight: 600; padding: 6px 0 4px 0; color: @secondary@; }
 
     /* ---------- 标题栏窗口控制 ---------- */
     QWidget#launcherBar > QToolButton {
@@ -322,7 +339,7 @@ QString launcherStyle(const QPalette &palette) {
     /* ---------- 导航与标签 ---------- */
     QTabBar { qproperty-drawBase: 0; background: transparent; }
     QTabBar::tab {
-      padding: 6px 13px; margin-right: 3px; border: 2px solid transparent;
+      padding: 8px 16px; margin-right: 3px; border: 2px solid transparent;
       border-radius: 8px; color: @secondary@; background: transparent;
     }
     QTabBar::tab:enabled:hover { background: @subtleHover@; color: @ink@; }
@@ -330,12 +347,12 @@ QString launcherStyle(const QPalette &palette) {
     QTabBar::tab:selected:hover { background: @tintStrong@; }
     QTabBar::tab:selected:focus { border-color: @accent@; }
     QTabBar::tab:disabled { color: @disabledInk@; background: transparent; }
-    QTabBar#launcherTabs::tab { padding: 6px 13px; font-weight: 600; }
-    QTabBar#homeTabs::tab { padding: 5px 11px; margin-top: 4px; margin-right: 3px; }
+    QTabBar#launcherTabs::tab { font-weight: 600; }
+    QTabBar#homeTabs::tab { padding: 7px 14px; margin-top: 4px; margin-right: 3px; }
     QTabBar::scroller { width: 44px; }
     QTabBar QToolButton {
       background: @subtle@; border: 1px solid @line@; border-radius: 6px;
-      margin: 2px 1px; padding: 2px;
+      margin: 2px 1px; padding: 3px;
     }
     QTabBar QToolButton:hover { background: @subtleHover@; border-color: @lineStrong@; }
     QTabBar QToolButton::left-arrow { image: url("@leftImage@"); width: 10px; height: 10px; }
@@ -344,7 +361,7 @@ QString launcherStyle(const QPalette &palette) {
     /* ---------- 按钮 ---------- */
     QPushButton {
       background: @subtle@; color: palette(button-text); border: 1px solid @line@;
-      padding: 6px 14px; border-radius: 8px;
+      padding: 8px 18px; border-radius: 8px;
     }
     QPushButton:enabled:hover { background: @subtleHover@; border-color: @lineStrong@; }
     QPushButton:enabled:pressed { background: @subtlePressed@; }
@@ -446,18 +463,18 @@ QString launcherStyle(const QPalette &palette) {
     }
 
     QPushButton#launchGame {
-      padding: 10px 16px; border-radius: 10px; font-size: 14px; font-weight: 700;
+      padding: 12px 20px; border-radius: 10px; font-size: 14px; font-weight: 700;
     }
     QPushButton:disabled {
       background: @subtle@; color: @disabledInk@; border-color: @subtle@;
     }
-    QPushButton:focus { border: 2px solid @accent@; padding: 5px 13px; }
+    QPushButton:focus { border: 2px solid @accent@; padding: 7px 17px; }
     QPushButton[primary="true"]:enabled:focus, QPushButton[danger="true"]:enabled:focus,
     QPushButton#launchGame:enabled:focus { border-color: @ink@; }
-    QPushButton#launchGame:focus { padding: 9px 15px; }
+    QPushButton#launchGame:focus { padding: 11px 19px; }
 
     QToolButton {
-      background: transparent; border: 2px solid transparent; border-radius: 8px; padding: 3px;
+      background: transparent; border: 2px solid transparent; border-radius: 8px; padding: 5px;
     }
     QToolButton:enabled:hover { background: @subtleHover@; }
     QToolButton:enabled:pressed, QToolButton:checked { background: @tint@; }
@@ -467,7 +484,7 @@ QString launcherStyle(const QPalette &palette) {
     QLineEdit, QComboBox, QSpinBox, QDoubleSpinBox, QDateTimeEdit, QTimeEdit, QDateEdit {
       background: palette(base); color: palette(text);
       placeholder-text-color: @placeholder@;
-      border: 1px solid @line@; border-radius: 8px; padding: 6px 10px;
+      border: 1px solid @line@; border-radius: 8px; padding: 8px 13px;
       selection-background-color: @accent@; selection-color: @onAccent@;
     }
     QLineEdit:enabled:hover, QComboBox:enabled:hover, QSpinBox:enabled:hover,
@@ -475,18 +492,19 @@ QString launcherStyle(const QPalette &palette) {
       border-color: @lineStrong@;
     }
     QLineEdit:focus, QComboBox:focus, QSpinBox:focus, QDoubleSpinBox:focus,
-    QDateTimeEdit:focus { border: 2px solid @accent@; padding: 5px 9px; }
+    QDateTimeEdit:focus { border: 2px solid @accent@; padding: 7px 12px; }
     QLineEdit:read-only { background: @subtle@; }
     QLineEdit:disabled, QComboBox:disabled, QSpinBox:disabled, QDoubleSpinBox:disabled,
     QDateTimeEdit:disabled {
       background: @subtle@; color: @disabledInk@; border-color: @subtle@;
     }
 
-    QComboBox { padding-right: 28px; }
-    QComboBox:focus { padding-right: 27px; }
+    /* 统一用列表绘制下拉项，让 Fusion 也能应用 ::item 的外边距。 */
+    QComboBox { combobox-popup: 0; padding-right: 32px; }
+    QComboBox:focus { padding-right: 31px; }
     QComboBox::drop-down {
       subcontrol-origin: border; subcontrol-position: center right;
-      width: 26px; border: none; background: transparent;
+      width: 30px; border: none; background: transparent;
     }
     QComboBox::down-arrow { image: url("@downImage@"); width: 10px; height: 10px; }
     QComboBox::down-arrow:disabled { image: url("@downDisabledImage@"); }
@@ -496,18 +514,18 @@ QString launcherStyle(const QPalette &palette) {
     }
     QComboBox QAbstractItemView {
       background: @surface@; color: @ink@; border: 1px solid @lineStrong@;
-      padding: 4px; outline: none;
+      padding: 8px 6px; outline: none;
       selection-background-color: @tint@; selection-color: @ink@;
     }
     QComboBox QAbstractItemView::item {
-      min-height: 28px; padding: 2px 10px; border-radius: 6px;
+      margin: 3px 0; padding: 4px 13px 3px; border-radius: 6px;
     }
     QComboBox QAbstractItemView::item:hover:!selected { background: @subtleHover@; }
 
-    QSpinBox, QDoubleSpinBox, QDateTimeEdit { padding-right: 24px; }
-    QSpinBox:focus, QDoubleSpinBox:focus, QDateTimeEdit:focus { padding-right: 23px; }
+    QSpinBox, QDoubleSpinBox, QDateTimeEdit { padding-right: 28px; }
+    QSpinBox:focus, QDoubleSpinBox:focus, QDateTimeEdit:focus { padding-right: 27px; }
     QAbstractSpinBox::up-button, QAbstractSpinBox::down-button {
-      subcontrol-origin: border; width: 22px; border: none; background: transparent;
+      subcontrol-origin: border; width: 26px; border: none; background: transparent;
     }
     QAbstractSpinBox::up-button {
       subcontrol-position: top right; border-top-right-radius: 7px;
@@ -528,7 +546,7 @@ QString launcherStyle(const QPalette &palette) {
     }
 
     /* ---------- 复选与单选 ---------- */
-    QCheckBox, QRadioButton { spacing: 8px; background: transparent; }
+    QCheckBox, QRadioButton { padding: 2px 0; spacing: 8px; background: transparent; }
     QCheckBox:disabled, QRadioButton:disabled { color: @disabledInk@; }
     QCheckBox::indicator, QRadioButton::indicator, QAbstractItemView::indicator {
       width: 16px; height: 16px; border: 1px solid @lineStrong@; background: palette(base);
@@ -572,11 +590,13 @@ QString launcherStyle(const QPalette &palette) {
     /* ---------- 列表、树、表格与文本视图 ---------- */
     QTreeView, QListView, QTableView {
       background: palette(base); color: palette(text);
-      border: 1px solid @line@; border-radius: 10px; outline: none; padding: 4px;
+      border: 1px solid @line@; border-radius: 10px; outline: none; padding: 6px;
       selection-background-color: @tintStrong@; selection-color: @ink@;
     }
-    QTreeView { show-decoration-selected: 1; }
-    QTreeView::branch { background: transparent; border-image: none; image: none; }
+    QTreeView, QListView { padding: 8px 6px; }
+    /* 分支和条目分别绘制选中背景，保留相邻行之间的空隙。 */
+    QTreeView { show-decoration-selected: 0; }
+    QTreeView::branch { margin: 3px 0; background: transparent; border-image: none; image: none; }
     QTreeView::branch:hover:!selected { background: @subtleHover@; }
     QTreeView::branch:selected { background: @tint@; }
     QTreeView::branch:selected:active { background: @tintStrong@; }
@@ -596,10 +616,10 @@ QString launcherStyle(const QPalette &palette) {
     QTreeView::branch:open:has-children:has-siblings:hover {
       image: url("@downInkImage@");
     }
-    QTreeView::item { padding: 5px 6px; }
-    QListView::item { padding: 6px 8px; border-radius: 6px; }
+    QTreeView::item { margin: 3px 0; padding: 7px 9px; }
+    QListView::item { margin: 3px 0; padding: 8px 11px; border-radius: 6px; }
     QTableView { gridline-color: @line@; alternate-background-color: @subtle@; }
-    QTableView::item { padding: 5px 8px; }
+    QTableView::item { padding: 6px 11px; }
     QTreeView::item:hover:!selected, QListView::item:hover:!selected,
     QTableView::item:hover:!selected { background: @subtleHover@; }
     QTreeView::item:selected, QListView::item:selected, QTableView::item:selected {
@@ -611,12 +631,12 @@ QString launcherStyle(const QPalette &palette) {
     QPlainTextEdit, QTextEdit, QTextBrowser {
       background: palette(base); color: palette(text);
       placeholder-text-color: @placeholder@;
-      border: 1px solid @line@; border-radius: 10px;
+      border: 1px solid @line@; border-radius: 10px; padding: 4px 6px;
       selection-background-color: @accent@; selection-color: @onAccent@;
     }
     QTextEdit[frameShape="0"], QPlainTextEdit[frameShape="0"],
     QTextEdit[frameShape="NoFrame"], QPlainTextEdit[frameShape="NoFrame"] {
-      background: transparent; border: none; border-radius: 0;
+      background: transparent; border: none; border-radius: 0; padding: 0;
     }
     QTextEdit[frameShape="0"]:focus, QPlainTextEdit[frameShape="0"]:focus,
     QTextEdit[frameShape="NoFrame"]:focus, QPlainTextEdit[frameShape="NoFrame"]:focus {
@@ -630,7 +650,7 @@ QString launcherStyle(const QPalette &palette) {
     QHeaderView { background: transparent; border: none; }
     QHeaderView::section {
       border: none; border-bottom: 1px solid @line@; border-radius: 0;
-      padding: 7px 8px; background: transparent; color: @secondary@; font-weight: 600;
+      padding: 9px 11px; background: transparent; color: @secondary@; font-weight: 600;
     }
     QHeaderView::section:hover { background: @subtle@; color: @ink@; }
     QHeaderView::up-arrow { image: url("@upImage@"); width: 10px; height: 10px; subcontrol-position: center right; right: 6px; }
@@ -645,7 +665,7 @@ QString launcherStyle(const QPalette &palette) {
       padding: @navPadding@;
     }
     QListView#settingsNavigation::item {
-      padding: 8px 7px; border-radius: 8px; color: @secondary@;
+      margin: 1px 0; padding: 10px; border-radius: 8px; color: @secondary@;
     }
     QListView#settingsNavigation::item:hover:!selected {
       background: @subtleHover@; color: @ink@;
@@ -691,31 +711,31 @@ QString launcherStyle(const QPalette &palette) {
 
     QGroupBox {
       background: transparent; border: 1px solid @line@; border-radius: 10px;
-      margin-top: 22px; padding: 12px 10px 10px 10px;
+      margin-top: 22px; padding: 16px 14px 14px 14px;
     }
     QGroupBox::title {
       subcontrol-origin: margin; subcontrol-position: top left;
-      top: 3px; left: 2px; padding: 0 2px; color: @secondary@; font-weight: 600;
+      top: 3px; left: 2px; padding: 0 4px; color: @secondary@; font-weight: 600;
     }
     QGroupBox::indicator { width: 14px; height: 14px; }
 
     /* ---------- 菜单与提示 ---------- */
     QMenu {
-      background: @surface@; color: @ink@; border: 1px solid @lineStrong@; padding: 5px;
+      background: @surface@; color: @ink@; border: 1px solid @lineStrong@; padding: 9px 7px;
     }
     QMenu::item {
-      padding: 6px 26px 6px 12px; border-radius: 6px; background: transparent;
+      margin: 3px 0; padding: 8px 30px 8px 16px; border-radius: 6px; background: transparent;
     }
     QMenu::item:selected { background: @tint@; color: @ink@; }
     QMenu::item:disabled { color: @disabledInk@; background: transparent; }
     QMenu::separator { height: 1px; background: @line@; margin: 5px 8px; }
-    QMenu::icon { padding-left: 6px; }
+    QMenu::icon { padding-left: 8px; }
     QMenu::indicator { width: 14px; height: 14px; margin-left: 6px; }
     QMenu::indicator:checked { image: url("@menuCheckImage@"); }
     QMenu::right-arrow { image: url("@rightImage@"); width: 10px; height: 10px; right: 8px; }
     QToolTip {
       background: @surface@; color: @ink@; border: 1px solid @lineStrong@;
-      padding: 6px 10px;
+      padding: 8px 13px;
     }
 
     /* ---------- 滚动条与分隔条 ---------- */
@@ -747,7 +767,13 @@ QString launcherStyle(const QPalette &palette) {
     QLabel#chatSpeaker { font-weight: 600; color: @accentText@; }
     QLabel#toolHistorySummary, QToolButton#copyChatMessage,
     QToolButton#copyToolResult { color: @secondary@; }
-    QToolButton#approvalCategories { padding: 4px 13px 4px 6px; }
+    QToolButton#approvalCategories { padding: 7px 22px 7px 11px; }
+    QToolButton#approvalCategories::menu-indicator {
+      subcontrol-origin: padding; subcontrol-position: center right;
+      image: url("@downImage@"); width: 10px; height: 10px; right: 4px;
+    }
+    QToolButton#openToolDestination { color: @accentText@; padding: 5px 10px; }
+    QToolButton#openToolDestination:hover { background: @tint@; }
     QToolButton#chatJumpToLatest {
       background: @surface@; border: 1px solid @lineStrong@; border-radius: 16px;
     }
@@ -758,7 +784,7 @@ QString launcherStyle(const QPalette &palette) {
     QToolButton#toggleToolHistory:checked:hover { background: @subtleHover@; }
     QLabel#toolCallState {
       color: @secondary@; background: @subtle@; font-weight: 600;
-      padding: 3px 9px; border-radius: 8px;
+      padding: 5px 12px; border-radius: 8px;
     }
     QLabel#toolCallState[tone="active"] { color: @accentText@; background: @tint@; }
     QLabel#toolCallState[tone="success"] { color: @ink@; background: @subtleHover@; }
@@ -770,17 +796,17 @@ QString launcherStyle(const QPalette &palette) {
       background: @surface@; border: 1px solid @line@; border-radius: 18px;
     }
     QFrame#composer QPlainTextEdit {
-      background: transparent; border: none; font-size: 15px; padding: 0 4px;
+      background: transparent; border: none; font-size: 15px; padding: 0 6px;
     }
     QFrame#composer QPlainTextEdit:focus { border: none; }
     QFrame#composer QPushButton {
       border: 2px solid transparent; border-radius: 16px; background: @subtle@;
-      padding: 6px 15px; font-weight: 600;
+      padding: 8px 19px; font-weight: 600;
     }
     QFrame#composer QPushButton:enabled:hover {
       background: @subtleHover@; border-color: transparent;
     }
-    QFrame#composer QPushButton:focus { border-color: @accent@; padding: 6px 15px; }
+    QFrame#composer QPushButton:focus { border-color: @accent@; padding: 8px 19px; }
     QFrame#composer QPushButton#send:enabled { background: @accent@; color: @onAccent@; }
     QFrame#composer QPushButton#send:enabled:hover { background: @accentHover@; }
     QFrame#composer QPushButton#send:enabled:pressed { background: @accentPressed@; }
@@ -790,7 +816,7 @@ QString launcherStyle(const QPalette &palette) {
 
     QLabel#approvalTitle { font-size: 15px; font-weight: 600; }
     QLabel#approvalStats {
-      font-size: 12px; font-weight: 600; padding: 3px 9px;
+      font-size: 12px; font-weight: 600; padding: 5px 12px;
       border-radius: 8px; background: @tint@; color: @accentText@;
     }
     QLabel#approvalHint, QLineEdit#localInstancePath { font-size: 12px; }
@@ -798,7 +824,7 @@ QString launcherStyle(const QPalette &palette) {
       border: none; background: transparent; padding: 0; color: @secondary@;
     }
     QFrame#approvalCard QPlainTextEdit, QFrame#questionCard QPlainTextEdit {
-      background: @subtle@; border: 1px solid @line@; padding: 6px 8px;
+      background: @subtle@; border: 1px solid @line@; padding: 8px 11px;
       border-radius: 9px; font-size: 13px;
     }
     QFrame#approvalCard QPushButton, QFrame#questionCard QPushButton {
@@ -808,6 +834,9 @@ QString launcherStyle(const QPalette &palette) {
   for (const auto &[key, value] : tokens)
     sheet.replace(QLatin1Char('@') + QLatin1String(key) + QLatin1Char('@'),
                   value);
+  QFile buttons(QStringLiteral(":/assets/material-buttons.qss"));
+  if (buttons.open(QIODevice::ReadOnly))
+    sheet += QString::fromUtf8(buttons.readAll());
   return sheet;
 }
 } // namespace

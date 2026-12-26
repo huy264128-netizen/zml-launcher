@@ -23,8 +23,10 @@ class QLineEdit;
 class QCheckBox;
 class QLabel;
 class QPushButton;
+class QHBoxLayout;
 class QVBoxLayout;
 class QShowEvent;
+class QTemporaryDir;
 
 // context/installer 必须比页面存活更久。页面只持有自己的 DotMinecraft 快照。
 class InstanceManagementPage final : public QWidget {
@@ -38,11 +40,13 @@ public:
     [[nodiscard]] QString currentMinecraftDirectory() const;
     [[nodiscard]] QString selectedInstanceDirectory() const;
     void rescanRootsForStorage(const QStringList &roots);
-    bool openLifecycleFor(const QString &root, const QString &game, const FileIdentity &identity, QWidget *parent);
+    bool openLifecycleFor(const QString &root, const QString &game, const FileIdentity &identity,
+                          QWidget *parent, bool snapshots = false);
     bool openAutomationFor(const QString &root, const QString &game, const FileIdentity &identity, QWidget *parent);
     void syncWatchers();
     bool addMinecraftDirectory(const QDir &directory);
     void refreshInstances(const DotMinecraft &root, const QString &restoredName);
+    void importOnlineModpack(const QString &sourceId, const ModFile &file);
 
 public slots:
     void refreshMods(const QString &gameDirectory);
@@ -73,6 +77,7 @@ private:
     void fetchWhenVisible();
     void resetNewInstance();
     QVBoxLayout *sidebarLayout;
+    QHBoxLayout *sidebarHeading;
     QWidget *navigation;
     QWidget *runtimePage = nullptr;
     bool availableName(const QString &name) const;
@@ -104,6 +109,8 @@ private:
     void resetOptiFineInstaller();
     void fetchManifests();
     void applyChanges();
+    void readModpack(const QString &path, const QString &requestedName,
+                     std::shared_ptr<QTemporaryDir> archive = {});
     void downloadPack(const std::shared_ptr<PackImport> &job, const QString &name);
     void installAndStore(const QString &name, const VersionSpec &spec, bool asVersion, bool create, std::shared_ptr<Modpack> pack = {});
     void commitInstance(const QString &name, const VersionSpec &spec, bool asVersion, bool create, const Version &dependency, const std::shared_ptr<Modpack> &pack,

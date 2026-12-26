@@ -172,9 +172,12 @@ public:
 #include "../resources/GuiScenarios.hpp"
 #include "AssistantScenarios.hpp"
 #include "LauncherScenarios.hpp"
+#include "../assistant-versions/VersionScenarios.hpp"
 #include "../assistant-sessions/LauncherSessionScenario.hpp"
 #include "../assistant-mods/LauncherModScenario.hpp"
 #include "AssistantIntegrationScenario.hpp"
+#include "../assistant-resources/LauncherResourceScenario.hpp"
+#include "../assistant-downloads/LauncherDownloadScenario.hpp"
 
 class OfflineTest : public QObject {
     Q_OBJECT
@@ -363,9 +366,85 @@ private slots:
         launcher_test::Scenario scenario(*context, *minecraft, metadata, javaHome());
         launcher_test::assistantWorkflow(scenario, english);
     }
+    void assistantDownloads_data() { assistantWorkflow_data(); }
+    void assistantNavigation_data() { assistantWorkflow_data(); }
+    void assistantNavigation() {
+        QFETCH(bool, english);
+        LauncherTranslations translations;
+        translations.install(english ? "en" : "zh_CN");
+        launcher_test::Scenario scenario(*context, *minecraft, metadata, javaHome());
+        launcher_test::assistantNavigation(scenario, english);
+    }
+    void assistantDownloads() {
+        QFETCH(bool, english);
+        LauncherTranslations translations;
+        translations.install(english ? "en" : "zh_CN");
+        launcher_test::Scenario scenario(*context, *minecraft, metadata, javaHome());
+        launcher_test::assistantDownloads(scenario, english);
+    }
     void assistantTaskResults() {
         launcher_test::Scenario scenario(*context, *minecraft, metadata, javaHome());
         launcher_test::assistantTaskResults(scenario);
+    }
+    void assistantVersionOptions() {
+        launcher_test::Scenario app(*context, *minecraft, metadata, javaHome());
+        version_test::options(app);
+    }
+    void assistantVersionRuntime() {
+        launcher_test::Scenario app(*context, *minecraft, metadata, javaHome());
+        version_test::runtime(app);
+    }
+    void assistantVersionJava() {
+        launcher_test::Scenario app(*context, *minecraft, metadata, javaHome());
+        version_test::java(app);
+    }
+    void assistantVersionRepair() {
+        launcher_test::Scenario app(*context, *minecraft, metadata, javaHome());
+        version_test::repair(app);
+    }
+    void assistantVersionInstall() {
+        launcher_test::Scenario app(*context, *minecraft, metadata, javaHome());
+        version_test::install(app);
+    }
+    void assistantVersionSafety() {
+        launcher_test::Scenario app(*context, *minecraft, metadata, javaHome());
+        version_test::safety(app);
+    }
+    void assistantVersionBound() {
+        launcher_test::Scenario app(*context, *minecraft, metadata, javaHome());
+        version_test::bound(app);
+    }
+    void assistantVersionCustomClient() {
+        launcher_test::Scenario app(*context, *minecraft, metadata, javaHome());
+        version_test::customClient(app);
+    }
+    void assistantVersionClientRace() {
+        launcher_test::Scenario app(*context, *minecraft, metadata, javaHome());
+        version_test::clientRace(app);
+    }
+    void assistantVersionInterrupt() {
+        launcher_test::Scenario app(*context, *minecraft, metadata, javaHome());
+        version_test::interrupt(app);
+    }
+    void assistantVersionDrift() {
+        launcher_test::Scenario app(*context, *minecraft, metadata, javaHome());
+        version_test::drift(app);
+    }
+    void assistantVersionAssets() {
+        launcher_test::Scenario app(*context, *minecraft, metadata, javaHome());
+        version_test::assets(app);
+    }
+    void assistantVersionLoaders() {
+        launcher_test::Scenario app(*context, *minecraft, metadata, javaHome());
+        version_test::loaders(app);
+    }
+    void assistantVersionChat_data() { assistantWorkflow_data(); }
+    void assistantVersionChat() {
+        QFETCH(bool, english);
+        LauncherTranslations translations;
+        translations.install(english ? "en" : "zh_CN");
+        launcher_test::Scenario app(*context, *minecraft, metadata, javaHome());
+        version_test::chat(app, english);
     }
     void assistantInstances() {
         LaunchDownloads downloads;
@@ -375,6 +454,24 @@ private slots:
     void assistantMods() {
         launcher_test::Scenario scenario(*context, *minecraft, metadata, javaHome());
         launcher_test::assistantMods(scenario);
+    }
+    void assistantResources_data() {
+        QTest::addColumn<bool>("english");
+        QTest::newRow("zh") << false;
+#ifdef ZML_OFFLINE_TRANSLATIONS
+        QTest::newRow("en") << true;
+#endif
+    }
+    void assistantResources() {
+        QFETCH(bool, english);
+        LauncherTranslations translations;
+        translations.install(english ? "en" : "zh_CN");
+        launcher_test::Scenario scenario(*context, *minecraft, metadata, javaHome());
+        launcher_test::assistantResources(scenario, english);
+    }
+    void assistantModrinth() {
+        launcher_test::Scenario scenario(*context, *minecraft, metadata, javaHome());
+        launcher_test::assistantModrinth(scenario);
     }
 
     void assistantRuntime() {
@@ -1630,6 +1727,92 @@ private slots:
         QCOMPARE(read(minecraft->instanceNodesConfigPath()), saved);
     }
 
+    void gettingStarted_data() {
+        QTest::addColumn<bool>("english");
+        QTest::newRow("first-launch") << false;
+#ifdef ZML_OFFLINE_TRANSLATIONS
+        QTest::newRow("english") << true;
+#endif
+    }
+
+    void gettingStarted() {
+        QFETCH(bool, english);
+        LauncherTranslations translations;
+        if (english) translations.install("en");
+        context->OnlineProfiles.clear();
+        GameInstaller installer(pageDownloads, nullptr, false);
+        installer.completedManifests.set();
+        TabManager tabs;
+        auto *home = registerLauncherPages(tabs, *context, pageDownloads, installer);
+        MainWindow window(tabs);
+        window.resize(1200, 800);
+        window.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&window));
+        auto *settings = window.findChild<SettingsPage *>();
+        auto *progress = home->findChild<QLabel *>("guideProgress");
+        auto *action = home->findChild<QPushButton *>("guideAction");
+        auto *open = home->findChild<QToolButton *>("showGettingStarted");
+        auto *hide = home->findChild<QToolButton *>("hideGettingStarted");
+        auto *sections = home->findChild<QTabWidget *>("managementTabs");
+        QVERIFY(settings && progress && action && open && hide && sections);
+        home->openLauncherSettings();
+        settings->findChild<QPushButton *>("deferLauncherSettings")->click();
+        QVERIFY(context->requireInit && home->isVisible() && open->isVisible() && !progress->isVisible());
+        home->openLauncherSettings();
+        auto *folder = settings->findChild<QComboBox *>("defaultGameDirectory");
+        folder->setEditText(root->filePath("empty/.minecraft"));
+        settings->findChild<QPushButton *>("saveLauncherSettings")->click();
+        QVERIFY(home->isVisible() && progress->isVisible() && !open->isVisible());
+        QCOMPARE(progress->text(), "2 / 4");
+        QCOMPARE(action->text(), english ? "New instance" : "新建实例");
+        if (const auto path = qEnvironmentVariable("ZML_GUIDE_SCREENSHOT"); !path.isEmpty()) {
+            QCoreApplication::processEvents();
+            QVERIFY(window.grab().save(path + (english ? "-en.png" : ".png")));
+        }
+        window.resize(720, 480);
+        const auto inWindow = [&window](QWidget *widget) {
+            return widget->isVisible() &&
+                   window.rect().contains(QRect(widget->mapTo(&window, QPoint{}), widget->size()));
+        };
+        QTRY_VERIFY(inWindow(action) && inWindow(hide));
+        hide->click();
+        QTRY_VERIFY(inWindow(open));
+        open->click();
+        window.resize(1200, 800);
+        action->click();
+        auto *name = home->findChild<QLineEdit *>("managementInstanceName");
+        QVERIFY(name && name->isVisible() && !action->isVisible());
+        name->setText("First");
+        sections->setCurrentIndex(0);
+        action->click();
+        QVERIFY(name->isVisible());
+        QCOMPARE(name->text(), "First");
+        hide->click();
+        sections->setCurrentIndex(0);
+        home->reloadDirectory(minecraft->dotMinecraftDirectory.path());
+        QVERIFY(open->isVisible() && !progress->isVisible());
+        open->click();
+        QCOMPARE(action->text(), english ? "Choose instance" : "选择实例");
+        action->click();
+        auto *versions = home->findChild<QComboBox *>("versionSelector");
+        QVERIFY(versions && versions->isVisible());
+        QCOMPARE(versions->currentIndex(), -1);
+        versions->setCurrentIndex(versions->findData("child"));
+        QTRY_COMPARE(progress->text(), "3 / 4");
+        QTRY_VERIFY(action->isVisible());
+        action->click();
+        QVERIFY(settings->isVisible());
+        QCOMPARE(settings->currentPageKey(), "accounts");
+        tabs.selectTab(home);
+        QVERIFY(!home->findChild<QPushButton *>("launchGame")->isEnabled());
+        home->findChild<QLineEdit *>("gameDirectory")->setText(root->filePath("unloaded"));
+        QCOMPARE(progress->text(), "1 / 4");
+        action->click();
+        QCOMPARE(settings->currentPageKey(), "general");
+        QVERIFY(!settings->findChild<QLabel *>("firstSetupWelcome")->isVisible());
+        QVERIFY(pageDownloads.requests.isEmpty());
+    }
+
     void launcherSettings() {
         QVERIFY(context->requireInit);
         context->jvmList = JvmScanner::scan({javaHome()});
@@ -1679,6 +1862,7 @@ private slots:
         QCOMPARE(changed.size(), 0);
         const auto newPath = root->filePath("new game 中文");
         path->setEditText(newPath);
+        page->findChild<QToolButton *>("setupOptions")->click();
         page->findChild<QComboBox *>("defaultLaunchMode")->setCurrentIndex(1);
         if (const auto screenshot = qEnvironmentVariable("ZML_SETUP_SCREENSHOT"); !screenshot.isEmpty()) {
             QCoreApplication::processEvents();
@@ -1687,8 +1871,10 @@ private slots:
         save->click();
         QCOMPARE(changed.size(), 1);
         QVERIFY(!context->requireInit);
+        QVERIFY(home->isVisible());
         QCOMPARE(home->findChild<QLineEdit *>("gameDirectory")->text(), newPath);
         QCOMPARE(home->findChild<QComboBox *>("backendSelector")->currentIndex(), 1);
+        tabs.selectTab(page);
         QVERIFY(page->selectPage("java"));
         auto *java = page->findChild<QComboBox *>("defaultJavaSelector");
         auto *scan = page->findChild<QCheckBox *>("scanJavaOnStartup");
@@ -2160,6 +2346,10 @@ private slots:
 
     void resourcePage() {
         ResourceScenarios::resourcePage(*context, *minecraft, QDir(root->path()));
+    }
+
+    void modpackSearch() {
+        ResourceScenarios::modpackSearch(*context, minecraft->dotMinecraftDirectory, metadata);
     }
 
     void resourceStorage() {
@@ -3045,9 +3235,14 @@ private slots:
         QCOMPARE(stack->currentIndex(), 0);
         auto *logs = page.findChild<QPlainTextEdit *>("gameLog");
         QVERIFY(logs && logs->isVisible());
+        page.showGettingStarted();
+        auto *progress = page.findChild<QLabel *>("guideProgress");
+        QVERIFY(progress && progress->isVisible());
+        QCOMPARE(progress->text(), "4 / 4");
         QSignalSpy done(&page.runSessions(), &RunSessionManager::sessionFinished);
         QTest::mouseClick(button, Qt::LeftButton);
         QTRY_COMPARE_WITH_TIMEOUT(done.count(), 1, 10000);
+        QVERIFY(!progress->isVisible());
         QCOMPARE(done.first().at(1).toInt(), 0);
         QVERIFY(logs->toPlainText().contains("AUTH_OK Notch"));
         QTest::mouseClick(page.findChild<QPushButton *>("clearGameLog"), Qt::LeftButton);

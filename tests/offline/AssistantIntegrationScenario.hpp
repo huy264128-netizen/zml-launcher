@@ -4,6 +4,9 @@
 #include "../assistant-entry/AssistantUi.hpp"
 #include "../assistant-provider/ProviderServer.hpp"
 #include "Gui/LauncherTranslations.hpp"
+#include <QScopeGuard>
+#include <QScrollArea>
+#include <QScrollBar>
 #include <QToolButton>
 
 // LauncherScenarios.hpp 提供应用上下文、合成实例、真实页面注册与内存下载器。
@@ -79,6 +82,34 @@ static void assistantWorkflow(Scenario &app, bool english) {
   QVERIFY(confirmProfile(settings, true));
   QTRY_COMPARE(service.activeProfileId(), first);
   QVERIFY(model.requests.isEmpty());
+  // 已有两份配置时显示全部四个操作，英文按钮不能撑破 720 像素窗口。
+  auto *fields = settings->findChild<QScrollArea *>("assistantSettingsScroll");
+  auto *footer = settings->findChild<QWidget *>("assistantSettingsActions");
+  auto *outer = qobject_cast<QScrollArea *>(app.window->layout()->itemAt(1)->widget());
+  QVERIFY(fields && outer && footer && !fields->isAncestorOf(footer));
+  app.window->resize(720, 480);
+  QCoreApplication::processEvents();
+  QCoreApplication::sendPostedEvents(nullptr, QEvent::LayoutRequest);
+  QTRY_VERIFY(fields->verticalScrollBar()->maximum() > 0);
+  const auto origin = footer->mapTo(app.window.get(), QPoint{});
+  const auto lang = english ? QString("en") : QString("zh");
+  for (bool bottom : {false, true}) {
+    fields->verticalScrollBar()->setValue(bottom ? fields->verticalScrollBar()->maximum() : 0);
+    QCoreApplication::processEvents();
+    QVERIFY(app.capture(app.window.get(), "profiles-" + lang + (bottom ? "-end" : "-start")));
+    QTRY_COMPARE(outer->horizontalScrollBar()->maximum(), 0);
+    QTRY_COMPARE(fields->horizontalScrollBar()->maximum(), 0);
+    QCOMPARE(footer->mapTo(app.window.get(), QPoint{}), origin);
+    for (const auto *name : {"saveAssistantSettings", "addAssistantProfile",
+                             "useAssistantOnce", "discardAssistantSettings"}) {
+      auto *control = footer->findChild<QPushButton *>(name);
+      QVERIFY2(control && control->isVisible(), name);
+      const auto bounds = QRect(control->mapTo(app.window.get(), QPoint{}), control->size());
+      QVERIFY2(app.window->rect().contains(bounds), name);
+    }
+  }
+  app.window->resize(1280, 820);
+  QCoreApplication::processEvents();
   QVERIFY(app.visit(chat));
   QCOMPARE(ui.choose->text(), "jade  ▾");
 
@@ -169,8 +200,13 @@ static void assistantWorkflow(Scenario &app, bool english) {
   for (const auto *name :
        {"instance_info", "diagnose_crash", "jni_metrics_async", "monitor",
         "wait", "yield", "mod_catalog", "mod_updates", "mod_impact",
-        "manage_mod", "undo_mod_update"})
+        "manage_mod", "undo_mod_update", "version_options", "version_catalog",
+        "version_catalog_async", "manage_version", "manage_runtime", "version_status",
+        "list_resources", "resource_catalog", "archive_preview", "manage_resource",
+        "backup_world", "download_tasks", "control_download", "storage_preview",
+        "instance_history", "maintenance_status", "config_values", "config_batch"})
     QVERIFY2(names.contains(name), name);
+  QCOMPARE(names.size(), model.requests.last()["tools"].toArray().size());
 
   // 模型失败后保留草稿，未确认不会自动重发。只有点击发送才再次请求。
   model.replies = {{R"({"error":{"message":"fixture-down"}})", 503}, {answer}};
@@ -249,6 +285,291 @@ static void assistantWorkflow(Scenario &app, bool english) {
   QCOMPARE(model.requests.size(), 10);
   QVERIFY(next.downloads.attempts.isEmpty() &&
           app.downloads.attempts.isEmpty());
+}
+
+// 从启动器顶栏发起 Modrinth 更新。模型与目录只使用回环，下载器只返回合成字节。
+static void assistantModrinth(Scenario &app) {
+  using namespace zml::agent;
+  app.context.OnlineProfiles.clear();
+  QVERIFY(app.seed());
+  QVERIFY(write(app.game.filePath("zml/config.json"),
+                R"({"minecraftVersion":"1.21","fabricVersion":"0.16"})"));
+
+  fixture::Fixture data;
+  const auto old = data.add("alpha", 1, "alpha-old.jar");
+  const auto next = data.add("alpha", 2, "alpha-new.jar");
+  const auto lib = data.add("lib", 1, "lib.jar");
+  data.add("skip", 1, "optional.jar");
+  auto url = [](const ModRelease &r) {
+    return r.files.first().urls.first().toString();
+  };
+  for (auto i = data.downloads.payloads.constBegin();
+       i != data.downloads.payloads.constEnd(); ++i)
+    app.downloads.payloads.insert(i.key(), i.value());
+  const auto original = app.downloads.payloads.value(url(old));
+  auto readGame = [&app](const QString &path) {
+    return read(app.game.filePath(path));
+  };
+  QVERIFY(!original.isEmpty() &&
+          write(app.game.filePath("mods/alpha-old.jar"), original));
+  app.context.initializeInstances(app.root);
+  bool indexed = false;
+  for (auto &instance : app.root.instances) {
+    if (instance.directory != app.game)
+      continue;
+    instance.mods.ready().waitForFinished();
+    QCOMPARE(instance.mods.records().size(), 1);
+    auto record = instance.mods.records().first();
+    record.sourceId = "modrinth";
+    record.projectId = "alpha";
+    record.releaseId = old.releaseId;
+    QVERIFY(instance.mods.upsert(record));
+    indexed = true;
+  }
+  QVERIFY(indexed);
+  app.context.minecraftDirs = {app.root};
+  QVERIFY(app.open());
+  auto *chat = app.window->findChild<ChatPage *>();
+  QVERIFY(chat && app.visit(chat));
+  AssistantUi ui{chat};
+  QVERIFY(ui.ready());
+  Server server;
+  QVERIFY(server.listen(QHostAddress::LocalHost));
+  auto &settings = app.context.assistantSettings();
+  QTRY_COMPARE(settings.state(), AssistantSettings::State::Ready);
+  QVERIFY(settings.apply({server.model(), false, 10}, true));
+  QCOMPARE(ui.picker->currentData().toString(), app.game.absolutePath());
+
+  fixture::Api api;
+  QVERIFY(api.start(data));
+  QCOMPARE(ModrinthSource::defaultMirror().apiBase.host(), "127.0.0.1");
+  // 同时提供项目目录和精确发布。只有新版本依赖 lib，skip 是可选项。
+  for (const auto &id : data.projects.keys()) {
+    const auto path = "/project/" + id + "/version";
+    auto releases = QJsonDocument::fromJson(api.replies.value(path)).array();
+    for (qsizetype i = 0; i < releases.size(); ++i) {
+      auto release = releases.at(i).toObject();
+      if (release["id"] == next.releaseId)
+        release["dependencies"] = QJsonArray{
+            QJsonObject{{"dependency_type", "required"}, {"project_id", "lib"}},
+            QJsonObject{{"dependency_type", "optional"},
+                        {"project_id", "skip"}}};
+      releases[i] = release;
+      api.replies["/version/" + release["id"].toString()] =
+          QJsonDocument(release).toJson();
+    }
+    api.replies[path] = QJsonDocument(releases).toJson();
+  }
+
+  const QJsonArray selection{"alpha@alpha2"};
+  const QJsonObject update{
+      {"source", "modrinth"}, {"action", "update"}, {"selection", selection}};
+  auto ask = [&](const QString &tool, const QString &id,
+                 const QJsonObject &args) {
+    server.replies = {batch({call(tool, id, args)}), answer};
+    ui.ask(id);
+  };
+  QSignalSpy changed(chat, &ChatPage::instanceModsChanged);
+  const auto index = readGame("zml/mods.json");
+  QVERIFY(!index.isEmpty());
+  auto preview = update;
+  preview["action"] = "preview";
+  ask("mod_updates", "plan", preview);
+  QTRY_VERIFY(ui.card());
+  QVERIFY(api.queries.isEmpty() && app.downloads.attempts.isEmpty());
+  QVERIFY(ui.respond(true));
+  QTRY_VERIFY_WITH_TIMEOUT(ui.sessions->isEnabled(), 12000);
+  const auto plan = output(server, "plan");
+  QVERIFY2(plan["executable"].toBool(),
+           qPrintable(QJsonDocument(plan).toJson()));
+  QCOMPARE(plan["addedFiles"].toInt(), 2);
+  QCOMPARE(plan["removedFiles"].toInt(), 1);
+  QVERIFY(!api.queries.isEmpty() && app.downloads.attempts.isEmpty());
+
+  for (const auto &id : QStringList{"decline", "corrupt", "retry"}) {
+    const auto before = app.downloads.attempts.size();
+    const auto queries = api.queries.size();
+    ask("manage_mod", id, update);
+    QTRY_VERIFY(ui.card());
+    QCOMPARE(api.queries.size(), queries);
+    QVERIFY(ui.respond(true));
+    QTRY_VERIFY_WITH_TIMEOUT(ui.card(), 12000);
+    auto *review = ui.card()->findChild<QPlainTextEdit *>("changePreview");
+    QVERIFY(review && review->toPlainText().contains("alpha-new.jar") &&
+            review->toPlainText().contains("lib.jar") &&
+            !review->toPlainText().contains("optional.jar"));
+    QCOMPARE(app.downloads.attempts.size(), before);
+    app.downloads.payloads[url(lib)] =
+        id == "corrupt" ? QByteArray("damaged")
+                        : data.downloads.payloads.value(url(lib));
+    QVERIFY(ui.respond(id != "decline"));
+    QTRY_VERIFY_WITH_TIMEOUT(ui.sessions->isEnabled(), 15000);
+    const auto receipt = output(server, id);
+    if (id == "retry") {
+      QCOMPARE(receipt["status"].toString(), "applied");
+      QCOMPARE(changed.size(), 1);
+      QVERIFY(app.downloads.attempts.size() > before);
+      break;
+    }
+    QCOMPARE(receipt["status"].toString(),
+             id == "decline" ? "declined" : "failed");
+    QCOMPARE(app.downloads.attempts.size() == before, id == "decline");
+    QCOMPARE(readGame("mods/alpha-old.jar"), original);
+    QCOMPARE(readGame("zml/mods.json"), index);
+    QVERIFY(!app.game.exists("mods/alpha-new.jar") &&
+            !app.game.exists("mods/lib.jar") &&
+            !app.game.exists("zml/last-mod-update.json"));
+    QVERIFY(changed.isEmpty());
+  }
+  QCOMPARE(readGame("mods/alpha-new.jar"),
+           data.downloads.payloads.value(url(next)));
+  QCOMPARE(readGame("mods/lib.jar"), data.downloads.payloads.value(url(lib)));
+  QVERIFY(!app.game.exists("mods/alpha-old.jar") &&
+          !app.game.exists("mods/optional.jar"));
+  const auto checked = api.queries.size();
+  const auto fetched = app.downloads.attempts.size();
+  ask("mod_impact", "receipt", {{"action", "undo_preview"}});
+  QTRY_VERIFY(ui.card());
+  QVERIFY(ui.respond(true));
+  QTRY_VERIFY(ui.sessions->isEnabled());
+  const auto ref = output(server, "receipt")["undoRef"].toString();
+  QCOMPARE(ref.size(), 24);
+  ask("undo_mod_update", "undo", {{"undoRef", ref}});
+  QTRY_VERIFY(ui.card());
+  QVERIFY(ui.respond(true));
+  QTRY_VERIFY_WITH_TIMEOUT(ui.sessions->isEnabled(), 15000);
+  QCOMPARE(output(server, "undo")["status"].toString(), "applied");
+  QCOMPARE(changed.size(), 2);
+  QCOMPARE(api.queries.size(), checked);
+  QCOMPARE(app.downloads.attempts.size(), fetched);
+  QCOMPARE(readGame("mods/alpha-old.jar"), original);
+  QVERIFY(!app.game.exists("mods/alpha-new.jar") &&
+          !app.game.exists("mods/lib.jar"));
+  QCOMPARE(readGame("saves/World/level.dat"), "my-world");
+  QCOMPARE(server.requests.size(), 12);
+}
+
+static void assistantNavigation(Scenario &app, bool english) {
+  using namespace zml::agent;
+  app.context.OnlineProfiles.clear();
+  QVERIFY(app.seed() && app.open());
+  auto *chat = app.window->findChild<ChatPage *>();
+  QVERIFY(chat && app.visit(chat));
+  AssistantUi ui{chat};
+  QVERIFY(ui.ready());
+  Server model;
+  QVERIFY(model.listen(QHostAddress::LocalHost));
+  auto &settings = app.context.assistantSettings();
+  QTRY_COMPARE(settings.state(), AssistantSettings::State::Ready);
+  QVERIFY(settings.apply({model.model(), false, 10}, true));
+  QVERIFY(!chat->findChild<QToolButton *>("assistantScenarios"));
+  QVERIFY(ui.input->toPlainText().isEmpty());
+  ui.input->setPlainText("draft");
+  QVERIFY(model.requests.isEmpty());
+  ui.input->clear();
+  const auto light = QApplication::palette();
+  const auto restore = qScopeGuard([&] { QApplication::setPalette(light); });
+  auto *outer = qobject_cast<QScrollArea *>(app.window->layout()->itemAt(1)->widget());
+  QVERIFY(outer);
+  app.window->resize(720, 480);
+  const auto suffix = english ? QString("en") : QString("zh");
+  const auto checkLayout = [&](const QString &theme) {
+    QCoreApplication::processEvents();
+    auto *categories = chat->findChild<QToolButton *>("approvalCategories");
+    QVERIFY(categories && categories->isVisible());
+    QTRY_COMPARE(categories->text(), english ? "Approvals" : "审批");
+    QCOMPARE(ui.fresh->text(), english ? "New chat" : "新对话");
+    QCOMPARE(ui.fresh->accessibleName(), english ? "New conversation" : "新对话");
+    QTRY_COMPARE(outer->horizontalScrollBar()->maximum(), 0);
+    QTRY_COMPARE(ui.view->horizontalScrollBar()->maximum(), 0);
+    QVERIFY(app.capture(app.window.get(), "assistant-" + theme + "-" + suffix));
+    for (auto *control : QList<QWidget *>{categories, ui.sessions, ui.fresh,
+                                          ui.send, ui.picker, ui.choose}) {
+      QVERIFY(control->isVisible());
+      const auto bounds = QRect(control->mapTo(app.window.get(), QPoint{}), control->size());
+      QVERIFY2(app.window->rect().contains(bounds), qPrintable(control->objectName()));
+    }
+  };
+  checkLayout("light");
+  if (QTest::currentTestFailed()) return;
+  model.replies = {batch({call("instance_info", "profile"),
+                          call("instance_history", "history", {{"action", "snapshots"}}),
+                          call("download_tasks", "transfers")}), answer};
+  ui.ask("review my instance");
+  QTRY_VERIFY(ui.card());
+  QCoreApplication::processEvents();
+  QVERIFY(app.capture(app.window.get(), "approval-" + suffix));
+  QTRY_COMPARE(outer->horizontalScrollBar()->maximum(), 0);
+  for (const auto *name : {"declineInstanceChange", "applyInstanceChange"}) {
+    auto *control = ui.card()->findChild<QPushButton *>(name);
+    QVERIFY(control && control->isVisible() && control->isEnabled());
+    const auto bounds = QRect(control->mapTo(app.window.get(), QPoint{}), control->size());
+    QVERIFY2(app.window->rect().contains(bounds), name);
+  }
+  QVERIFY(ui.respond(true));
+  QTRY_VERIFY(ui.sessions->isEnabled());
+  QCOMPARE(model.requests.size(), 2);
+  auto dark = light;
+  dark.setColor(QPalette::Window, QColor("#25272b"));
+  dark.setColor(QPalette::Base, QColor("#191b1e"));
+  dark.setColor(QPalette::Button, QColor("#25272b"));
+  for (auto role : {QPalette::Text, QPalette::WindowText, QPalette::ButtonText})
+    dark.setColor(role, QColor("#f1f3f7"));
+  const auto sheet = app.window->styleSheet();
+  QApplication::setPalette(dark);
+  QTRY_VERIFY(sheet != app.window->styleSheet());
+  checkLayout("dark");
+  if (QTest::currentTestFailed()) return;
+  const auto jump = [&](const QString &id) -> QToolButton * {
+    auto *row = ui.row(id);
+    return row ? row->findChild<QToolButton *>("openToolDestination") : nullptr;
+  };
+  for (const auto *id : {"profile", "history", "transfers"})
+    QVERIFY(jump(id) && jump(id)->isVisible());
+  QCOMPARE(jump("transfers")->text(), english ? "Downloads" : "下载中心");
+  QCOMPARE(jump("history")->text(), english ? "View snapshots" : "查看快照");
+  QCOMPARE(jump("profile")->text(), english ? "View instance" : "查看实例");
+  app.window->resize(1240, 810);
+  QTRY_COMPARE(ui.fresh->text(), english ? "New conversation" : "新对话");
+  QCOMPARE(chat->findChild<QToolButton *>("approvalCategories")->text(),
+           english ? "Automatic approvals" : "自动批准的操作");
+  jump("transfers")->click();
+  QTRY_VERIFY(app.center->isVisible());
+  QVERIFY(app.visit(chat));
+  jump("history")->click();
+  auto *dialog = chat->findChild<QDialog *>("instanceLifecycleDialog");
+  QVERIFY(dialog && dialog->isVisible());
+  auto *tabs = dialog->findChild<QTabWidget *>("lifecycleTabs");
+  QVERIFY(tabs && tabs->currentIndex() == 1);
+  QTRY_VERIFY(tabs->isEnabled());
+  dialog->reject();
+  QTRY_VERIFY(!app.manage->hasActiveWork());
+  jump("profile")->click();
+  QTRY_VERIFY(app.home->isVisible());
+  QVERIFY(app.home->findChild<QWidget *>("launchSettingsPage")->isVisible());
+  QCOMPARE(app.home->selectedInstanceDirectory(), app.game.absolutePath());
+  QVERIFY(app.visit(chat));
+  const auto other = app.root.dotMinecraftDirectory.filePath("instances/Other");
+  ui.picker->setCurrentIndex(ui.picker->findData(other));
+  QTRY_VERIFY(!ui.row("profile"));
+  model.replies = {batch({call("instance_info", "different")}), answer};
+  ui.ask("open this instance");
+  QTRY_VERIFY(ui.sessions->isEnabled() && jump("different"));
+  for (bool yes : {false, true}) {
+    jump("different")->click();
+    QPointer<QMessageBox> box = chat->findChild<QMessageBox *>("assistantSwitchInstance");
+    QVERIFY(box && box->isVisible() && box->text().contains(other));
+    QCOMPARE(box->defaultButton(), box->button(QMessageBox::Cancel));
+    QCOMPARE(app.home->selectedInstanceDirectory(), app.game.absolutePath());
+    box->button(yes ? QMessageBox::Yes : QMessageBox::Cancel)->click();
+    QTRY_VERIFY(!box);
+    QCOMPARE(app.home->selectedInstanceDirectory(), yes ? other : app.game.absolutePath());
+  }
+  QVERIFY(app.visit(chat));
+  ui.picker->setCurrentIndex(0);
+  QTRY_VERIFY(!ui.row("different"));
+  QCOMPARE(model.requests.size(), 4);
+  QVERIFY(app.downloads.attempts.isEmpty() && !app.home->runSessions().activeCount());
 }
 
 static void assistantTaskResults(Scenario &app) {

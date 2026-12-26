@@ -3,6 +3,7 @@
 #include "Agent/ChatSessions.hpp"
 #include "Agent/InstanceTools.hpp"
 #include "Gui/AssistantCard.hpp"
+#include "Gui/AssistantTranscript.hpp"
 #include <QSet>
 #include <QTimer>
 #include <QWidget>
@@ -11,7 +12,6 @@ class QComboBox;
 class QLabel;
 class QPlainTextEdit;
 class QPushButton;
-class AssistantTranscript;
 class AssistantApprovalMenu;
 class QVBoxLayout;
 
@@ -27,11 +27,17 @@ public:
   void setSettingsHandler(std::function<bool()> handler) {
     settingsHandler = std::move(handler);
   }
+  using Navigation = std::function<bool(AssistantTranscript::Destination,
+                                        const zml::agent::InstanceTarget &)>;
+  void setNavigationHandler(Navigation handler) {
+    navigation = std::move(handler);
+  }
   void reloadInstances();
   void setSessionDirectory(const QDir &profile);
 
 signals:
   void instanceModsChanged(const QString &gameDirectory);
+  void instanceResourcesChanged(const QString &gameDirectory);
 
 protected:
   void showEvent(QShowEvent *event) override;
@@ -39,9 +45,9 @@ protected:
   bool eventFilter(QObject *watched, QEvent *event) override;
 
 private:
+  void updateToolbar();
   void selectTarget();
   void buildTools();
-  void suggest(const QString &name, const QString &text);
   using Approval = zml::agent::InstanceApproval;
   enum class ApprovalMode { AskEachTime, AutoApproveAll };
   void updateApprovals();
@@ -89,10 +95,10 @@ private:
   QLabel *scope, *receipt;
   QPointer<AssistantCard> card;
   std::optional<std::stop_source> undoing;
-  QString undoPath;
-  QWidget *suggestions, *composer;
-  QString suggestedTool;
-  bool exampleDraft = false;
+  QString undoPath, undoBatchRef;
+  bool hasBatchRecord = false;
+  QWidget *composer;
+  Navigation navigation;
   void configure();
   void updateModel();
   void send();

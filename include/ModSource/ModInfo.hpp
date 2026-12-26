@@ -8,8 +8,8 @@
 #include <QUrl>
 #include <optional>
 
-// 查询和安装共用这个分类。数据包属于选定的世界，地图本身是独立世界。
-enum class ResourceKind { Mod, ResourcePack, ShaderPack, DataPack, World };
+// 数据包属于选定的世界，地图本身是独立世界。整合包只导入为新实例。
+enum class ResourceKind { Mod, ResourcePack, ShaderPack, DataPack, World, Modpack };
 
 // 平台 ID 按原样保留。查询至少提供 projectId、releaseId 之一。
 // 指定 releaseId 时精确定位发布版本，projectId 若同时存在则必须匹配。

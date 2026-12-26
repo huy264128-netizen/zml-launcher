@@ -156,7 +156,7 @@ private:
     }
     for (auto *table : tables) {
       auto format = table->format();
-      format.setCellPadding(5);
+      format.setCellPadding(7);
       format.setCellSpacing(0);
       format.setBorderCollapse(true);
       format.setBorder(1);
@@ -200,7 +200,7 @@ public:
                   : speaker == Speaker::Assistant ? "chatAssistantMessage"
                                                   : "chatNoticeMessage");
     auto *box = new QVBoxLayout(this);
-    box->setContentsMargins(14, 8, 14, 12);
+    box->setContentsMargins(18, 10, 18, 15);
     box->setSpacing(5);
     auto *row = new QHBoxLayout;
     const auto name = speaker == Speaker::User ? AssistantTranscript::tr("你")
@@ -255,7 +255,7 @@ AssistantTranscript::AssistantTranscript(QWidget *parent)
   setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
   auto *content = new QWidget;
   column = new QVBoxLayout(content);
-  column->setContentsMargins(2, 4, 6, 4);
+  column->setContentsMargins(4, 6, 8, 6);
   column->setSpacing(10);
   column->setAlignment(Qt::AlignTop);
   column->setSizeConstraint(QLayout::SetMinAndMaxSize);
@@ -266,7 +266,7 @@ AssistantTranscript::AssistantTranscript(QWidget *parent)
   jump->setAccessibleName(tr("回到最新消息"));
   jump->setToolTip(jump->accessibleName());
   jump->setArrowType(Qt::DownArrow);
-  jump->setFixedSize(32, 32);
+  jump->setFixedSize(36, 36);
   jump->hide();
   connect(jump, &QToolButton::clicked, this,
           &AssistantTranscript::scrollToLatest);

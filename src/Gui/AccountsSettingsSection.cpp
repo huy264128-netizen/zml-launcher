@@ -241,7 +241,6 @@ void AccountsSettingsSection::Form::build() {
   accounts->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
   accounts->setTextElideMode(Qt::ElideRight);
   accounts->setVerticalScrollMode(QAbstractItemView::ScrollPerPixel);
-  accounts->setFixedHeight(3 * (accounts->fontMetrics().height() + 12) + 6);
   column->addWidget(accounts);
   accountActions = new QHBoxLayout;
   column->addLayout(accountActions);
@@ -584,6 +583,10 @@ void AccountsSettingsSection::Form::synchronize(QUuid prefer) {
       row = accounts->count() - 1;
     if (saved)
       preferred = accounts->count() - 1;
+  }
+  if (accounts->count()) {
+    accounts->ensurePolished();
+    accounts->setFixedHeight(3 * accounts->sizeHintForRow(0) + 2 * accounts->frameWidth());
   }
   if (row < 0 && candidate.isNull() && accounts->count())
     row = qMax(0, preferred);

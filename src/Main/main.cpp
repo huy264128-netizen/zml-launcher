@@ -3,6 +3,7 @@
 #include "AppContext/AppContext.hpp"
 #include "Download/AriaManager.hpp"
 #include "Gui/LauncherPages.hpp"
+#include "Gui/LauncherStyle.hpp"
 #include "Gui/LauncherTranslations.hpp"
 #include "Gui/HomePage.hpp"
 #include "Gui/MainWindow.hpp"
@@ -19,6 +20,7 @@ int main(int argc, char *argv[]) {
   if (JniProcessGameRunner::isHost(argc, argv))
     return JniProcessGameRunner::runHost(argc, argv);
   QApplication app(argc, argv);
+  QApplication::setStyle(new LauncherStyle);
   QCoreApplication::setApplicationName("ZML Launcher");
   QApplication::setWindowIcon(QIcon(QStringLiteral(":/assets/zml.png")));
 #ifdef Q_OS_LINUX

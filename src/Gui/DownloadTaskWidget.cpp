@@ -1,4 +1,5 @@
 #include "Gui/DownloadTaskWidget.hpp"
+#include "LauncherSpacing_p.hpp"
 
 #include <QHBoxLayout>
 #include <QLabel>
@@ -46,7 +47,7 @@ DownloadTaskWidget::DownloadTaskWidget(DownloadTaskPtr task, QWidget *parent)
   // 卡片外观由主窗口样式表统一提供（LauncherStyle_p.hpp）。
 
   auto *layout = new QVBoxLayout(this);
-  layout->setContentsMargins(14, 10, 14, 10);
+  layout->setContentsMargins(LauncherSpacing::card);
   layout->setSpacing(6);
   auto *heading = new QHBoxLayout;
   title_ = new QLabel(this);
@@ -199,6 +200,8 @@ void DownloadTaskWidget::refresh() {
   }
   status_->setText(status);
   QStringList info{categoryText(task_->category())};
+  if (task_->id())
+    info << tr("下载编号 %1").arg(task_->id());
   const auto &hosts = task_->sourceHosts();
   if (hosts.size() == 1)
     info << hosts.first();

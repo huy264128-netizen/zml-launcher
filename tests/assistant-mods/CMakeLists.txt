@@ -7,6 +7,7 @@ set(CMAKE_AUTOMOC ON)
 set(CMAKE_AUTOGEN_PARALLEL 1)
 find_package(Qt6 6.9 REQUIRED COMPONENTS Core Concurrent Gui Network Widgets Test)
 find_package(LibArchive REQUIRED)
+find_package(ZLIB REQUIRED)
 enable_testing()
 
 get_filename_component(zml "../.." ABSOLUTE)
@@ -20,10 +21,17 @@ add_library(assistant_mod_support STATIC
     ${extras} ${services}
     ../settings-assistant/fakes/qt6keychain/keychain.h
     ../../src/Agent/InstanceCatalog.cpp
+    ../../src/Agent/ResourceAssistant.cpp ../../src/Agent/ResourceAssistantCatalog.cpp
+    ../../src/Agent/ResourceAssistantChanges.cpp ../../src/Agent/ResourceAssistantPreviews.cpp
+    ../../src/ModLibrary/InstanceResources.cpp ../../src/ModLibrary/ResourceInstaller.cpp
+    ../../src/InstallVersion/PackExport.cpp ../../src/InstallVersion/PackExportFiles.cpp
+    ../../src/InstallVersion/PackExportModrinth.cpp
+    ../../src/Agent/DownloadAssistant.cpp
     ../../src/Agent/InstanceTools.cpp ../../src/Agent/InstanceModTools.cpp
     ../../src/Gui/ChatPage.cpp
     ../../include/Gui/ChatPage.hpp ../../include/Gui/AssistantCard.hpp
     ../../src/Gui/AssistantCard.cpp
+    ../../src/ModLibrary/ModProbe.cpp ../../src/Download/DownloadRange.cpp
     ../../src/ModLibrary/ModLibrary.cpp ../../src/ModLibrary/ModHashIndex.cpp
     ../../src/ModLibrary/InstanceMods.cpp ../../src/ModLibrary/ModMetadata.cpp
     ../../src/ModLibrary/InstanceModManager.cpp
@@ -47,8 +55,11 @@ add_library(assistant_mod_support STATIC
     ../../src/Agent/ChatGptAuth.cpp ../../src/Agent/ModelFetcher.cpp
     ../../src/Agent/Stream.cpp ../../src/Agent/Context.cpp ../../src/Agent/Model.cpp
     ../../src/Agent/InstanceAccess.cpp ../../src/Agent/InstanceLogs.cpp
+    ../../src/Agent/ConfigAssistant.cpp ../../src/Agent/ConfigDocument.cpp
+    ../../src/Agent/ConfigPlan.cpp ../../src/Agent/ConfigTransaction.cpp
     ../../src/Agent/InstanceFiles.cpp ../../src/Agent/ToolSpec.cpp)
 target_sources(assistant_mod_support PRIVATE
+    ../assistant-versions/VersionStub.cpp
     ../../include/Gui/AssistantTranscript.hpp ../../src/Gui/AssistantTranscript.cpp
     ../../src/Gui/AssistantToolHistory.cpp
     ../../include/Gui/AssistantApprovalMenu.hpp ../../src/Gui/AssistantApprovalMenu.cpp
@@ -71,6 +82,7 @@ endif()
 target_compile_definitions(assistant_mod_support PUBLIC ZML_RESOURCE_TESTS)
 target_include_directories(assistant_mod_support PUBLIC
     ../settings-assistant/fakes ../../include ../../src/Agent ../../src/ModUpdate)
+target_link_libraries(assistant_mod_support PRIVATE ZLIB::ZLIB)
 target_link_libraries(assistant_mod_support PUBLIC Qt6::Concurrent Qt6::Network
     Qt6::Widgets LibArchive::LibArchive)
 add_executable(assistant_mod_test ModAssistantTest.cpp InstanceFixture.cpp)
@@ -85,6 +97,14 @@ if(UNIX)
     file(CHMOD "${profile}/runtime" PERMISSIONS OWNER_READ OWNER_WRITE OWNER_EXECUTE)
 endif()
 add_test(NAME assistant_mod_tools COMMAND assistant_mod_test)
+if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    find_package(Python3 REQUIRED COMPONENTS Interpreter)
+    add_executable(assistant_probe_fixture ProbeLoopback.cpp)
+    target_link_libraries(assistant_probe_fixture PRIVATE assistant_mod_support)
+    add_test(NAME assistant_mod_manifest_restart COMMAND Python3::Interpreter -I
+        "${CMAKE_CURRENT_SOURCE_DIR}/probe_loopback.py" "$<TARGET_FILE:assistant_probe_fixture>")
+    set_tests_properties(assistant_mod_manifest_restart PROPERTIES TIMEOUT 70 LABELS integration)
+endif()
 add_test(NAME assistant_mod_regression COMMAND assistant_mod_regression
     localModIsolation blockReplacedFileAtReview chatModActions chatModFailures)
 set_tests_properties(assistant_mod_tools assistant_mod_regression PROPERTIES TIMEOUT 150 ENVIRONMENT

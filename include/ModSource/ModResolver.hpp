@@ -2,6 +2,7 @@
 
 #include "ModLibrary/InstanceMods.hpp"
 #include "ModLibrary/ModHashIndex.hpp"
+#include "ModLibrary/ModMetadata.hpp"
 #include "ModSource/ModSource.hpp"
 #include <QSet>
 #include <functional>
@@ -19,6 +20,8 @@ struct PlannedMod {
   // 只有兼容发布的内容哈希吻合时才能复用禁用文件。
   std::optional<InstalledModRecord> enable;
   QString disabledAlternative;
+  // 分段预览不能代替文件校验。下载后需核对实际清单。
+  std::optional<ModMetadata> preview;
 };
 
 struct SkippedMod {
@@ -68,11 +71,15 @@ struct ModInstallPlan {
   QList<ModRemoval> removals;
   QHash<QString, QString> optionalProjects;
   QStringList unresolved;
+  QStringList unverified;
   QHash<QString, ModProjectOptions> options;
 };
 
 using ModInfoLookup =
     std::function<std::expected<ModInfo, ModSourceError>(ModInfoQuery)>;
+
+using ModMetadataLookup =
+    std::function<std::optional<ModMetadata>(const ModFile &)>;
 
 // 查找由调用方提供。此同步函数应在后台执行。
 // 拓扑解算基于实例已记录的 modId 决定剔除已有可用模组、升级不兼容前置，
@@ -82,4 +89,5 @@ resolveMods(const ModRef &root, const ModFilter &filter, const QDir &target,
             const ModHashIndex &index, const QSet<QString> &selectedOptional,
             const ModInfoLookup &lookup,
             const InstanceModIndex &installedMods = {},
-            const QHash<QString, QString> &selectedVersions = {});
+            const QHash<QString, QString> &selectedVersions = {},
+            const ModMetadataLookup &metadata = {});
