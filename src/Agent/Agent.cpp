@@ -219,7 +219,7 @@ void Agent::finishBatch() {
   arguments.clear();
   outputs.clear();
   reviewTask.reset();
-  batchId = {};
+  batchId = QUuid{};
 }
 
 void Agent::cancel() {

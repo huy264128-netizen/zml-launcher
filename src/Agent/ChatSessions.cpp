@@ -192,7 +192,7 @@ bool ChatSessions::Snapshot::prune() {
     sessions.resize(maxSessions);
   const bool missing = !selected.isNull() && !find(selected);
   if (missing)
-    selected = {};
+    selected = QUuid{};
   return missing || sessions.size() != before;
 }
 
@@ -450,7 +450,7 @@ ChatSessions::Result ChatSessions::remove(QUuid id) {
   if (!next.sessions.removeIf([id](const auto &s) { return s.id == id; }))
     return std::unexpected(stale());
   if (next.selected == id)
-    next.selected = {};
+    next.selected = QUuid{};
   return commit(std::move(next));
 }
 

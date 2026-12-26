@@ -88,7 +88,7 @@ public:
                              ChatModelRef model);
   [[nodiscard]] Result finish(QUuid id, const History &history,
                               ChatModelRef model);
-  void interrupt() { pending = {}; }
+  void interrupt() { pending = QUuid{}; }
 
 private:
   struct Snapshot {
