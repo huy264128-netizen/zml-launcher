@@ -135,11 +135,12 @@ void choose(QMessageBox::StandardButton answer) {
 class CloudSettingsSectionTest final : public QObject {
   Q_OBJECT
   int browserCalls = 0;
-  QString stateToken;
+  QString stateToken, requestedClient;
 
 public slots:
   void interceptBrowser(const QUrl &url) {
     ++browserCalls;
+    requestedClient = QUrlQuery(url).queryItemValue("client_id");
     stateToken = QUrlQuery(url).queryItemValue("state");
   }
 
@@ -606,6 +607,13 @@ void CloudSettingsSectionTest::editorAndAuthorization() {
   f.section->refreshAccess();
   QVERIFY(f.line("storageClientId")->isEnabled());
   QVERIFY(f.line("storageClientSecret")->isEnabled());
+  const int beforeDefault = browserCalls;
+  login->click();
+  QTRY_COMPARE(browserCalls, beforeDefault + 1);
+  QCOMPARE(requestedClient, "fixture-google-app");
+  QVERIFY(cleanUi(f.page, "fixture-google-secret"));
+  f.button("cancelStorage")->click();
+  QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
   f.line("storageClientId")->setText("example-desktop-app");
   login->click();
   QCOMPARE(f.section->state().error, Error::Validation);
@@ -615,6 +623,7 @@ void CloudSettingsSectionTest::editorAndAuthorization() {
   const int initialCalls = browserCalls;
   login->click();
   QTRY_COMPARE(browserCalls, initialCalls + 1);
+  QCOMPARE(requestedClient, "example-desktop-app");
   QCOMPARE(f.manager().state(), Phase::Authorizing);
   QVERIFY(f.section->state().dirty && f.section->state().busy);
   QVERIFY(!f.button("discardStorage")->isEnabled());

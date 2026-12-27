@@ -39,6 +39,10 @@ target_link_libraries(cloud_settings_support PUBLIC Qt6::Widgets Qt6::Concurrent
 add_executable(settings_cloud_test CloudSettingsSectionTest.cpp
     ../../include/Gui/CloudSettingsSection.hpp ../../src/Gui/CloudSettingsSection.cpp)
 target_link_libraries(settings_cloud_test PRIVATE cloud_settings_support Qt6::Test)
+file(CONFIGURE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/google-desktop.json" CONTENT
+    [[{"client_id":"fixture-google-app","client_secret":"fixture-google-secret"}]])
+qt_add_resources(settings_cloud_test google_oauth PREFIX "/oauth"
+    BASE "${CMAKE_CURRENT_BINARY_DIR}" FILES "${CMAKE_CURRENT_BINARY_DIR}/google-desktop.json")
 foreach(scale 1 1.5 2)
     add_test(NAME settings_cloud_${scale} COMMAND settings_cloud_test)
     set_tests_properties(settings_cloud_${scale} PROPERTIES TIMEOUT 45

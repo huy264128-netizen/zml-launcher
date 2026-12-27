@@ -6,6 +6,9 @@ on:
     branches: ['**']
   workflow_dispatch:
   workflow_call:
+    secrets:
+      GOOGLE_DESKTOP_JSON:
+        required: false
     inputs:
       version:
         required: true
@@ -93,10 +96,19 @@ jobs:
           restore-keys: |
             zml-26-v1-${{ matrix.target }}-${{ hashFiles('cmake/windows-dependencies.json', 'scripts/ci/dependencies.sh') }}-
       - name: Build, run tests and stage packages
+        env:
+          GOOGLE_JSON: ${{ github.event_name == 'push' && inputs.version != '' && github.ref_type == 'tag' && github.ref_protected && env.TEST_GROUP == 'player-services' && secrets.GOOGLE_DESKTOP_JSON || '' }}
         run: |
+          oauth=
+          if [[ -n "$GOOGLE_JSON" ]]; then
+            oauth="$PWD/build/google-client.json"
+            trap 'rm -f "$oauth"' EXIT
+            (umask 077; printf '%s' "$GOOGLE_JSON" > "$oauth")
+          fi
+          unset GOOGLE_JSON
           chown -R zmlci:zmlci build
           runuser -u zmlci -- env -i PATH=/usr/bin:/bin HOME=/home/zmlci \
-            USE_CCACHE="$USE_CCACHE" ZML_SOURCE_COMMIT="$GITHUB_SHA" bash scripts/ci/build.sh "$TARGET" "$ZML_VERSION" "$TEST_GROUP" \
+            ZML_GOOGLE_OAUTH_JSON="$oauth" USE_CCACHE="$USE_CCACHE" ZML_SOURCE_COMMIT="$GITHUB_SHA" bash scripts/ci/build.sh "$TARGET" "$ZML_VERSION" "$TEST_GROUP" \
             2>&1 | tee build/logs/build.log
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
@@ -174,12 +186,21 @@ jobs:
       - name: Build from source and install in a fresh container
         shell: bash
         env:
+          GOOGLE_JSON: ${{ github.event_name == 'push' && inputs.version != '' && github.ref_type == 'tag' && github.ref_protected && secrets.GOOGLE_DESKTOP_JSON || '' }}
           IMAGE: ${{ matrix.image }}
           TARGET: ${{ matrix.target }}
         run: |
+          oauth_mount=()
+          if [[ -n "$GOOGLE_JSON" ]]; then
+            oauth=$(mktemp)
+            trap 'rm -f "$oauth"' EXIT
+            printf '%s' "$GOOGLE_JSON" > "$oauth"
+            oauth_mount=(-v "$oauth:/google-client.json:ro")
+          fi
+          unset GOOGLE_JSON
           mkdir dist
           tar -xOzf zml-source.tar.gz zml/scripts/ci/native-container.sh > native-container.sh
-          docker run --rm -v "$PWD/native-container.sh:/ci.sh:ro" -v "$PWD/dist:/dist" \
+          docker run --rm "${oauth_mount[@]}" -v "$PWD/native-container.sh:/ci.sh:ro" -v "$PWD/dist:/dist" \
             -v "$PWD/zml-source.tar.gz:/input:ro" "$IMAGE" \
             bash /ci.sh build "$TARGET" "$ZML_VERSION" 2>&1 | tee native-build.log
           docker run --rm -v "$PWD/native-container.sh:/ci.sh:ro" -v "$PWD/dist:/dist:ro" \

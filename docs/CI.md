@@ -44,6 +44,14 @@ Ubuntu 需要启用 Universe。安装包声明了 Qt 图形插件、OpenSSL、CA
 
 只读任务先检查标签和版本，再对该提交重新运行完整 CI。所有目标的构建和运行检查都成功后，只有通过门禁的 `publish` 任务获得 `contents: write`。它按本次运行返回的制品 ID 下载汇总包，重新核对提交、版本、文件集合及摘要，调用 [gh release create](https://cli.github.com/manual/gh_release_create) 的 `--verify-tag --draft`，再核对标签和 [GitHub 返回的附件状态、大小及摘要](https://docs.github.com/en/rest/releases/assets)。核对通过才公开并设为 latest。草稿上传或校验失败时请检查已有草稿，流程不会覆盖或删除同名发行。若公开后的 URL 核对失败，需维护者检查已公开的 Release。
 
+## Google Drive 桌面应用（可选）
+
+在 GitHub 仓库的 Settings → Secrets and variables → Actions → Repository secrets 中创建 `GOOGLE_DESKTOP_JSON`，值为 Google 下载的完整桌面客户端 JSON（含 `installed`），无需 Base64。也可以在仓库目录运行 `gh secret set GOOGLE_DESKTOP_JSON < /path/to/client.json`。构建早于发布环境审批，因此只在 `release` 环境设置该值不会生效。
+
+正式发布通过受保护标签校验后，Windows、Ubuntu、Arch 和 RPM 打包步骤将临时文件路径传给 CMake。PR、分支推送、手动 CI 和未配置 Secret 的构建保留自定义应用入口。提供无效凭据会导致配置失败。源码归档不含凭据，构建目录和发布程序中的应用凭据可以被提取，请勿上传整个构建目录。
+
+本地使用 `cmake -S . -B build -DZML_GOOGLE_OAUTH_JSON=/path/to/client.json`，再执行 `cmake --build build`。CMake 缓存文件路径，使用 `-DZML_GOOGLE_OAUTH_JSON=` 可在重新构建时停用。测试使用模拟凭据。
+
 ## 构建与验证范围
 
 - 构建运行在 [GitHub 托管的 Ubuntu 24.04 x64](https://docs.github.com/en/actions/reference/runners/github-hosted-runners) 上，Ubuntu 和 Windows 编译作业锁定 Ubuntu 26.04 amd64 镜像摘要。通过签名的 Ubuntu 软件源安装 [依赖](../scripts/ci/dependencies.sh)，接收同一发行版的安全更新。使用 C++23、CMake、Ninja 和 OpenJDK 17。镜像、包或 runner 更新时重新核查日志。

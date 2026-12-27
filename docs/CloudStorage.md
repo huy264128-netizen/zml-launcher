@@ -17,7 +17,9 @@
 
 S3 可填写虚拟主机形式的桶地址，也可填写服务端支持的路径形式，如 `https://storage.example.org/my-bucket`。当前使用长期密钥，不支持临时会话令牌。WebDAV 和 S3 的地址不能携带用户信息、查询参数或片段。请不要将凭据放进名称、地址、路径等普通字段。
 
-仓库没有内置这三个云盘的 OAuth 应用凭据。使用自己的桌面应用注册，授权流程使用 PKCE S256 和本机回环回调。Google 和微软使用动态端口，Dropbox 使用固定端口 53683。OneDrive 与 Minecraft 游戏账号分别授权。参考 [Google 桌面 OAuth](https://developers.google.com/identity/protocols/oauth2/native-app)、[Drive 权限](https://developers.google.com/workspace/drive/api/guides/api-specific-auth)、[OneDrive 应用目录](https://learn.microsoft.com/graph/onedrive-sharepoint-appfolder) 和 [Dropbox 授权指南](https://developers.dropbox.com/oauth-guide)。
+新建 Google Drive 账号时，若界面提示可使用 ZML，应用 ID 和密钥两项留空即可点击「授权并保存」。也可以同时填写自建桌面应用的两项凭据。已有账号沿用原应用。未[配置构建凭据](CI.md)时需自行填写。OneDrive 和 Dropbox 仍需自建应用。
+
+授权流程使用 PKCE S256 和本机回环回调。Google 和微软使用动态端口，Dropbox 使用固定端口 53683。OneDrive 与 Minecraft 游戏账号分别授权。参考 [Google 桌面 OAuth](https://developers.google.com/identity/protocols/oauth2/native-app)、[Drive 权限](https://developers.google.com/workspace/drive/api/guides/api-specific-auth)、[OneDrive 应用目录](https://learn.microsoft.com/graph/onedrive-sharepoint-appfolder) 和 [Dropbox 授权指南](https://developers.dropbox.com/oauth-guide)。
 
 ## 账号生命周期
 

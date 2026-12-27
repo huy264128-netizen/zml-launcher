@@ -4749,6 +4749,10 @@ Unsent draft
 <context>
     <name>CloudSettingsSection</name>
     <message>
+        <source>两项留空即可使用 ZML 授权，也可填写自己的桌面应用凭据。仅请求访问本应用创建或你选定的文件。</source>
+        <translation>Leave both fields blank to authorize with ZML, or enter your own desktop app credentials. Access is limited to files created by this app or selected by you.</translation>
+    </message>
+    <message>
         <source>S3 兼容存储</source>
         <translation>S3-compatible storage</translation>
     </message>

@@ -12,6 +12,8 @@
 #include <QFileInfo>
 #include <QFormLayout>
 #include <QHeaderView>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QLabel>
 #include <QLineEdit>
 #include <QListWidget>
@@ -32,6 +34,16 @@ using namespace zml::storage;
 
 namespace {
 using Phase = StorageManager::State;
+
+const QJsonObject &googleDesktopApp() {
+  static const auto app = [] {
+    QFile resource(":/oauth/google-desktop.json");
+    if (!resource.open(QIODevice::ReadOnly))
+      return QJsonObject{};
+    return QJsonDocument::fromJson(resource.readAll()).object();
+  }();
+  return app;
+}
 
 // 只比较文件版本。配置解析、密钥和写入仍全部由共享管理器负责。
 std::optional<QByteArray> revision(const QString &path) {
@@ -644,6 +656,8 @@ void CloudSettingsSection::Private::clearFields() {
   else if (s3)
     hint->setText(
         tr("HTTPS 地址需包含存储桶名称。更改地址或区域后，请重新填写 Access Key ID 和 Secret Access Key。"));
+  else if (google && baseline.uuid.isNull() && !googleDesktopApp().isEmpty())
+    hint->setText(tr("两项留空即可使用 ZML 授权，也可填写自己的桌面应用凭据。仅请求访问本应用创建或你选定的文件。"));
   else if (google)
     hint->setText(tr("请填写已启用 Drive API 的桌面应用凭据。"
                      "仅请求访问本应用创建或你选定的文件。"));
@@ -901,6 +915,13 @@ void CloudSettingsSection::Private::submit(bool login) {
   const bool adding = account.uuid.isNull();
   const bool reuse =
       !adding && baseline.credentialScope() == account.credentialScope();
+  // 只在新账号明确授权时使用整对内置凭据，不与自定义应用混用。
+  if (login && adding && account.provider == Provider::GoogleDrive &&
+      account.clientId.isEmpty() && account.clientSecret.isEmpty()) {
+    const auto &app = googleDesktopApp();
+    account.clientId = app.value("client_id").toString();
+    account.clientSecret = app.value("client_secret").toString();
+  }
   if (login && !account.usesOAuth())
     return;
   if (!login && account.usesOAuth() &&
