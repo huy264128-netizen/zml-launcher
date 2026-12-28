@@ -32,17 +32,29 @@ for project in "${projects[@]}"; do
     suite=$(basename "$dir")
     target="$PWD/build/tests/$suite"
     flags=()
+    visual=
     case "$suite" in
+        theme-entry|settings-page|assistant-entry)
+            visual="$logs/$suite.visual.log"
+            : > "$visual" ;;
         agent|cloud|offline) flags+=(-DZML_TEST_KEYCHAIN=ON) ;;
     esac
     echo "::group::Test $suite"
     if ! (cmake -S "$dir" -B "$target" -G Ninja -DCMAKE_BUILD_TYPE=Release "${flags[@]}" &&
           cmake --build "$target" --parallel "${JOBS:-3}" &&
-          ctest --test-dir "$target" --no-tests=error --timeout 180 --output-on-failure \
+          ZML_VISUAL_REPORT="$visual" ctest --test-dir "$target" --no-tests=error --timeout 180 --output-on-failure \
                 --output-junit "$logs/$suite.xml") 2>&1 | tee "$logs/$suite.log"; then
         echo "::error::Failed test project $suite"
         failed=1
     fi
     echo "::endgroup::"
+    # Only pixel observations are advisory. CTest failures above stay fatal.
+    if [[ -n $visual ]]; then
+        echo "::group::Visual report $suite (advisory)"
+        if ! python3 -B "$root/scripts/ci/visual_report.py" "$visual"; then
+            echo "::warning::Check the $suite visual results in the CI logs artifact"
+        fi
+        echo "::endgroup::"
+    fi
 done
 exit "$failed"

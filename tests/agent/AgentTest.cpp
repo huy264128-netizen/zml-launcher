@@ -721,19 +721,31 @@ data: {"candidates":[{"content":{"parts":[{"text":"案"}]},"finishReason":"STOP"
     QVERIFY(messages->toPlainText().isEmpty());
     QVERIFY(!page->findChild<QPushButton *>("instance_info"));
     auto *top = window.findChild<TopBar *>();
-    auto controls =
+    QVERIFY(top);
+    const auto controls =
         top->findChildren<QToolButton *>(Qt::FindDirectChildrenOnly);
-    QCOMPARE(controls.size(), 3);
+    QCOMPARE(controls.size(), 4);
+    const auto control = [top](const QString &name) {
+      return top->findChild<QToolButton *>(name, Qt::FindDirectChildrenOnly);
+    };
+    auto *theme = control("themeButton");
+    auto *minimize = control("windowMinimizeButton");
+    auto *maximize = control("windowMaximizeButton");
+    auto *close = control("windowCloseButton");
+    QVERIFY(theme && theme->isHidden());
+    QVERIFY(minimize && minimize->isVisible());
+    QVERIFY(maximize && maximize->isVisible());
+    QVERIFY(close && close->isVisible());
     QTest::mousePress(top, Qt::LeftButton);
     QTest::mouseRelease(top, Qt::LeftButton);
-    controls.first()->click();
+    minimize->click();
     QVERIFY(window.isMinimized());
     window.showNormal();
-    controls[1]->click();
+    maximize->click();
     QVERIFY(window.isMaximized());
-    controls[1]->click();
+    maximize->click();
     QVERIFY(!window.isMaximized());
-    controls.last()->click();
+    close->click();
     QVERIFY(!window.isVisible());
   }
 

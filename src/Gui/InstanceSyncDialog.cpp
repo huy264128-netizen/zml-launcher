@@ -114,7 +114,6 @@ InstanceSyncDialog::InstanceSyncDialog(StorageManager &manager, SyncTarget targe
     accounts->setAccessibleName(tr("存储账号"));
     accounts->setObjectName("syncAccount");
     accounts->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
-    accounts->setLabelDrawingMode(QComboBox::LabelDrawingMode::UseDelegate);
     grid->addWidget(new QLabel(tr("存储账号"), options), 0, 0);
     grid->addWidget(accounts, 0, 1, 1, 3);
     destination = label(options);
@@ -166,8 +165,8 @@ InstanceSyncDialog::InstanceSyncDialog(StorageManager &manager, SyncTarget targe
     revision->setAccessibleName(tr("云端版本"));
     revision->setObjectName("syncRevision");
     revision->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
-    revision->setLabelDrawingMode(QComboBox::LabelDrawingMode::UseDelegate);
     revision->addItem(tr("云端当前版本"), QString{});
+    revision->setLabelDrawingMode(QComboBox::LabelDrawingMode::UseDelegate);
     inspect = button(controls, tr("比较并预览"), "previewInstanceSync");
     actions->addWidget(new QLabel(tr("同步方式"), controls));
     actions->addWidget(direction);
@@ -338,6 +337,10 @@ void InstanceSyncDialog::updateControls() {
     const bool idle = mode == Mode::Idle;
     const bool ready = manager.state() == StorageManager::State::Ready && !selectionNow.accountId.isNull();
     const bool same = bound && *bound == selectionNow;
+    // Qt 6.10 在滚动区首次布局时会向空组合框的委托查询尺寸。仅在选中账号后使用委托。
+    accounts->setLabelDrawingMode(accounts->currentIndex() >= 0
+                                      ? QComboBox::LabelDrawingMode::UseDelegate
+                                      : QComboBox::LabelDrawingMode::UseStyle);
     accounts->setToolTip(accounts->currentData(Qt::ToolTipRole).toString());
     const auto revisionId = revision->currentData().toString();
     revision->setToolTip(revisionId.isEmpty() ? revision->currentText() : revisionId);

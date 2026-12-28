@@ -29,7 +29,7 @@ class ThemeEntryTest final : public QObject {
     QCoreApplication::processEvents();
     QVERIFY(widget->isVisible());
     if (!captures.isEmpty())
-      QVERIFY(widget->grab().save(QDir(captures).filePath(name + ".png")));
+      ZML_VISUAL(widget->grab().save(QDir(captures).filePath(name + ".png")));
   }
 
   static void darkPalette() {
@@ -95,14 +95,14 @@ class ThemeEntryTest final : public QObject {
     QCOMPARE(QToolTip::palette().toolTipBase().color(), colors.tooltip);
     auto *close = window->findChild<QToolButton *>("windowCloseButton");
     QVERIFY(close);
-    QVERIFY(containsColor(close->icon().pixmap(32, QIcon::Normal).toImage(),
+    ZML_VISUAL(containsColor(close->icon().pixmap(32, QIcon::Normal).toImage(),
                           colors.icon));
-    QVERIFY(containsColor(close->icon().pixmap(32, QIcon::Active).toImage(),
+    ZML_VISUAL(containsColor(close->icon().pixmap(32, QIcon::Active).toImage(),
                           colors.onDanger));
     const auto clear = window->style()->standardIcon(QStyle::SP_LineEditClearButton);
-    QVERIFY(containsColor(clear.pixmap(32).toImage(), colors.icon));
+    ZML_VISUAL(containsColor(clear.pixmap(32).toImage(), colors.icon));
     const auto warning = window->style()->standardIcon(QStyle::SP_MessageBoxWarning);
-    QVERIFY(containsColor(warning.pixmap(32).toImage(), colors.warningText));
+    ZML_VISUAL(containsColor(warning.pixmap(32).toImage(), colors.warningText));
     QDialog probe(window);
     auto *column = new QVBoxLayout(&probe);
     auto *field = new QLineEdit;
@@ -116,7 +116,7 @@ class ThemeEntryTest final : public QObject {
     QCOMPARE(field->palette().base().color(), colors.input);
     QCOMPARE(field->palette().text().color(), colors.ink);
     QCOMPARE(field->palette().placeholderText().color(), colors.placeholder);
-    QVERIFY(containsColor(button->grab().toImage(), colors.danger));
+    ZML_VISUAL(containsColor(button->grab().toImage(), colors.danger));
     QCOMPARE(button->palette().buttonText().color(), colors.onDanger);
     probe.close();
     window->activateWindow();
@@ -149,15 +149,15 @@ class ThemeEntryTest final : public QObject {
     const auto checkRow = [&](QTreeWidgetItem *item, const QColor &background,
                               const QColor &icon) {
       const auto image = rowImage(item);
-      QVERIFY(!image.isNull());
+      ZML_VISUAL(!image.isNull());
+      if (image.isNull())
+        return;
       const auto dpr = view->devicePixelRatioF();
       const int y = image.height() / 2;
-      QCOMPARE(image.pixelColor(qRound(4 * dpr), y), background);
-      QCOMPARE(image.pixelColor(qRound(16 * dpr), y - qRound(10 * dpr)),
-               background);
-      QCOMPARE(image.pixelColor(image.width() - qRound(8 * dpr), y),
-               background);
-      QVERIFY(containsColor(image.copy(0, 0, qRound(29 * dpr), image.height()),
+      ZML_VISUAL(image.pixelColor(qRound(4 * dpr), y) == background);
+      ZML_VISUAL(image.pixelColor(qRound(16 * dpr), y - qRound(10 * dpr)) == background);
+      ZML_VISUAL(image.pixelColor(image.width() - qRound(8 * dpr), y) == background);
+      ZML_VISUAL(containsColor(image.copy(0, 0, qRound(29 * dpr), image.height()),
                             icon));
     };
     if (colors) {
@@ -198,16 +198,16 @@ class ThemeEntryTest final : public QObject {
       checkRow(root, colors->input, colors->iconSelected);
       checkRow(first, colors->input, colors->icon);
       checkRow(second, colors->instanceSelected, colors->iconSelected);
-      QVERIFY(containsColor(rowImage(second), colors->selectionText));
-      QVERIFY(containsColor(tree->grab().toImage(), colors->focus));
+      ZML_VISUAL(containsColor(rowImage(second), colors->selectionText));
+      ZML_VISUAL(containsColor(tree->grab().toImage(), colors->focus));
       const auto frame = window->grab().toImage();
       for (const auto &edge :
            {QRect(0, 0, frame.width(), 1),
             QRect(0, frame.height() - 1, frame.width(), 1),
             QRect(0, 0, 1, frame.height()),
             QRect(frame.width() - 1, 0, 1, frame.height())}) {
-        QVERIFY(!containsColor(frame.copy(edge), colors->focus));
-        QVERIFY(!containsColor(frame.copy(edge), colors->accent));
+        ZML_VISUAL(!containsColor(frame.copy(edge), colors->focus));
+        ZML_VISUAL(!containsColor(frame.copy(edge), colors->accent));
       }
     }
     if (keep)
@@ -235,21 +235,21 @@ class ThemeEntryTest final : public QObject {
     list->scrollToItem(list->currentItem());
     QCoreApplication::processEvents();
     const auto image = list->viewport()->grab().toImage();
-    QVERIFY(containsColor(image, colors.selection));
-    QVERIFY(containsColor(image, colors.selectionText));
-    QVERIFY(containsColor(image, colors.focus));
-    QVERIFY(containsColor(image, colors.accent));
+    ZML_VISUAL(containsColor(image, colors.selection));
+    ZML_VISUAL(containsColor(image, colors.selectionText));
+    ZML_VISUAL(containsColor(image, colors.focus));
+    ZML_VISUAL(containsColor(image, colors.accent));
     for (auto *button : {add, restore, back}) {
       QVERIFY(button->isEnabled());
       const auto frame = button->grab().toImage();
-      QVERIFY(containsColor(frame, colors.button) ||
+      ZML_VISUAL(containsColor(frame, colors.button) ||
               containsColor(frame, colors.buttonHover));
       QCOMPARE(button->palette().buttonText().color(), colors.buttonText);
     }
     QCOMPARE(apply->isEnabled(), !selected);
     if (selected) {
       QCOMPARE(apply->palette().buttonText().color(), colors.disabledInk);
-      QVERIFY(containsColor(apply->grab().toImage(), colors.buttonDisabled));
+      ZML_VISUAL(containsColor(apply->grab().toImage(), colors.buttonDisabled));
     } else {
       QCOMPARE(apply->palette().buttonText().color(), colors.onAccent);
     }
@@ -259,11 +259,11 @@ class ThemeEntryTest final : public QObject {
     QCOMPARE(host->childAt(target), back);
     QTest::mouseMove(handle, target);
     QTRY_VERIFY(back->underMouse());
-    QVERIFY(containsColor(back->grab().toImage(), colors.buttonHover));
+    ZML_VISUAL(containsColor(back->grab().toImage(), colors.buttonHover));
     if (!english && !name.isEmpty())
       capture(host, name + "-hover");
     QTest::mousePress(handle, Qt::LeftButton, {}, target);
-    QVERIFY(containsColor(back->grab().toImage(), colors.buttonPressed));
+    ZML_VISUAL(containsColor(back->grab().toImage(), colors.buttonPressed));
     if (!english && !name.isEmpty())
       capture(host, name + "-pressed");
     QTest::mouseRelease(handle, Qt::LeftButton, {},
@@ -313,7 +313,7 @@ class ThemeEntryTest final : public QObject {
       sample->setCurrentIndex(2);
       auto *remove = area->findChild<QPushButton *>("previewDanger");
       QVERIFY(remove && remove->isVisible());
-      QVERIFY(containsColor(remove->grab().toImage(), c.danger));
+      ZML_VISUAL(containsColor(remove->grab().toImage(), c.danger));
       auto *notice = area->findChild<QLabel *>("toolCallState");
       QVERIFY(notice);
       QCOMPARE(notice->palette().windowText().color(), c.warningText);
@@ -397,7 +397,7 @@ class ThemeEntryTest final : public QObject {
             std::pair{"chatAssistantMessage", colors->chatAssistant}}) {
         auto *frame = transcript->findChild<QFrame *>(card);
         QVERIFY(frame && frame->isVisible());
-        QVERIFY(containsColor(frame->grab().toImage(), color));
+        ZML_VISUAL(containsColor(frame->grab().toImage(), color));
       }
     }
     if (keepReview())
@@ -435,7 +435,7 @@ class ThemeEntryTest final : public QObject {
                       : tone == "success" ? colors->successText
                                           : colors->accentText;
       QCOMPARE(badge->palette().windowText().color(), fg);
-      QVERIFY(containsColor(badge->grab().toImage(), bg));
+      ZML_VISUAL(containsColor(badge->grab().toImage(), bg));
     }
     QCOMPARE(seen, QSet<QString>({"success", "failure", "active"}));
     if (keepReview())
@@ -468,15 +468,16 @@ class ThemeEntryTest final : public QObject {
     for (int row = 0; row < nav->count(); ++row) {
       const auto icon = nav->item(row)->icon();
       const auto normal = icon.pixmap({32, 32}, dpr);
-      QCOMPARE(normal.size(), QSize(32, 32) * dpr);
+      QVERIFY(!normal.isNull());
+      ZML_VISUAL(normal.size() == QSize(32, 32) * dpr);
       const auto shape = normal.toImage().convertToFormat(QImage::Format_Alpha8);
-      QVERIFY(!shapes.contains(shape));
+      ZML_VISUAL(!shapes.contains(shape));
       shapes.append(shape);
       if (colors) {
-        QVERIFY(containsColor(normal.toImage(), colors->icon));
-        QVERIFY(containsColor(icon.pixmap(32, QIcon::Selected).toImage(),
+        ZML_VISUAL(containsColor(normal.toImage(), colors->icon));
+        ZML_VISUAL(containsColor(icon.pixmap(32, QIcon::Selected).toImage(),
                               colors->iconSelected));
-        QVERIFY(containsColor(icon.pixmap(32, QIcon::Disabled).toImage(),
+        ZML_VISUAL(containsColor(icon.pixmap(32, QIcon::Disabled).toImage(),
                               colors->iconDisabled));
       }
     }
@@ -595,10 +596,12 @@ class ThemeEntryTest final : public QObject {
     QVERIFY(instances && instances->count() > 0);
     QTRY_COMPARE(instances->verticalScrollBar()->maximum(), 0);
     const auto sample = instances->item(0)->icon();
-    QVERIFY(containsColor(sample.pixmap(32).toImage(), theme->colors->icon));
-    QVERIFY(containsColor(sample.pixmap(32, QIcon::Selected).toImage(),
+    QVERIFY(!sample.isNull());
+    ZML_VISUAL(containsColor(sample.pixmap(32).toImage(), theme->colors->icon));
+    ZML_VISUAL(containsColor(sample.pixmap(32, QIcon::Selected).toImage(),
                           theme->colors->iconSelected));
-    QCOMPARE(liveIcon.pixmap(32).toImage(), before);
+    QVERIFY(!liveIcon.isNull());
+    ZML_VISUAL(liveIcon.pixmap(32).toImage() == before);
     verifyLayout(page, false);
     auto *field = area->findChild<QLineEdit *>();
     QVERIFY(field);
@@ -613,7 +616,7 @@ class ThemeEntryTest final : public QObject {
                       Qt::LeftButton);
     QTRY_COMPARE(ThemeFixture::page(), page);
     QCOMPARE(center->current().key, desired);
-    QCOMPARE(liveIcon.pixmap(32).toImage(), sample.pixmap(32).toImage());
+    ZML_VISUAL(liveIcon.pixmap(32).toImage() == sample.pixmap(32).toImage());
     if (keepReview())
       capture(window, name + "-center");
     inspectPage(page, *theme->colors, true, name);

@@ -45,6 +45,8 @@ def run(binary: Path, language: str, scale: str, home: Path):
         "QT_IM_MODULE": "compose", "QT_IM_MODULES": "compose", "QT_SCALE_FACTOR": scale,
         "ZML_THEME_TEST_HOME": str(home), "ZML_THEME_TEST_UI": language,
     }
+    if os.environ.get("ZML_VISUAL_REPORT"):
+        env["ZML_VISUAL_REPORT"] = os.environ["ZML_VISUAL_REPORT"]
     screenshots = os.environ.get("ZML_THEME_SCREENSHOTS")
     if screenshots:
         target = Path(screenshots).resolve() / f"{language}-{scale}"

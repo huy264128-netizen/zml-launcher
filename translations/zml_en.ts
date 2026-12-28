@@ -11395,8 +11395,8 @@ The game will run mods and scripts from the pack. Only import modpacks you trust
         <translation>Sync items found: %1. Checking for file conflicts and sync permissions.</translation>
     </message>
     <message>
-        <source>请在「基本设置」中打开「实例自动化」或「云同步」查看详情。%1</source>
-        <translation>Open Instance automation or Cloud sync under Basic settings to review the details. %1</translation>
+        <source>请手动查看「基本设置」中的「实例自动化」或「云同步」。%1</source>
+        <translation>Review the details manually in Instance automation or Cloud sync under Basic settings. %1</translation>
     </message>
     <message>
         <source>实例快照已超过建议保留的 %1 份，所有快照均已保留。可在“设置 → 存储与备份”查看占用。最新恢复点为 %2</source>

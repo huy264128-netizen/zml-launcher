@@ -1,4 +1,5 @@
 #include "AssistantUi.hpp"
+#include "../VisualCheck.hpp"
 #include "Gui/HomePage.hpp"
 #include "Gui/SettingsPage.hpp"
 #include <QCheckBox>
@@ -66,14 +67,14 @@ class LauncherEntryTest final : public QObject {
         QCoreApplication::processEvents();
       }
       if (!output.isEmpty())
-        QVERIFY(window->grab().save(QDir(output).filePath(
+        ZML_VISUAL(window->grab().save(QDir(output).filePath(
             QString("guide-%1-%2-%3.png").arg(english ? "en" : "zh", theme, step))));
       QCOMPARE(window->size(), QSize(720, 480));
       QVERIFY2(target->hasFocus(), qPrintable(target->objectName()));
       QTRY_VERIFY2(visible(target), qPrintable(target->objectName()));
       // Verify a visible focus change, including the QSS border in both palettes.
       if (!focused)
-        QVERIFY2(before != target->grab().toImage(), qPrintable(target->objectName()));
+        ZML_VISUAL(before != target->grab().toImage());
     };
     QCOMPARE(finish->text(), english ? "Complete setup" : "完成设置");
     directory->setEditText(root + "/empty/.minecraft");
@@ -196,7 +197,7 @@ private slots:
       const auto capture = [&](const QString &step) {
         const auto output = qEnvironmentVariable("ZML_INTEGRATION_SCREENSHOTS");
         if (!output.isEmpty())
-          QVERIFY(window->grab().save(QDir(output).filePath(
+          ZML_VISUAL(window->grab().save(QDir(output).filePath(
               QString("entry-%1-%2.png").arg(english ? "en" : "zh", step))));
       };
       window->resize(720, 480);

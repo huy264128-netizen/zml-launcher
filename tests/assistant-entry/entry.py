@@ -77,6 +77,8 @@ def run(binary, language, home, server=None, theme=None):
         "QT_IM_MODULE": "compose", "QT_IM_MODULES": "compose", "NO_PROXY": "127.0.0.1",
         "ZML_TEST_LANG": language, "ZML_TEST_HOME": str(home), "QT_SCALE_FACTOR": "1.5",
     }
+    if os.environ.get("ZML_VISUAL_REPORT"):
+        env["ZML_VISUAL_REPORT"] = os.environ["ZML_VISUAL_REPORT"]
     if "ZML_INTEGRATION_SCREENSHOTS" in os.environ:
         env["ZML_INTEGRATION_SCREENSHOTS"] = os.environ["ZML_INTEGRATION_SCREENSHOTS"]
     if theme:

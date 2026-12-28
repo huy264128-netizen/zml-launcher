@@ -481,7 +481,11 @@ struct Scenario {
         QCOMPARE(remote.entryList({"r-*.json"}, QDir::Files).size(), 1);
         QCOMPARE(read(game.filePath("saves/World/level.dat")), "edited-locally");
         QVERIFY(visit(manage));
-        QVERIFY(manage->findChild<QLabel *>("instanceAutomationStatus")->text().contains("手动"));
+        auto *status = manage->findChild<QLabel *>("instanceAutomationStatus");
+        QVERIFY(status && status->isVisible());
+        QVERIFY(status->text().contains("手动"));
+        QVERIFY(status->accessibleName().contains(secondReport.message));
+        QVERIFY(status->accessibleName().contains("云同步"));
         QVERIFY(downloads.attempts.isEmpty());
     }
 

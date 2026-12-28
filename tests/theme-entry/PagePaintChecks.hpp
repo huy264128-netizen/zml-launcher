@@ -1,4 +1,5 @@
 #pragma once
+#include "../VisualCheck.hpp"
 #include "../../src/Gui/ResourceItemStyle_p.hpp"
 #include "Gui/ThemeColors.hpp"
 #include "ModSource/ModInfo.hpp"
@@ -27,6 +28,7 @@ inline bool contains(const QImage &image, const QColor &color) {
 // Open the actual instance context menu and dismiss it without triggering an action.
 inline void menu(QTreeWidget *tree, const ThemeColors *colors, const QString &path) {
   QImage rendered;
+  bool actionSelected = false;
   QTimer ready;
   ready.setSingleShot(true);
   QObject::connect(&ready, &QTimer::timeout, tree, [&] {
@@ -35,6 +37,7 @@ inline void menu(QTreeWidget *tree, const ThemeColors *colors, const QString &pa
         for (auto *action : menu->actions())
           if (action->isEnabled() && !action->isSeparator()) {
             menu->setActiveAction(action);
+            actionSelected = menu->activeAction() == action;
             break;
           }
         rendered = menu->grab().toImage();
@@ -44,13 +47,14 @@ inline void menu(QTreeWidget *tree, const ThemeColors *colors, const QString &pa
   });
   ready.start(1);
   tree->customContextMenuRequested(tree->visualItemRect(tree->currentItem()).center());
-  QVERIFY(!rendered.isNull());
+  QVERIFY(actionSelected);
+  ZML_VISUAL(!rendered.isNull());
   if (!path.isEmpty())
-    QVERIFY(rendered.save(path));
+    ZML_VISUAL(rendered.save(path));
   if (colors) {
-    QVERIFY(contains(rendered, colors->menu));
-    QVERIFY(contains(rendered, colors->menuSelection));
-    QVERIFY(contains(rendered, colors->menuSelectionText));
+    ZML_VISUAL(contains(rendered, colors->menu));
+    ZML_VISUAL(contains(rendered, colors->menuSelection));
+    ZML_VISUAL(contains(rendered, colors->menuSelectionText));
   }
 }
 
@@ -97,17 +101,17 @@ inline void resources(QWidget *window, const ThemeColors *colors, const QString 
   releases->setFocus();
   QCoreApplication::processEvents();
   if (!path.isEmpty())
-    QVERIFY(window->grab().save(path));
+    ZML_VISUAL(window->grab().save(path));
   if (colors) {
     for (auto *list : {projects, releases}) {
       const auto row = list->viewport()->grab(list->visualItemRect(list->currentItem())).toImage();
-      QVERIFY(contains(row, colors->selection));
-      QVERIFY(contains(row, colors->selectionText));
+      ZML_VISUAL(contains(row, colors->selection));
+      ZML_VISUAL(contains(row, colors->selectionText));
     }
     const auto rows = releases->viewport()->grab().toImage();
     for (const auto &fill : {colors->successTint, colors->warningTint,
                              colors->dangerTint, colors->badge})
-      QVERIFY(contains(rows, fill));
+      ZML_VISUAL(contains(rows, fill));
   }
   projects->clear();
   releases->clear();

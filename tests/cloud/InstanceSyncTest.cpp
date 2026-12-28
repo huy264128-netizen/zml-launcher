@@ -478,6 +478,27 @@ private slots:
         QVERIFY(!preview(a));
     }
 
+    void dialogWithoutAccount() {
+        QVERIFY(manager->remove(account.uuid));
+        QTRY_VERIFY(manager->accounts().isEmpty());
+        InstanceSyncDialog window(*manager, b);
+        window.show();
+        auto *accounts = window.findChild<QComboBox *>("syncAccount");
+        auto *inspect = window.findChild<QPushButton *>("previewInstanceSync");
+        QVERIFY(accounts && inspect);
+        QCOMPARE(accounts->currentIndex(), -1);
+        QCOMPARE(accounts->labelDrawingMode(), QComboBox::LabelDrawingMode::UseStyle);
+        QVERIFY(!inspect->isEnabled());
+        auto replacement = account;
+        replacement.uuid = {};
+        QVERIFY(manager->save(replacement));
+        QTRY_COMPARE(accounts->count(), 1);
+        QCOMPARE(accounts->currentIndex(), -1);
+        accounts->setCurrentIndex(0);
+        QCOMPARE(accounts->labelDrawingMode(), QComboBox::LabelDrawingMode::UseDelegate);
+        QVERIFY(!inspect->isEnabled()); // 新账号不能代替原绑定。
+    }
+
     void dialog() {
         binding.mods = true;
         link(a);

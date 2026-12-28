@@ -168,7 +168,7 @@ void InstanceManagementPage::setupAutomation() {
         if (policies->activeJob(report.game).isNull()) {
             auto message = report.message;
             if (report.outcome == au::Outcome::NeedsReview || report.outcome == au::Outcome::Failed)
-                message = tr("请在「基本设置」中打开「实例自动化」或「云同步」查看详情。%1").arg(message);
+                message = tr("请手动查看「基本设置」中的「实例自动化」或「云同步」。%1").arg(message);
             show(report.game, message);
         }
         if (report.outcome == au::Outcome::Synced) {

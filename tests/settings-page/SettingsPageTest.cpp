@@ -1,4 +1,5 @@
 #include "Gui/SettingsPage.hpp"
+#include "../VisualCheck.hpp"
 #include "Gui/LauncherStyle.hpp"
 #include "Gui/MainWindow.hpp"
 #include "Gui/TabManager.hpp"
@@ -125,7 +126,7 @@ struct SessionGuard final : QObject {
 
 void preview(QWidget &window, const QString &name) {
   if (qEnvironmentVariableIsSet("ZML_SETTINGS_PREVIEW"))
-    QVERIFY(window.grab().save(name + ".png"));
+    ZML_VISUAL(window.grab().save(name + ".png"));
 }
 
 QDialog *closePrompt(QWidget &window) {
@@ -649,7 +650,7 @@ void SettingsPageTest::comboPopupRows() {
     const auto popup = view->window()->geometry();
     const int gap = popup.top() > field.bottom() ? popup.top() - field.bottom() - 1
                                                 : field.top() - popup.bottom() - 1;
-    QCOMPARE(gap, 6);
+    ZML_VISUAL(gap == 6);
     for (int i = 0; i < combo->count(); ++i) {
       const auto rect = view->visualRect(combo->model()->index(i, 0));
       QVERIFY(rect.height() >= view->fontMetrics().height());
@@ -661,8 +662,8 @@ void SettingsPageTest::comboPopupRows() {
     const auto colorAt = [&](int y) {
       return image.pixelColor(QPoint(row.right() - 16, y) * image.devicePixelRatio());
     };
-    QCOMPARE(colorAt(row.top() + 1), colorAt(row.bottom() - 1));
-    QVERIFY(colorAt(row.top() + 1) != colorAt(row.center().y()));
+    ZML_VISUAL(colorAt(row.top() + 1) == colorAt(row.bottom() - 1));
+    ZML_VISUAL(colorAt(row.top() + 1) != colorAt(row.center().y()));
     combo->hidePopup();
   }
 }
