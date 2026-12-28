@@ -8,7 +8,11 @@ case "$1" in
     linux)
         packages=(gcc-15 g++-15 qt6-base-dev qt6-networkauth-dev qt6-tools-dev qtkeychain-qt6-dev
                   libarchive-dev dpkg-dev aria2 dbus-daemon dbus-x11 gnome-keyring libsecret-1-0
-                  openssl fonts-dejavu-core qt6-qpa-plugins) ;;
+                  openssl fonts-dejavu-core qt6-qpa-plugins)
+        # Test real Chinese glyphs and the Qt file dialog translation in UI test jobs.
+        if [[ ${TEST_GROUP:-all} != player-services ]]; then
+            packages+=(fonts-noto-cjk qt6-translations-l10n)
+        fi ;;
     windows)
         packages=(g++-mingw-w64-x86-64-posix binutils-mingw-w64-x86-64
                   libarchive-tools libglib2.0-0t64 curl) ;;

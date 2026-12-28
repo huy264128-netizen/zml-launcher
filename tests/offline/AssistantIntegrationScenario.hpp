@@ -235,7 +235,7 @@ static void assistantWorkflow(Scenario &app, bool english) {
   QCOMPARE(reopened.badge("deny"), english ? "Awaiting approval" : "等待批准");
   QVERIFY(reopened.respond(false));
   QTRY_VERIFY(reopened.sessions->isEnabled());
-  QCOMPARE(reopened.badge("deny"), english ? "Declined" : "已拒绝");
+  QCOMPARE(reopened.badge("deny"), english ? "Denied" : "已拒绝");
   QVERIFY(
       !QJsonDocument(model.requests.last()).toJson().contains("outOfMemory"));
 
@@ -266,7 +266,7 @@ static void assistantWorkflow(Scenario &app, bool english) {
   auto *details = reopened.card()->findChild<QPlainTextEdit *>("changePreview");
   QVERIFY(details && details->isReadOnly());
   QCOMPARE(details->toPlainText().section('\n', 0, 0),
-           english ? "Sample Duration in Seconds　1" : "采样秒数　1");
+           english ? "Sample duration in seconds　1" : "采样秒数　1");
   QVERIFY(reopened.respond(true));
   QTRY_VERIFY(reopened.sessions->isEnabled());
   QCOMPARE(reopened.badge("offline"), english ? "Failed" : "失败");
