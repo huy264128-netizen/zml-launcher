@@ -1,6 +1,7 @@
 #include "AutomationService_p.hpp"
 
 #include <QCoreApplication>
+#include <QLocale>
 #include <QLoggingCategory>
 #include <QtConcurrentRun>
 #include <algorithm>
@@ -370,7 +371,8 @@ void InstanceAutomation::Private::finish(Job job, Outcome outcome, QString messa
   if (automatic(request.trigger) && !job->forgotten && !report.snapshot.path.isEmpty() && !report.snapshot.reused &&
       request.settings.policy.keepFull && report.snapshot.fullCount > request.settings.policy.keepFull &&
       outcome != Outcome::Cancelled) {
-    report.message += QCoreApplication::translate("Automation", " 当前有 %1 份实例快照，超过保留建议。").arg(report.snapshot.fullCount);
+    report.message += QCoreApplication::translate("Automation", " 当前有 %1 份实例快照，超过保留建议。")
+                          .arg(QLocale().toString(report.snapshot.fullCount));
     const auto snapshot = report.snapshot.path;
     QTimer::singleShot(0, q, [this, request, snapshot] {
       if (readSettings(profile, request.game) == request.settings)

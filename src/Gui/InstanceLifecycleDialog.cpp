@@ -5,6 +5,7 @@
 #include <QDesktopServices>
 #include <QDialogButtonBox>
 #include <QFileDialog>
+#include <QFormLayout>
 #include <QFutureWatcher>
 #include <QGridLayout>
 #include <QGroupBox>
@@ -14,10 +15,13 @@
 #include <QListView>
 #include <QLocale>
 #include <QMessageBox>
+#include <QPlainTextEdit>
 #include <QProgressBar>
 #include <QPushButton>
+#include <QScrollArea>
 #include <QStringListModel>
 #include <QTabWidget>
+#include <QTextDocument>
 #include <QTreeWidget>
 #include <QUrl>
 #include <QVBoxLayout>
@@ -42,7 +46,10 @@ QString requestName(QWidget *parent, const QString &title, const QString &prompt
   return dialog.exec() == QDialog::Accepted ? dialog.textValue().trimmed() : QString{};
 }
 
-QString humanSize(qint64 bytes) { return QLocale().formattedDataSize(bytes); }
+QString humanSize(qint64 bytes) {
+  const QLocale locale;
+  return bytes < 1024 ? locale.toString(bytes) + QStringLiteral(" B") : locale.formattedDataSize(bytes);
+}
 
 QTreeWidget *table(const char *id, const QStringList &columns, int stretch) {
   auto *list = new QTreeWidget;
@@ -52,6 +59,7 @@ QTreeWidget *table(const char *id, const QStringList &columns, int stretch) {
   list->setAlternatingRowColors(true);
   list->setHeaderLabels(columns);
   list->header()->setStretchLastSection(false);
+  list->setHorizontalScrollMode(QAbstractItemView::ScrollPerPixel);
   list->header()->setSectionResizeMode(QHeaderView::ResizeToContents);
   list->header()->setSectionResizeMode(stretch, QHeaderView::Stretch);
   return list;
@@ -65,12 +73,17 @@ InstanceLifecycleDialog::InstanceLifecycleDialog(QDir directory, std::optional<Q
   setWindowTitle(tr("复制、备份与存档"));
   resize(730, 525);
   auto *layout = new QVBoxLayout(this);
-  auto *heading =
-      label(selected ? tr("当前实例 · %1").arg(game.dirName()) : tr("导入到 %1").arg(root.absolutePath()));
+  auto *heading = label({});
   auto font = heading->font();
   font.setBold(true);
   font.setPointSize(font.pointSize() + 2);
   heading->setFont(font);
+  const auto target = selected ? game.dirName() : QDir::toNativeSeparators(root.absolutePath());
+  const auto title = selected ? tr("当前实例 · %1") : tr("导入到 %1");
+  const auto metrics = heading->fontMetrics();
+  heading->setText(title.arg(metrics.elidedText(target, Qt::ElideMiddle, 20 * metrics.averageCharWidth())));
+  heading->setToolTip(Qt::convertFromPlainText(title.arg(target)));
+  heading->setAccessibleName(title.arg(target));
   layout->addWidget(heading);
   tabs = new QTabWidget;
   tabs->setObjectName("lifecycleTabs");
@@ -86,77 +99,80 @@ InstanceLifecycleDialog::InstanceLifecycleDialog(QDir directory, std::optional<Q
   auto *actions = new QWidget;
   auto *stack = new QVBoxLayout(actions);
   auto *source = new QGroupBox(tr("当前实例"));
-  auto *grid = new QGridLayout(source);
-  grid->addWidget(button(tr("复制实例…"), "lifecycleCopy",
-                         [this] {
-                           const auto name = requestName(this, tr("复制实例"), tr("新的独立实例名称"),
-                                                         tr("%1 副本").arg(game.dirName()));
-                           if (!name.isEmpty())
-                             preview([game = game, name] { return lc::previewCopy(game, name); });
-                         }),
-                  0, 0);
+  // 窄窗中，长按钮或说明可以独占一行。
+  auto form = [](QWidget *parent) {
+    auto *rows = new QFormLayout(parent);
+    rows->setRowWrapPolicy(QFormLayout::WrapLongRows);
+    rows->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
+    return rows;
+  };
+  auto *current = form(source);
+  auto *copy = button(tr("复制实例…"), "lifecycleCopy", [this] {
+    const auto name = requestName(this, tr("复制实例"), tr("新的独立实例名称"), tr("%1 副本").arg(game.dirName()));
+    if (!name.isEmpty())
+      preview([game = game, name] { return lc::previewCopy(game, name); });
+  });
   const auto snapshotButton = [&](const char *name) {
     auto *item = button(tr("创建实例快照…"), name, [this] { snapshot(); });
     item->setToolTip(tr("保存当前实例的配置、模组、存档和截图。快照与实例存放在同一游戏目录。"));
     return item;
   };
-  grid->addWidget(snapshotButton("lifecycleSnapshot"), 0, 1);
-  grid->addWidget(button(tr("恢复完整备份…"), "lifecycleRestore",
-                         [this] {
-                           const auto path = QFileDialog::getOpenFileName(this, tr("选择同名实例的完整备份"),
-                                                                          {}, tr("ZML 备份 (*.zip)"));
-                           if (!path.isEmpty())
-                             preview([game = game, path] { return lc::previewRestore(game, path); });
-                         }),
-                  0, 2);
-  grid->addWidget(button(tr("保存完整备份…"), "lifecycleBackup", [this] { saveZip(lc::ArchiveKind::Backup); }), 1,
-                  0);
-  grid->addWidget(label(tr("将存档、截图、模组、资源包和游戏配置保存为 ZIP 文件。")), 1, 1, 1, 2);
-  grid->addWidget(
-      button(tr("导出 ZML 便携包…"), "lifecycleExport", [this] { saveZip(lc::ArchiveKind::Export); }), 2, 0);
-  grid->addWidget(
-      label(tr(
-          "不含存档、截图和本机游戏选项。分享前请检查隐私信息和分发许可。")),
-      2, 1, 1, 2);
-  grid->addWidget(
-      button(tr("导出 Prism ZIP…"), "lifecycleExportPrism", [this] { saveZip(lc::ArchiveKind::Prism); }), 3,
-      0);
-  grid->addWidget(label(tr("不含存档、截图和本机选项。已禁用的内容中只保留模组。")), 3,
-                  1, 1, 2);
-  grid->addWidget(button(tr("创建配置修订版…"), "lifecycleCaptureVersion", [this] { snapshot({}, true); }), 4,
-                  0);
-  grid->addWidget(label(tr("记录版本、运行参数、模组和配置。回滚配置时保留当前存档和截图。")), 4, 1, 1, 2);
-  grid->addWidget(button(tr("导出 Modrinth 整合包…"), "lifecycleExportMrpack", [this] {
+  current->addRow(copy, snapshotButton("lifecycleSnapshot"));
+  auto *restore = button(tr("恢复完整备份…"), "lifecycleRestore", [this] {
+    const auto path = QFileDialog::getOpenFileName(this, tr("选择同名实例的完整备份"), {}, tr("ZML 备份 (*.zip)"));
+    if (!path.isEmpty())
+      preview([game = game, path] { return lc::previewRestore(game, path); });
+  });
+  current->addRow(restore, button(tr("保存完整备份…"), "lifecycleBackup", [this] { saveZip(lc::ArchiveKind::Backup); }));
+  current->addRow(label(tr("将存档、截图、模组、资源包和游戏配置保存为 ZIP 文件。")));
+  const auto action = [current](QPushButton *button, const QString &description) {
+    auto *text = label(description);
+    text->setMinimumWidth(180);
+    current->addRow(button, text);
+  };
+  action(button(tr("导出 ZML 便携包…"), "lifecycleExport", [this] { saveZip(lc::ArchiveKind::Export); }),
+         tr("不含存档、截图和本机游戏选项。分享前请检查隐私信息和分发许可。"));
+  action(button(tr("导出 Prism ZIP…"), "lifecycleExportPrism", [this] { saveZip(lc::ArchiveKind::Prism); }),
+         tr("不含存档、截图和本机选项。已禁用的内容中只保留模组。"));
+  action(button(tr("创建配置修订版…"), "lifecycleCaptureVersion", [this] { snapshot({}, true); }),
+         tr("记录版本、运行参数、模组和配置。回滚配置时保留当前存档和截图。"));
+  action(button(tr("导出 Modrinth 整合包…"), "lifecycleExportMrpack", [this] {
     if (findChild<PackExportDialog *>()) return;
     auto *dialog = new PackExportDialog(game, this);
     dialog->setAttribute(Qt::WA_DeleteOnClose);
     dialog->open();
-  }), 5, 0);
-  grid->addWidget(label(tr("核对文件来源，选择要分享的配置，并预览 .mrpack 文件清单。")), 5, 1, 1, 2);
+  }), tr("核对文件来源，选择要分享的配置，并预览 .mrpack 文件清单。"));
   source->setEnabled(selected.has_value());
   stack->addWidget(source);
   auto *imports = new QGroupBox(tr("导入为新实例"));
-  auto *choices = new QGridLayout(imports);
-  choices->addWidget(
-      button(tr("导入实例 ZIP…"), "lifecycleImport", [this] { importInstance(false); }), 0, 0);
-  choices->addWidget(
-      button(tr("迁移 Prism / MultiMC 目录…"), "lifecycleMigrate", [this] { importInstance(true); }), 0, 1);
-  choices->addWidget(label(tr("从文件夹迁移时，请选择含 mmc-pack.json 的实例目录。")),
-                     1, 0, 1, 2);
+  auto *choices = form(imports);
+  auto *openZip = button(tr("导入实例 ZIP…"), "lifecycleImport", [this] { importInstance(false); });
+  choices->addRow(openZip, button(tr("迁移 Prism / MultiMC 目录…"), "lifecycleMigrate", [this] { importInstance(true); }));
+  choices->addRow(label(tr("从文件夹迁移时，请选择含 mmc-pack.json 的实例目录。")));
   stack->addWidget(imports);
   stack->addWidget(label(
       selected ? tr("支持 ZML、Prism 和 MultiMC。不会导入账号、Java 路径、JVM 参数和自定义客户端。")
                : tr("这里可以导入新实例。要管理现有实例，请先在首页双击选择该实例。")));
   stack->addStretch();
-  tabs->addTab(actions, tr("复制与迁移"));
+  // 复制与导入的表单较长，让它单独滚动，保持子标签和底部状态可见。
+  auto *actionScroll = new QScrollArea;
+  actionScroll->setFrameShape(QFrame::NoFrame);
+  actionScroll->setWidgetResizable(true);
+  actionScroll->setWidget(actions);
+  tabs->addTab(actionScroll, tr("复制与迁移"));
 
   auto *historyPage = new QWidget;
   auto *historyLayout = new QVBoxLayout(historyPage);
   history = table("lifecycleHistory", {tr("创建时间"), tr("范围"), tr("说明"), tr("文件数"), tr("大小")}, 2);
+  // 世界名称没有长度固定的显示宽度，不能把说明和文件信息推到表格末端。
+  history->header()->setMaximumSectionSize(260);
+  auto *historyActions = new QHBoxLayout;
+  historyActions->addWidget(snapshotButton("lifecycleNewFull"));
+  historyActions->addWidget(button(tr("刷新"), "lifecycleRefreshSnapshots", [this] { reloadSnapshots(); }));
+  historyActions->addStretch();
+  historyLayout->addLayout(historyActions);
   historyLayout->addWidget(history, 1);
   auto *historyRow = new QHBoxLayout;
-  historyRow->addWidget(snapshotButton("lifecycleNewFull"));
-  historyRow->addWidget(button(tr("刷新"), "lifecycleRefreshSnapshots", [this] { reloadSnapshots(); }));
   historyRow->addStretch();
   compareDisk = button(tr("与当前文件比较…"), "lifecycleCompareDisk", [this] { compare(false); });
   historyRow->addWidget(compareDisk);
@@ -177,7 +193,8 @@ InstanceLifecycleDialog::InstanceLifecycleDialog(QDir directory, std::optional<Q
   worlds = table("lifecycleWorlds", {tr("存档文件夹"), tr("上次保存"), tr("大小")}, 0);
   worldLayout->addWidget(worlds, 1);
   worldActions = new QWidget;
-  auto *buttons = new QHBoxLayout(worldActions);
+  auto *buttons = new QGridLayout(worldActions);
+  buttons->setDefaultPositioning(2, Qt::Horizontal);
   buttons->setContentsMargins(0, 0, 0, 0);
   buttons->addWidget(button(tr("打开存档文件夹"), "worldOpen", [this] {
     const auto name = selectedWorld();
@@ -245,12 +262,18 @@ InstanceLifecycleDialog::InstanceLifecycleDialog(QDir directory, std::optional<Q
   compareTarget->setObjectName("lifecycleCompareTarget");
   compareTarget->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
   compareTarget->setMinimumContentsLength(12);
+  connect(compareTarget, &QComboBox::currentTextChanged, this, [this](const QString &text) {
+    compareTarget->setToolTip(text.isEmpty() ? QString{} : Qt::convertFromPlainText(text));
+  });
   versionRow->addWidget(compareTarget, 1);
-  compareVersion = button(tr("查看差异…"), "lifecycleCompareVersion", [this] { compare(true); });
-  versionRow->addWidget(compareVersion);
-  recoverVersion = button(tr("预览回滚配置…"), "lifecycleRollbackVersion", [this] { recoverSnapshot(true); });
-  versionRow->addWidget(recoverVersion);
   configLayout->addLayout(versionRow);
+  auto *versionActions = new QHBoxLayout;
+  versionActions->addStretch();
+  compareVersion = button(tr("查看差异…"), "lifecycleCompareVersion", [this] { compare(true); });
+  versionActions->addWidget(compareVersion);
+  recoverVersion = button(tr("预览回滚配置…"), "lifecycleRollbackVersion", [this] { recoverSnapshot(true); });
+  versionActions->addWidget(recoverVersion);
+  configLayout->addLayout(versionActions);
   tabs->addTab(configPage, tr("配置时间线"));
   tabs->setTabEnabled(3, selected.has_value());
 
@@ -343,13 +366,13 @@ void InstanceLifecycleDialog::reloadSnapshots() {
       tr("正在读取快照清单…"), [game = game] { return lc::snapshots(game); },
       [this](const auto &items) {
         QTreeWidgetItem *first = nullptr;
-        int unavailable = 0;
+        qsizetype unavailable = 0;
         for (const auto &item : *items) {
           if (!item.error.isEmpty()) {
             auto *invalid = new QTreeWidgetItem(history, {tr("不可用"), tr("校验失败"), item.error});
             invalid->setDisabled(true);
-            invalid->setToolTip(0, item.path.toHtmlEscaped());
-            invalid->setToolTip(2, item.error.toHtmlEscaped());
+            invalid->setToolTip(0, Qt::convertFromPlainText(QDir::toNativeSeparators(item.path)));
+            invalid->setToolTip(2, Qt::convertFromPlainText(item.error));
             ++unavailable;
             continue;
           }
@@ -359,16 +382,22 @@ void InstanceLifecycleDialog::reloadSnapshots() {
                         QString::number(item.files), humanSize(item.bytes)});
           row->setData(0, Qt::UserRole, item.path);
           row->setData(1, Qt::UserRole, item.world);
-          row->setToolTip(0, item.path.toHtmlEscaped());
+          row->setToolTip(0, Qt::convertFromPlainText(QDir::toNativeSeparators(item.path)));
+          if (!item.world.isEmpty()) row->setToolTip(1, Qt::convertFromPlainText(row->text(1)));
+          if (!item.label.isEmpty()) row->setToolTip(2, Qt::convertFromPlainText(item.label));
           if (!first)
             first = row;
         }
         if (first)
           history->setCurrentItem(first);
-        status->setText(unavailable ? tr("无法读取 %1 个快照，其他快照仍可预览。").arg(unavailable)
-                        : items->isEmpty()
-                            ? tr("暂无快照。可在这里创建实例快照，或在「本地存档」为单个世界创建快照。")
-                            : tr("共 %1 个快照").arg(items->size()));
+        if (unavailable) {
+          status->setText((first ? tr("无法读取 %1 个快照，其他快照仍可预览。")
+                                 : tr("无法读取 %1 个快照，请检查快照目录。")).arg(unavailable));
+        } else {
+          status->setText(items->isEmpty()
+                              ? tr("暂无快照。可在这里创建实例快照，或在「本地存档」为单个世界创建快照。")
+                              : tr("共 %1 个快照").arg(items->size()));
+        }
       });
 }
 
@@ -382,7 +411,7 @@ void InstanceLifecycleDialog::reloadVersions() {
       [this](const auto &items) {
         const QStringList sources{tr("手动"), tr("恢复前"), tr("更新"), tr("同步")};
         QTreeWidgetItem *first = nullptr;
-        int unavailable = 0;
+        qsizetype unavailable = 0;
         for (const auto &item : *items) {
           const auto name = "V" + QString::number(item.sequence);
           const auto counts =
@@ -396,7 +425,7 @@ void InstanceLifecycleDialog::reloadVersions() {
                                            item.error.isEmpty() ? sources.value(int(item.source)) : QString{},
                                            item.error.isEmpty() ? counts : tr("不可用")});
           row->setData(0, Qt::UserRole, item.path);
-          row->setToolTip(2, row->text(2).toHtmlEscaped());
+          if (!row->text(2).isEmpty()) row->setToolTip(2, Qt::convertFromPlainText(row->text(2)));
           if (item.restarted)
             row->setToolTip(0, tr("此前的记录不可用。此修订版完整保存了当时的配置，变更数量按空配置计算。"));
           else if (item.baseline && item.error.isEmpty())
@@ -408,7 +437,9 @@ void InstanceLifecycleDialog::reloadVersions() {
           }
           if (!first)
             first = row;
-          compareTarget->addItem(name + " · " + item.label, item.path);
+          const auto description = name + " · " + item.label;
+          compareTarget->addItem(description, item.path);
+          compareTarget->setItemData(compareTarget->count() - 1, Qt::convertFromPlainText(description), Qt::ToolTipRole);
         }
         if (first)
           versions->setCurrentItem(first);
@@ -438,7 +469,7 @@ void InstanceLifecycleDialog::reloadWorlds() {
   run(
       tr("正在读取存档…"), [game = game] { return lc::worlds(game); },
       [this](const auto &items) {
-        int unavailable = 0;
+        qsizetype unavailable = 0;
         for (const auto &world : *items) {
           auto *row =
               new QTreeWidgetItem(worlds, {world.name, world.modified.toString("yyyy-MM-dd HH:mm:ss"),
@@ -447,7 +478,9 @@ void InstanceLifecycleDialog::reloadWorlds() {
             ++unavailable;
             row->setDisabled(true);
             for (int column = 0; column < worlds->columnCount(); ++column)
-              row->setToolTip(column, world.error.toHtmlEscaped());
+              row->setToolTip(column, Qt::convertFromPlainText(world.name + '\n' + world.error));
+          } else {
+            row->setToolTip(0, Qt::convertFromPlainText(world.name));
           }
         }
         if (unavailable) {
@@ -573,7 +606,18 @@ void InstanceLifecycleDialog::confirm(const Preview &plan) {
   dialog.resize(620, 470);
   auto *layout = new QVBoxLayout(&dialog);
   const auto target = plan.world().isEmpty() ? plan.instance() : plan.instance() + "/saves/" + plan.world();
-  layout->addWidget(label(tr("来源：%1\n目标：%2\n来源文件总大小：%3").arg(plan.format(), target, humanSize(plan.bytes()))));
+  const auto summary = tr("来源：%1\n目标：%2\n来源文件总大小：%3").arg(plan.format(), target, humanSize(plan.bytes()));
+  const auto margins = layout->contentsMargins();
+  if (dialog.fontMetrics().horizontalAdvance(target) > dialog.width() - margins.left() - margins.right()) {
+    // QLabel 不会在连续长文件名中间换行。保留可核对、可复制的完整目标。
+    auto *text = new QPlainTextEdit(summary);
+    text->setReadOnly(true);
+    text->setWordWrapMode(QTextOption::WrapAtWordBoundaryOrAnywhere);
+    text->setMaximumHeight(7 * text->fontMetrics().lineSpacing());
+    layout->addWidget(text);
+  } else {
+    layout->addWidget(label(summary));
+  }
   if (plan.world().isEmpty()) {
     const auto versions = plan.versions();
     QStringList items{"Minecraft " + versions.value("minecraftVersion").toString()};

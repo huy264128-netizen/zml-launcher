@@ -47,6 +47,8 @@ struct Host {
   std::function<bool()> available;
 };
 
+[[nodiscard]] QString syncSizeText(qint64 bytes);
+
 [[nodiscard]] std::optional<ToolSpec>
 synchronization(const Bound &state, const Host &host,
                 const InstanceServices::Refresh &refresh);

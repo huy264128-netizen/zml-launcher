@@ -18,5 +18,7 @@ struct Output {
 };
 using Select = std::function<Result<Output>(const QString &relative)>;
 // 默认 Output{} 跳过内容。所有条目都检查类型、路径、重名和声明大小。
-Result<void> visit(const QString &path, const Select &select);
+// 需要固定根目录结构时，可取得包含目录在内的条目总数。
+Result<void> visit(const QString &path, const Select &select,
+                   int *entryCount = nullptr);
 } // namespace ResourceZip

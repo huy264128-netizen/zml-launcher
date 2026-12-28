@@ -78,12 +78,13 @@ InstanceManagementPage::InstanceManagementPage(AppContext &context, GameInstalle
     layout->setContentsMargins(LauncherSpacing::page);
     layout->setSpacing(16);
     auto *left = new QWidget(this);
-    left->setMinimumWidth(300);
     left->setMaximumWidth(420);
     left->setObjectName("homeSidebar");
     sidebarLayout = new QVBoxLayout(left);
     sidebarLayout->setContentsMargins(0, 0, 0, 0);
     sidebarLayout->setSpacing(10);
+    // 300 是下限，翻译或字体需要更多空间时仍尊重各按钮的最小宽度。
+    sidebarLayout->addStrut(300);
     navigation = new QWidget(left);
     sidebarLayout->addWidget(navigation, 1);
     auto *leftLayout = new QVBoxLayout(navigation);
@@ -98,6 +99,7 @@ InstanceManagementPage::InstanceManagementPage(AppContext &context, GameInstalle
     directoryLayout->setContentsMargins(0, 0, 0, 0);
     auto *row = new QHBoxLayout;
     row->setContentsMargins(0, 0, 0, 0);
+    row->setSpacing(4);
     directories = new QComboBox(directoryControls);
     directories->setAccessibleName(tr("游戏目录"));
     directories->setObjectName("managementMinecraftDirectory");
@@ -257,7 +259,8 @@ InstanceManagementPage::InstanceManagementPage(AppContext &context, GameInstalle
         if (!busy) fail(tr("无法获取 %1 版本列表。%2").arg(zml::loaderDisplayName(type), error));
     });
     connect(&installer, &GameInstaller::installationProgress, this, [this](const QString &version, qint64 done, qint64 total) {
-        if (busy) status->setText(tr("正在安装 %1：%2 / %3 个文件").arg(version).arg(done).arg(total));
+        if (busy) status->setText(tr("正在安装 %1：%2 / %3 个文件")
+                                      .arg(version, QString::number(done), QString::number(total)));
     });
     connect(&installer, &GameInstaller::installationTaskAdded, this, [this](const QString &, DownloadTaskPtr task) { emit taskAdded(task); });
     setupAutomation();
@@ -362,9 +365,10 @@ void InstanceManagementPage::setupSettings() {
         if (file.isEmpty()) return;
         this->installer.optifineInstaller = file;
         const auto name = QFileInfo(file).fileName();
-        chooseOptiFine->setText(tr("更换 %1…").arg(chooseOptiFine->fontMetrics().elidedText(name, Qt::ElideMiddle, 96)));
+        auto shortName = chooseOptiFine->fontMetrics().elidedText(name, Qt::ElideMiddle, 96);
+        chooseOptiFine->setText(tr("更换 %1…").arg(shortName.replace('&', "&&")));
         chooseOptiFine->setAccessibleDescription(name);
-        chooseOptiFine->setToolTip(file);
+        chooseOptiFine->setToolTip(Qt::convertFromPlainText(QDir::toNativeSeparators(file)));
     });
 
     status = new QLabel(settings);
@@ -526,6 +530,8 @@ void InstanceManagementPage::resetNewInstance() {
     editingSpec = {};
     editingIdentity.reset();
     heading->setText(tr("新建实例"));
+    heading->setToolTip({});
+    heading->setAccessibleName({});
     instanceName->setReadOnly(false); instanceName->clear();
     asVersion->setVisible(true); asVersion->setChecked(false);
     apply->setText(tr("创建并安装"));
@@ -547,7 +553,12 @@ void InstanceManagementPage::editInstance(const QString &name) {
         mods->setTrustedModReleases(instance.directory, instance.mods.trustedReleases());
         for (auto *page : resourcePages) page->setInstance(instance.directory, minecraft->modLibrary());
         resetOptiFineInstaller();
-        heading->setText(tr("管理实例：%1").arg(name));
+        const auto pattern = tr("管理实例：%1");
+        const auto title = pattern.arg(name);
+        const auto metrics = heading->fontMetrics();
+        heading->setText(pattern.arg(metrics.elidedText(name, Qt::ElideMiddle, 24 * metrics.averageCharWidth())));
+        heading->setToolTip(Qt::convertFromPlainText(title));
+        heading->setAccessibleName(title);
         instanceName->setText(name); instanceName->setReadOnly(true);
         asVersion->setChecked(instance.versionAsInstance); asVersion->hide();
         apply->setText(tr("保存并安装"));
@@ -601,7 +612,8 @@ void InstanceManagementPage::refreshLoaders(bool reset) {
 void InstanceManagementPage::updateSettingCards() {
     const bool readOnly = !creating && asVersion->isChecked();
     loaderHint->setText(readOnly ? tr("只读") : tr("最多选一个，原版可不选"));
-    minecraftVersion->setToolTip(minecraftVersion->currentText());
+    minecraftVersion->setToolTip(minecraftVersion->currentText().isEmpty() ? QString{} :
+                                 Qt::convertFromPlainText(minecraftVersion->currentText()));
     for (size_t i = 0; i < loaders.size(); ++i) {
         auto *combo = loaders[i];
         const bool selected = !combo->currentData().toString().isEmpty();
@@ -613,7 +625,7 @@ void InstanceManagementPage::updateSettingCards() {
         else if (count > 0) summary = tr("%1 个可选版本").arg(count);
         else summary = tr("暂无可用版本");
         form->cards[i]->setSummary(summary, selected);
-        combo->setToolTip(selected ? combo->currentText() : QString{});
+        combo->setToolTip(selected ? Qt::convertFromPlainText(combo->currentText()) : QString{});
     }
     optiFineOptions->setVisible(!readOnly && !loaders[3]->currentData().toString().isEmpty());
 }

@@ -76,8 +76,29 @@ class Rules(unittest.TestCase):
     def test_icon_dependencies_are_in_the_snapshot(self):
         qrc = ET.parse(source.ROOT / source.ICONS / "instance_icons.qrc")
         icons = {source.ICONS + entry.text for entry in qrc.iter("file")}
-        self.assertEqual(icons | {"assets/zml.png"},
+        logos = {f"assets/themes/{theme}/logo.png" for theme in source.THEME_IDS}
+        self.assertEqual(icons | {"assets/zml.png"} | logos,
                          {name for name in source.REQUIRED if name.endswith(".png")})
+
+    def test_theme_snapshot(self):
+        folders = source.ROOT / "assets/themes"
+        self.assertEqual({p.name for p in folders.iterdir()}, set(source.THEME_IDS))
+        self.assertEqual(len(source.THEME_IDS), 9)
+        for theme in source.THEME_IDS:
+            package = f"docs/themes/{theme}.zip"
+            self.assertIn(package, source.REQUIRED)
+            with zipfile.ZipFile(source.ROOT / package) as archive:
+                self.assertEqual(sorted(archive.namelist()), ["logo.png", "theme.json", "theme.qss"])
+                for part in archive.namelist():
+                    path = f"assets/themes/{theme}/{part}"
+                    self.assertIn(path, source.REQUIRED)
+                    self.assertEqual(archive.read(part), (source.ROOT / path).read_bytes())
+        for name in source.THEME_EXAMPLES:
+            self.assertTrue(source.approved(name))
+            self.assertTrue((source.ROOT / name).is_file())
+        for name in ("assets/themes/custom/theme.json", "assets/themes/zml.cloud-white/notes.txt",
+                     "docs/themes/other.zip", "docs/themes/examples/other.png"):
+            self.assertFalse(source.approved(name))
 
     def test_local_snapshot_handles_deletions_without_changing_ci(self):
         with patch.dict(os.environ, {"GITHUB_ACTIONS": "true"}), self.assertRaisesRegex(ValueError, "CI"):

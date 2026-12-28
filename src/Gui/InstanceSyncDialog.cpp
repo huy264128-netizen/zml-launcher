@@ -7,15 +7,19 @@
 #include <QClipboard>
 #include <QComboBox>
 #include <QDesktopServices>
+#include <QDir>
 #include <QFutureWatcher>
 #include <QGridLayout>
 #include <QHeaderView>
 #include <QLabel>
 #include <QLineEdit>
+#include <QLocale>
 #include <QMessageBox>
 #include <QProgressBar>
 #include <QPushButton>
+#include <QScrollArea>
 #include <QSignalBlocker>
+#include <QTextDocument>
 #include <QTimer>
 #include <QTreeWidget>
 #include <QVBoxLayout>
@@ -55,11 +59,14 @@ std::optional<VersionSpec> asVersion(const QJsonObject &object) {
     return spec;
 }
 
-QString transferSize(const SyncStats &stats) {
+QString sizeText(qint64 bytes) {
     const QLocale locale;
+    return bytes == 1 ? locale.toString(bytes) + QStringLiteral(" B") : locale.formattedDataSize(bytes);
+}
+
+QString transferSize(const SyncStats &stats) {
     return InstanceSyncDialog::tr("上传 %1 · 下载 %2 · 跳过 %3 个已有数据块")
-        .arg(locale.formattedDataSize(stats.uploadBytes), locale.formattedDataSize(stats.downloadBytes))
-        .arg(stats.reusedBlocks);
+        .arg(sizeText(stats.uploadBytes), sizeText(stats.downloadBytes), QLocale().toString(stats.reusedBlocks));
 }
 
 bool ask(QWidget *parent, const QString &title, const QString &message) {
@@ -81,9 +88,18 @@ InstanceSyncDialog::InstanceSyncDialog(StorageManager &manager, SyncTarget targe
     resize(790, 550);
     auto *layout = new QVBoxLayout(this);
     layout->setContentsMargins(LauncherSpacing::dialog);
-    layout->setSpacing(10);
+    layout->setSpacing(8);
     controls = new QWidget(this);
-    auto *grid = new QGridLayout(controls);
+    // 矮窗口中仅让账号和范围设置滚动，始终保留预览入口、差异和确认操作。
+    auto *settings = new QVBoxLayout(controls);
+    settings->setContentsMargins(0, 0, 0, 0);
+    settings->setSpacing(8);
+    auto *scroll = new QScrollArea(controls);
+    scroll->setFrameShape(QFrame::NoFrame);
+    scroll->setWidgetResizable(true);
+    scroll->setSizeAdjustPolicy(QAbstractScrollArea::AdjustToContents);
+    auto *options = new QWidget(scroll);
+    auto *grid = new QGridLayout(options);
     grid->setContentsMargins(0, 0, 0, 0);
     grid->setHorizontalSpacing(10);
     grid->setVerticalSpacing(8);
@@ -94,46 +110,52 @@ InstanceSyncDialog::InstanceSyncDialog(StorageManager &manager, SyncTarget targe
         result->setAutoDefault(false);
         return result;
     };
-    accounts = new QComboBox(controls);
+    accounts = new QComboBox(options);
     accounts->setAccessibleName(tr("存储账号"));
     accounts->setObjectName("syncAccount");
     accounts->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
-    grid->addWidget(new QLabel(tr("存储账号"), controls), 0, 0);
+    accounts->setLabelDrawingMode(QComboBox::LabelDrawingMode::UseDelegate);
+    grid->addWidget(new QLabel(tr("存储账号"), options), 0, 0);
     grid->addWidget(accounts, 0, 1, 1, 3);
-    destination = label(controls);
+    destination = label(options);
     destination->setObjectName("syncDestination");
+    destination->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
     grid->addWidget(destination, 1, 1, 1, 3);
-    channel = new QLineEdit(controls);
+    channel = new QLineEdit(options);
     channel->setAccessibleName(tr("同步编号"));
     channel->setObjectName("syncChannel");
     channel->setMaxLength(38);
     channel->setPlaceholderText(tr("新建编号，或粘贴另一台设备的同步编号"));
-    auto *generate = button(controls, tr("生成编号"), "newSyncChannel");
-    auto *copy = button(controls, tr("复制编号"), "copySyncChannel");
-    grid->addWidget(new QLabel(tr("同步编号"), controls), 2, 0);
+    auto *generate = button(options, tr("生成编号"), "newSyncChannel");
+    auto *copy = button(options, tr("复制编号"), "copySyncChannel");
+    grid->addWidget(new QLabel(tr("同步编号"), options), 2, 0);
     grid->addWidget(channel, 2, 1);
     grid->addWidget(generate, 2, 2);
     grid->addWidget(copy, 2, 3);
 
     auto *scope = new QHBoxLayout;
-    worlds = new QCheckBox(tr("存档（含已禁用）"), controls);
+    scope->setSpacing(8);
+    worlds = new QCheckBox(tr("存档（含已禁用）"), options);
     worlds->setObjectName("syncWorlds");
-    mods = new QCheckBox(tr("模组（含已禁用）"), controls);
+    mods = new QCheckBox(tr("模组（含已禁用）"), options);
     mods->setObjectName("syncMods");
-    manifest = new QCheckBox(tr("游戏版本和加载器"), controls);
+    manifest = new QCheckBox(tr("游戏版本和加载器"), options);
     manifest->setObjectName("syncManifest");
     for (auto *box : {worlds, mods, manifest}) scope->addWidget(box);
     scope->addStretch();
-    save = button(controls, tr("保存绑定"), "saveSyncBinding");
-    unbind = button(controls, tr("解除绑定…"), "unbindSync");
-    grid->addWidget(new QLabel(tr("同步内容"), controls), 3, 0);
-    grid->addLayout(scope, 3, 1);
-    grid->addWidget(unbind, 3, 2);
-    grid->addWidget(save, 3, 3);
-    grid->addWidget(label(controls, tr("跨设备同步需使用相同的存储位置和同步编号。存档可能含玩家资料和数据包。"
-                                      "同步不含账号、JVM 参数、日志或启动器凭据。")), 4, 0, 1, 4);
+    save = button(options, tr("保存绑定"), "saveSyncBinding");
+    unbind = button(options, tr("解除绑定…"), "unbindSync");
+    grid->addWidget(new QLabel(tr("同步内容"), options), 3, 0);
+    grid->addLayout(scope, 3, 1, 1, 3);
+    grid->addWidget(label(options, tr("跨设备同步需使用相同的存储位置和同步编号。存档可能含玩家资料和数据包。"
+                                      "同步不含账号、JVM 参数、日志或启动器凭据。")), 4, 0, 1, 2);
+    grid->addWidget(unbind, 4, 2);
+    grid->addWidget(save, 4, 3);
+    scroll->setWidget(options);
+    settings->addWidget(scroll);
 
     auto *actions = new QHBoxLayout;
+    actions->setSpacing(6);
     direction = new QComboBox(controls);
     direction->setAccessibleName(tr("同步方式"));
     direction->setObjectName("syncDirection");
@@ -143,13 +165,15 @@ InstanceSyncDialog::InstanceSyncDialog(StorageManager &manager, SyncTarget targe
     revision = new QComboBox(controls);
     revision->setAccessibleName(tr("云端版本"));
     revision->setObjectName("syncRevision");
+    revision->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+    revision->setLabelDrawingMode(QComboBox::LabelDrawingMode::UseDelegate);
     revision->addItem(tr("云端当前版本"), QString{});
     inspect = button(controls, tr("比较并预览"), "previewInstanceSync");
+    actions->addWidget(new QLabel(tr("同步方式"), controls));
     actions->addWidget(direction);
     actions->addWidget(revision, 1);
-    grid->addWidget(new QLabel(tr("同步方式"), controls), 5, 0);
-    grid->addLayout(actions, 5, 1, 1, 2);
-    grid->addWidget(inspect, 5, 3);
+    actions->addWidget(inspect);
+    settings->addLayout(actions);
     layout->addWidget(controls);
 
     tree = new QTreeWidget(this);
@@ -161,9 +185,11 @@ InstanceSyncDialog::InstanceSyncDialog(StorageManager &manager, SyncTarget targe
     tree->setTextElideMode(Qt::ElideMiddle);
     tree->header()->setStretchLastSection(false);
     tree->header()->setSectionResizeMode(0, QHeaderView::Stretch);
-    tree->setColumnWidth(1, 155);
-    tree->setColumnWidth(2, 165);
-    tree->setColumnWidth(3, 165);
+    // 为表头、内边距和两行差异留出空间。
+    tree->setMinimumHeight(tree->header()->sizeHint().height() + qMax(100, 5 * tree->fontMetrics().height()));
+    tree->setColumnWidth(1, 220);
+    tree->setColumnWidth(2, 145);
+    tree->setColumnWidth(3, 145);
     layout->addWidget(tree, 1);
     summary = label(this);
     summary->setObjectName("syncSummary");
@@ -218,7 +244,7 @@ InstanceSyncDialog::InstanceSyncDialog(StorageManager &manager, SyncTarget targe
     });
     connect(openFolder, &QPushButton::clicked, this, [this] {
         if (!preserved.isEmpty() && !QDesktopServices::openUrl(QUrl::fromLocalFile(preserved)))
-            status->setText(tr("无法打开目录，请手动查看 %1").arg(preserved));
+            status->setText(tr("无法打开目录，请手动查看 %1").arg(QDir::toNativeSeparators(preserved)));
     });
     connect(timer, &QTimer::timeout, this, &InstanceSyncDialog::updateProgress);
     connect(accounts, &QComboBox::currentIndexChanged, this, [this] { invalidate(true); });
@@ -262,6 +288,7 @@ void InstanceSyncDialog::reloadAccounts() {
             account.provider == Provider::Dropbox ? QStringLiteral("Dropbox") : QStringLiteral("S3");
         accounts->addItem(account.name + " · " + provider, account.uuid);
         const auto row = accounts->count() - 1;
+        accounts->setItemData(row, Qt::convertFromPlainText(accounts->itemText(row)), Qt::ToolTipRole);
         accounts->setItemData(row, account.provider, Qt::UserRole + 1);
         const auto path = account.provider == Provider::Local ? account.rootDirectory : account.endpoint;
         accounts->setItemData(row, path, Qt::UserRole + 2);
@@ -311,10 +338,16 @@ void InstanceSyncDialog::updateControls() {
     const bool idle = mode == Mode::Idle;
     const bool ready = manager.state() == StorageManager::State::Ready && !selectionNow.accountId.isNull();
     const bool same = bound && *bound == selectionNow;
-    const auto path = accounts->currentData(Qt::UserRole + 2).toString();
+    accounts->setToolTip(accounts->currentData(Qt::ToolTipRole).toString());
+    const auto revisionId = revision->currentData().toString();
+    revision->setToolTip(revisionId.isEmpty() ? revision->currentText() : revisionId);
+    auto path = accounts->currentData(Qt::UserRole + 2).toString();
+    if (accounts->currentData(Qt::UserRole + 1) == Provider::Local)
+        path = QDir::toNativeSeparators(path);
     destination->setVisible(!path.isEmpty());
     destination->setText(destination->fontMetrics().elidedText(path, Qt::ElideMiddle, 590));
-    destination->setToolTip(path);
+    destination->setToolTip(path.isEmpty() ? QString{} : Qt::convertFromPlainText(path));
+    destination->setAccessibleDescription(path);
     controls->setEnabled(idle);
     save->setEnabled(ready && !selectionNow.channel.isNull() && (selectionNow.mods || selectionNow.manifest || selectionNow.worlds));
     unbind->setEnabled(bool(bound));
@@ -439,9 +472,10 @@ void InstanceSyncDialog::showPlan() {
     revision->clear();
     revision->addItem(plan.heads().size() > 1 ? tr("请选择要同步的云端版本") : tr("云端当前版本"), QString{});
     const auto heads = plan.heads();
-    int historical = 0;
+    const QLocale locale;
+    qsizetype historical = 0;
     for (const auto &id : plan.revisions()) {
-        const auto prefix = heads.contains(id) ? tr("最新版本") : tr("历史副本 %1").arg(++historical);
+        const auto prefix = heads.contains(id) ? tr("最新版本") : tr("历史副本 %1").arg(locale.toString(++historical));
         revision->addItem(prefix + " · " + id.left(12), id);
         revision->setItemData(revision->count() - 1, id, Qt::ToolTipRole);
         revision->setItemData(revision->count() - 1, !heads.contains(id) || heads.size() > 2, Qt::UserRole + 1);
@@ -458,11 +492,12 @@ void InstanceSyncDialog::showPlan() {
                             item.action == PreserveBoth ? tr("下载为本机副本") :
                             version ? tr("下载版本信息") : item.localFiles ? tr("备份后更新本机") : tr("下载到本机");
         const auto local = version ? describe(plan.localVersion()) :
-            (item.localDisabled ? tr("已禁用 · %1 个文件") : tr("%1 个文件")).arg(item.localFiles);
+            (item.localDisabled ? tr("已禁用 · %1 个文件") : tr("%1 个文件")).arg(locale.toString(item.localFiles));
         const auto remote = version ? describe(plan.remoteVersion()) :
-            (item.remoteDisabled ? tr("已禁用 · %1 个文件") : tr("%1 个文件")).arg(item.remoteFiles);
+            (item.remoteDisabled ? tr("已禁用 · %1 个文件") : tr("%1 个文件")).arg(locale.toString(item.remoteFiles));
         auto *row = new QTreeWidgetItem(tree, {title, (item.conflict ? tr("冲突 · ") : QString{}) + action, local, remote});
-        for (int column = 0; column < 4; ++column) row->setToolTip(column, row->text(column));
+        for (int column = 0; column < 4; ++column)
+            row->setToolTip(column, Qt::convertFromPlainText(row->text(column)));
         conflict |= item.conflict;
         for (const auto &file : item.differences) {
             const auto diff = file.localHash.isEmpty() ? tr("仅云端") :
@@ -470,7 +505,8 @@ void InstanceSyncDialog::showPlan() {
                               file.localHash != file.remoteHash ? tr("内容不同") :
                               file.sharingChanged ? tr("共享方式已更改") : tr("内容相同");
             auto *entry = new QTreeWidgetItem(row, {file.path, diff, file.localHash.left(12), file.remoteHash.left(12)});
-            entry->setToolTip(0, file.path);
+            entry->setToolTip(0, Qt::convertFromPlainText(file.path));
+            entry->setToolTip(1, diff);
             entry->setToolTip(2, file.localHash);
             entry->setToolTip(3, file.remoteHash);
         }
@@ -537,12 +573,12 @@ void InstanceSyncDialog::updateProgress() {
     } else if (progress->cancelled) {
         status->setText(tr("正在取消同步…"));
     } else if (progress->phase == SyncProgress::Scanning) {
-        status->setText(tr("正在比较本机和云端文件，已检查 %1 个…").arg(progress->files.load()));
+        status->setText(tr("正在比较本机和云端文件，已检查 %1 个…").arg(QLocale().toString(progress->files.load())));
         bar->setRange(0, 0);
     } else {
         const auto done = progress->bytes.load();
         const auto total = progress->total.load();
-        status->setText(tr("正在校验和传输 · %1 / %2").arg(QLocale().formattedDataSize(done), QLocale().formattedDataSize(total)));
+        status->setText(tr("正在校验和传输 · %1 / %2").arg(sizeText(done), sizeText(total)));
         if (total > 0) {
             bar->setRange(0, 1000);
             bar->setValue(int(qMin<qint64>(1000, done * 1000 / total)));

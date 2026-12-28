@@ -1,0 +1,149 @@
+/* ZML  |  极简云白  /  Cloud White  |  1.1.0
+   冷灰细边配蓝色下划线，适合整理实例、筛选模组和查看密集列表。
+   Fine cool-gray edges, blue underlines and crisp controls for managing instances and mod lists.
+   颜色由 theme.json 的 colors 提供。 / See theme.json for all colors.
+*/
+
+QWidget#launcherBar {
+    border-bottom-color: theme(lineStrong);
+}
+QFrame#settingsPanel, QFrame#downloadListCard, QTabWidget::pane {
+    border-radius: 8px;
+}
+QFrame#resourceProjectCard, QFrame#downloadTaskCard {
+    border-radius: 6px;
+}
+QFrame#gettingStartedStep {
+    border-left-color: theme(accentText); border-radius: 6px;
+}
+QGroupBox {
+    border-radius: 6px;
+}
+QLabel#guideProgress, QLabel#firstSetupWelcome, QLabel#downloadTaskStatus {
+    border-radius: 5px;
+}
+QLabel#currentSkin, QLabel#localSkin {
+    border-radius: 7px;
+}
+QLabel#importPackNameError, QLabel#instanceTreeError, QLabel#downloadTaskError,
+QLabel#assistantLoadError {
+    border-radius: 3px;
+}
+QTabBar::tab {
+    border-radius: 3px;
+}
+QTabBar::tab:selected {
+    border-bottom-color: theme(accent);
+}
+QTabBar::tab:selected:hover {
+    border-bottom-color: theme(accent);
+}
+QTabBar QToolButton, QWidget#launcherBar > QToolButton {
+    border-radius: 5px;
+}
+QPushButton, QFrame#composer QPushButton {
+    border-radius: 6px;
+}
+QFrame#approvalCard QPushButton, QFrame#questionCard QPushButton, QPushButton#launchGame,
+QFrame#composer QPushButton#send {
+    border-radius: 7px;
+}
+QToolButton {
+    border-radius: 5px;
+}
+QToolButton#chatJumpToLatest {
+    border-radius: 7px;
+}
+QLineEdit, QComboBox, QSpinBox, QDoubleSpinBox, QDateTimeEdit, QDateEdit, QTimeEdit,
+QTextEdit, QPlainTextEdit, QTextBrowser {
+    border-radius: 5px;
+}
+QComboBox::drop-down:hover {
+    border-radius: 4px;
+}
+QComboBox QAbstractItemView::item {
+    border-radius: 4px;
+}
+QCheckBox:enabled:focus, QRadioButton:enabled:focus {
+    border-radius: 4px;
+}
+QCheckBox::indicator, QAbstractItemView::indicator {
+    border-radius: 3px;
+}
+QTreeView, QListView, QTableView {
+    border-radius: 7px;
+}
+QListView::item {
+    border-radius: 4px;
+}
+QListWidget#resourceProjects::item, QListWidget#resourceVersions::item {
+    border-radius: 6px;
+}
+QHeaderView::section {
+    border-bottom-color: theme(accentText);
+}
+QListView#settingsNavigation {
+    border-radius: 8px;
+}
+QListView#settingsNavigation::item {
+    border-radius: 5px;
+}
+QProgressBar {
+    border-radius: 4px;
+}
+QProgressBar::chunk {
+    border-radius: 3px;
+}
+QProgressBar[textVisible="false"] {
+    border-radius: 2px;
+}
+QProgressBar[textVisible="false"]::chunk {
+    border-radius: 2px;
+}
+QSlider::handle {
+    border-radius: 5px;
+}
+QMenu::item {
+    border-radius: 4px;
+}
+QScrollBar::handle {
+    border-radius: 2px;
+}
+QFrame#chatAssistantMessage {
+    border-top-left-radius: 3px; border-top-right-radius: 9px; border-bottom-right-radius: 9px; border-bottom-left-radius: 9px;
+}
+QFrame#chatUserMessage {
+    border-right-color: theme(accentText); border-top-left-radius: 9px; border-top-right-radius: 3px; border-bottom-right-radius: 9px; border-bottom-left-radius: 9px;
+}
+QFrame#chatNoticeMessage, QFrame#toolHistory {
+    border-radius: 6px;
+}
+QFrame#questionCard, QFrame#approvalCard {
+    border-left-color: theme(accentText); border-radius: 8px;
+}
+QFrame#composer {
+    border-radius: 9px;
+}
+QFrame#approvalCard {
+    border-top-color: theme(accentText);
+}
+QLabel#approvalStats {
+    border-radius: 4px;
+}
+QLabel#approvalHint {
+    border-radius: 2px;
+}
+QLabel#toolCallState {
+    border-radius: 5px;
+}
+QFrame#composer QPlainTextEdit:focus {
+    border-radius: 4px;
+}
+QFrame#approvalCard QPlainTextEdit, QFrame#questionCard QPlainTextEdit {
+    border-radius: 5px;
+}
+QTabBar::tab:selected, QTabBar::tab:selected:hover {
+    background: theme(surface); color: theme(accentText); border-bottom-color: theme(accent);
+}
+QFrame#chatUserMessage { border-right: 3px solid theme(accent); }
+QWidget#launcherBar { background: theme(surface); }

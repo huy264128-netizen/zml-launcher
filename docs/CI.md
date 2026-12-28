@@ -8,14 +8,14 @@
 
 ## 安装
 
-以下文件名用 `0.1.0` 举例。以实际下载的版本为准。Linux 发行包使用各自发行版的系统库。请按系统与版本选择 x86_64 包，Linux ZIP 仅面向 Ubuntu 26.04 LTS。
+以下文件名用 `0.3.0` 举例。以实际下载的版本为准。Linux 发行包使用各自发行版的系统库。请按系统与版本选择 x86_64 包，Linux ZIP 仅面向 Ubuntu 26.04 LTS。
 
 | 文件 | 用途 |
 | --- | --- |
-| `zml_0.1.0_amd64.deb` | 在下载目录执行 `sudo apt install ./zml_0.1.0_amd64.deb`，通过桌面菜单或 `zml` 启动。升级时用 apt 安装新版 deb。 |
-| `zml-0.1.0-1-x86_64.pkg.tar.zst` | Arch Linux 更新系统后执行 `sudo pacman -U ./zml-0.1.0-1-x86_64.pkg.tar.zst`。 |
-| `zml-0.1.0-1.fc44.x86_64.rpm` | Fedora 44 执行 `sudo dnf install ./zml-0.1.0-1.fc44.x86_64.rpm`。 |
-| `zml-0.1.0-1.el10.x86_64.rpm` | Rocky Linux 10 启用 CRB 和 EPEL 10 后执行 `sudo dnf install ./zml-0.1.0-1.el10.x86_64.rpm`。 |
+| `zml_0.3.0_amd64.deb` | 在下载目录执行 `sudo apt install ./zml_0.3.0_amd64.deb`，通过桌面菜单或 `zml` 启动。升级时用 apt 安装新版 deb。 |
+| `zml-0.3.0-1-x86_64.pkg.tar.zst` | Arch Linux 更新系统后执行 `sudo pacman -U ./zml-0.3.0-1-x86_64.pkg.tar.zst`。 |
+| `zml-0.3.0-1.fc44.x86_64.rpm` | Fedora 44 执行 `sudo dnf install ./zml-0.3.0-1.fc44.x86_64.rpm`。 |
+| `zml-0.3.0-1.el10.x86_64.rpm` | Rocky Linux 10 启用 CRB 和 EPEL 10 后执行 `sudo dnf install ./zml-0.3.0-1.el10.x86_64.rpm`。 |
 | `zml-linux-x64.zip` | 解压到自己拥有且其他用户不可写的目录，按 `INSTALL.txt` 安装动态库，执行 `./zml-linux-x64/zml`。 |
 | `zml-windows-x64.zip` | 解压整个目录后运行 `zml-windows-x64\zml.exe`。Qt、QtKeychain、LibArchive 和 MinGW 运行库静态链接。 |
 | `LICENSE` | GPLv3 文本。两个二进制 ZIP 包含第三方许可及 `SOURCE.txt`，不内嵌源码、静态依赖源码包或 JNI 头。 |
@@ -38,7 +38,7 @@ Ubuntu 需要启用 Universe。安装包声明了 Qt 图形插件、OpenSSL、CA
 1. 先在默认分支完成一次 ZML CI，检查各目标的运行日志、源码和许可文件。确认应用注册、AppID、登录行为与发行内容均符合预期。AppID 的人工确认由维护者负责，CI 不使用真实账号。
 2. 在原仓库为 `v*` 标签设置[生效的规则集](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-rulesets/available-rules-for-rulesets)，限制创建、更新和删除。仅允许仓库所有者创建发行标签。保护默认分支及工作流文件，并在 [release 环境](https://docs.github.com/en/actions/how-tos/deploy/configure-and-manage-deployments/manage-environments)中限制可用标签，条件允许时启用人工审批。
 3. 确认后再设置仓库级 Actions 变量 `ZML_RELEASE_ENABLED=true`。不要在普通 CI 中配置发布令牌。若要暂停后续发行，删除此变量或改为 `false`。
-4. 由 `huy264128-netizen` 在原仓库创建并推送一个新的受保护标签。可以从 `v0.1.0` 开始，每次迭代增加末位，如 `v0.1.1`、`v0.1.2`。三段十进制数各最多 9 位，无多余前导零。`v0.0.0` 保留给开发构建。版本按数字比较，必须高于已公开的所有正式数字版本。
+4. 由 `huy264128-netizen` 在原仓库创建并推送一个新的受保护标签。例如，从 `v0.2.0` 升级到 `v0.3.0`，后续修订可以使用 `v0.3.1`。三段十进制数各最多 9 位，无多余前导零。`v0.0.0` 保留给开发构建。版本按数字比较，必须高于已公开的所有正式数字版本。
 
 标签可直接指向提交，也可使用一层附注标签。提交必须已在默认分支历史中。工作流同时检查触发人和重跑人。移动、删除标签、普通提交、手动运行 CI、未受保护标签和 fork 都没有正式发布入口。GitHub 的非预发布通道用于兼容现有更新器，`0.x` 仍可快速迭代。
 

@@ -1,0 +1,157 @@
+/* ZML  |  北极霜夜  /  Arctic Frost  |  1.1.0
+   石板蓝层叠面板、冰青色圆角控件和柔和高光，适合长时间浏览实例、管理资源和查看下载任务。
+   Slate blue layers, rounded ice-cyan controls and soft highlights for browsing large libraries and managing downloads.
+   颜色由 theme.json 的 colors 提供。 / See theme.json for all colors.
+*/
+
+QLabel#currentSkin, QLabel#localSkin {
+    border-radius: 15px;
+}
+QWidget#launcherBar {
+    border-bottom-color: theme(lineStrong);
+}
+QFrame#settingsPanel, QFrame#downloadListCard, QTabWidget::pane {
+    border-radius: 18px;
+}
+QFrame#resourceProjectCard, QFrame#downloadTaskCard {
+    border-radius: 14px;
+}
+QFrame#gettingStartedStep {
+    border-radius: 14px;
+}
+QLabel#guideProgress {
+    border-radius: 15px;
+}
+QLabel#firstSetupWelcome {
+    border-radius: 14px;
+}
+QFrame#downloadTaskCard QLabel#downloadTaskStatus, QLabel#downloadTaskStatus {
+    border-radius: 11px;
+}
+QGroupBox {
+    border-radius: 15px;
+}
+QTabBar::tab {
+    border-radius: 17px;
+}
+QListView#settingsNavigation {
+    border-radius: 18px;
+}
+QListView#settingsNavigation::item {
+    border-radius: 16px;
+}
+QPushButton, QFrame#composer QPushButton {
+    border-radius: 18px;
+}
+QPushButton#launchGame {
+    border-radius: 23px;
+}
+QFrame#composer QPushButton#send {
+    border-radius: 17px;
+}
+QFrame#questionCard QPushButton, QFrame#approvalCard QPushButton {
+    border-radius: 18px;
+}
+QPushButton:flat {
+    border-radius: 18px;
+}
+QToolButton {
+    border-radius: 14px;
+}
+QToolButton#chatJumpToLatest {
+    border-radius: 16px;
+}
+QWidget#launcherBar > QToolButton {
+    border-radius: 14px;
+}
+QLineEdit, QComboBox, QSpinBox, QDoubleSpinBox, QDateTimeEdit, QDateEdit, QTimeEdit,
+QPlainTextEdit, QTextEdit, QTextBrowser {
+    border-radius: 12px;
+}
+QTabBar QToolButton {
+    border-radius: 9px;
+}
+QComboBox::down-arrow, QAbstractSpinBox::up-arrow, QAbstractSpinBox::down-arrow,
+QPushButton::menu-indicator, QToolButton#approvalCategories::menu-indicator,
+QHeaderView::up-arrow, QHeaderView::down-arrow, QMenu::right-arrow,
+QTabBar QToolButton::left-arrow, QTabBar QToolButton::right-arrow {
+    border-radius: 3px;
+}
+QMenu::indicator:checked {
+    border-radius: 4px;
+}
+QCheckBox::indicator, QAbstractItemView::indicator {
+    border-radius: 6px;
+}
+QTreeView, QListView, QTableView {
+    border-radius: 13px;
+}
+QListView::item, QListWidget#resourceProjects::item, QListWidget#resourceVersions::item {
+    border-radius: 9px;
+}
+QComboBox QAbstractItemView {
+    border-radius: 9px;
+}
+QComboBox QAbstractItemView::item {
+    border-radius: 9px;
+}
+QHeaderView::section {
+    border-bottom-color: theme(accentText);
+}
+QProgressBar {
+    border-radius: 9px;
+}
+QProgressBar::chunk {
+    border-radius: 8px;
+}
+QProgressBar[textVisible="false"] {
+    border-radius: 3px;
+}
+QProgressBar[textVisible="false"]::chunk {
+    border-radius: 3px;
+}
+QSlider::handle {
+    border-radius: 8px;
+}
+QMenu::item, QMenuBar::item {
+    border-radius: 9px;
+}
+QScrollBar::handle {
+    border-radius: 4px;
+}
+QFrame#chatUserMessage {
+    border-top-left-radius: 17px; border-top-right-radius: 17px; border-bottom-right-radius: 4px; border-bottom-left-radius: 17px;
+}
+QFrame#chatAssistantMessage {
+    border-top-left-radius: 17px; border-top-right-radius: 17px; border-bottom-right-radius: 17px; border-bottom-left-radius: 4px;
+}
+QFrame#toolHistory {
+    border-radius: 14px;
+}
+QFrame#chatNoticeMessage {
+    border-radius: 14px;
+}
+QFrame#approvalCard, QFrame#questionCard {
+    border-radius: 16px;
+}
+QFrame#composer {
+    border-radius: 21px;
+}
+QFrame#composer QPlainTextEdit:focus {
+    border-radius: 12px;
+}
+QFrame#approvalCard QPlainTextEdit, QFrame#questionCard QPlainTextEdit {
+    border-radius: 12px;
+}
+QLabel#toolCallState {
+    border-radius: 12px;
+}
+QLabel#toolCallState[tone="active"], QLabel#approvalStats {
+    border-radius: 12px;
+}
+QWidget#launcherBar {
+    background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 theme(surface), stop:1 theme(chatUser));
+}
+QTabBar::tab:selected { background: theme(selection); color: theme(selectionText); }
+QFrame#gettingStartedStep { border-color: theme(lineStrong); }
+QFrame#chatUserMessage { border-color: theme(focus); }

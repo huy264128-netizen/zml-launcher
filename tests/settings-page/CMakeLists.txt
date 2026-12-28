@@ -9,6 +9,7 @@ find_package(Qt6 6.9 REQUIRED COMPONENTS Widgets Test)
 enable_testing()
 
 add_executable(settings_page_test SettingsPageTest.cpp
+    ../../src/Gui/LauncherStyle.cpp
     ../../include/Gui/SettingsPage.hpp ../../src/Gui/SettingsPage.cpp
     ../../include/Gui/TopBar.hpp ../../src/Gui/TopBar.cpp
     ../../src/Gui/TabManager.cpp ../../src/Gui/MainWindow.cpp)

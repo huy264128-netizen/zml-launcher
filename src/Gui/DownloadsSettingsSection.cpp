@@ -1,12 +1,11 @@
 #include "Gui/DownloadsSettingsSection.hpp"
 #include "Download/DownloadManager.hpp"
-#include <QApplication>
+#include "LauncherIcon_p.hpp"
 #include <QBoxLayout>
 #include <QLabel>
 #include <QPushButton>
 #include <QSignalBlocker>
 #include <QSpinBox>
-#include <QStyle>
 #include <utility>
 
 namespace {
@@ -27,7 +26,7 @@ SettingsPage::Page DownloadsSettingsSection::page(DownloadManager &downloads,
                                                   WriteAccess mayWrite,
                                                   Bind bind) {
   return {"downloads", tr("下载与网络"),
-          QApplication::style()->standardIcon(QStyle::SP_DriveNetIcon), 40,
+          LauncherIcon::make(LauncherIcon::Downloads), 40,
           [manager = QPointer<DownloadManager>(&downloads),
            mayWrite = std::move(mayWrite),
            bind = std::move(bind)](QWidget *parent) {

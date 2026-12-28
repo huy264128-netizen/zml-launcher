@@ -25,6 +25,7 @@
 #include <QSortFilterProxyModel>
 #include <QTabWidget>
 #include <QTableView>
+#include <QTextDocument>
 #include <QVBoxLayout>
 #include <QtConcurrentRun>
 
@@ -97,6 +98,12 @@ private:
   QList<pm::Change> files;
 };
 
+QString sizeText(qint64 bytes) {
+  const QLocale locale;
+  return bytes < 1024 ? locale.toString(bytes) + QStringLiteral(" B")
+                      : locale.formattedDataSize(bytes);
+}
+
 QString overview(const pm::Preview &view) {
   QStringList lines;
   for (const auto &error : view.blockers)
@@ -143,10 +150,10 @@ QString overview(const pm::Preview &view) {
                .arg(omitted)
         << QObject::tr("标为「移除」或「跳过」的文件不会放入新实例。原实例的文件和当前启动选择不变。")
         << QObject::tr("复制本地数据 %1，包含 %2 个存档文件。")
-               .arg(QLocale().formattedDataSize(view.copyBytes))
+               .arg(sizeText(view.copyBytes))
                .arg(view.saveFiles)
         << QObject::tr("整合包最多需要下载 %1。缺少的游戏版本和加载器将另行安装。")
-               .arg(QLocale().formattedDataSize(view.downloadBytes))
+               .arg(sizeText(view.downloadBytes))
         << QObject::tr("迁移前会自动保存原实例的配置修订版。它不包含存档，请另行备份。")
         << QString{} << QObject::tr("兼容性与注意事项");
   for (const auto &warning : view.warnings)
@@ -164,6 +171,17 @@ bool confirm(QWidget *parent, const QString &title, const QString &text,
   box.button(QMessageBox::Cancel)->setText(QObject::tr("取消"));
   box.setDefaultButton(QMessageBox::Cancel);
   box.setEscapeButton(QMessageBox::Cancel);
+  // Qt 的纯文本确认框可能裁掉没有空格的长文件名。按实际正文宽度补足折行高度。
+  QTimer::singleShot(0, &box, [&box] {
+    for (auto *label : box.findChildren<QLabel *>()) {
+      if (label->text() != box.text() || label->minimumSizeHint().width() <= label->width())
+        continue;
+      const int width = label->contentsRect().width();
+      const auto wrapped = label->fontMetrics().boundingRect(
+          QRect(0, 0, width, 0), Qt::TextWrapAnywhere, label->text());
+      label->setMinimumHeight(qMax(label->heightForWidth(width), wrapped.height()));
+    }
+  });
   box.exec();
   return box.clickedButton() == accept;
 }
@@ -172,7 +190,7 @@ QLabel *plain(const QString &text) {
   auto *label = new QLabel(text);
   label->setTextFormat(Qt::PlainText);
   label->setWordWrap(true);
-  label->setTextInteractionFlags(Qt::TextSelectableByMouse);
+  label->setTextInteractionFlags(Qt::TextSelectableByMouse | Qt::TextSelectableByKeyboard);
   return label;
 }
 } // namespace
@@ -194,12 +212,17 @@ PackMigrationDialog::PackMigrationDialog(DownloadManager &downloads,
   resize(860, 590);
   auto *layout = new QVBoxLayout(this);
   layout->setSpacing(10);
-  auto *heading =
-      plain(tr("从「%1」创建新实例").arg(request.instance.dirName()));
+  auto *heading = plain({});
   auto font = heading->font();
   font.setBold(true);
   font.setPointSize(font.pointSize() + 2);
   heading->setFont(font);
+  const auto metrics = heading->fontMetrics();
+  const auto original = request.instance.dirName();
+  const auto shortened = metrics.elidedText(original, Qt::ElideMiddle, 48 * metrics.averageCharWidth());
+  heading->setText(tr("从「%1」创建新实例").arg(shortened));
+  heading->setToolTip(Qt::convertFromPlainText(original));
+  heading->setAccessibleName(tr("从「%1」创建新实例").arg(original));
   layout->addWidget(heading);
   layout->addWidget(
       plain(tr("新实例只会启用新版整合包中的模组。请先退出游戏并备份存档。")));
@@ -323,6 +346,9 @@ PackMigrationDialog::PackMigrationDialog(DownloadManager &downloads,
   });
   connect(archive, &QLineEdit::textChanged, this,
           &PackMigrationDialog::invalidate);
+  connect(archive, &QLineEdit::textChanged, archive, [this](const QString &path) {
+    archive->setToolTip(Qt::convertFromPlainText(path));
+  });
   connect(name, &QLineEdit::textChanged, this,
           &PackMigrationDialog::invalidate);
   connect(saves, &QCheckBox::toggled, this, &PackMigrationDialog::invalidate);
@@ -549,8 +575,8 @@ void PackMigrationDialog::apply() {
             plan.reset();
             outcome = result;
             published = result.instance.dirName();
-            completion =
-                tr("已创建「%1」。原实例已保留。要启动新实例，请在首页双击选择它。").arg(published);
+            const auto created = tr("已创建「%1」。原实例已保留。要启动新实例，请在首页双击选择它。");
+            completion = created.arg(published);
             tabs->setCurrentIndex(0);
             QStringList lines{
                 completion,
@@ -560,11 +586,13 @@ void PackMigrationDialog::apply() {
             if (result.javaMajor > 0)
               lines << tr("需要 Java %1 或更高版本。")
                            .arg(result.javaMajor);
-            lines << tr("原实例配置修订版 · %1").arg(result.configurationVersion)
+            lines << tr("原实例配置修订版 · %1").arg(QDir::toNativeSeparators(result.configurationVersion))
                   << tr("只能在关闭此窗口前撤销迁移。");
             lines << result.warnings;
             summary->setPlainText(lines.join('\n'));
-            status->setText(completion);
+            const auto shortName = status->fontMetrics().elidedText(
+                published, Qt::ElideMiddle, status->width() / 2);
+            status->setText(created.arg(shortName));
             updateActions();
           });
   job->start(plan);
@@ -591,7 +619,7 @@ void PackMigrationDialog::revert() {
           completion = tr("已撤销迁移，原实例保留。");
           tabs->setCurrentIndex(0);
           summary->setPlainText(completion + '\n' +
-                                tr("新实例的文件已移至 %1").arg(*result));
+                                tr("新实例的文件已移至 %1").arg(QDir::toNativeSeparators(*result)));
           status->setText(completion);
         } else {
           const auto error = cancel->load() ? tr("已取消撤销，两个实例均保留。")

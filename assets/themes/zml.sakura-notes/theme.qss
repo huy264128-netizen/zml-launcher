@@ -1,0 +1,117 @@
+/* ZML  |  樱花手帖  /  Sakura Notes  |  1.1.0
+   浅藤紫纸面、樱粉标签与分色对话卡，适合浏览资源、阅读消息和使用助理。
+   Soft wisteria pages, cherry-blossom tabs and rose message cards for browsing and chat.
+   颜色由 theme.json 的 colors 提供。 / See theme.json for all colors.
+*/
+
+QPushButton:enabled:focus, QToolButton:enabled:focus {
+    outline: none;
+}
+QWidget#launcherBar {
+    border-bottom-color: theme(lineStrong);
+}
+QFrame#settingsPanel, QFrame#downloadListCard, QTabWidget::pane {
+    border-radius: 18px;
+}
+QFrame#resourceProjectCard, QFrame#downloadTaskCard, QFrame#questionCard {
+    border-radius: 15px; border-top-left-radius: 5px;
+}
+QGroupBox {
+    border-radius: 14px;
+}
+QFrame#gettingStartedStep {
+    border-radius: 16px;
+}
+QLabel#firstSetupWelcome, QLabel#downloadTaskStatus, QLabel#guideProgress {
+    border-radius: 11px;
+}
+QLabel#currentSkin, QLabel#localSkin {
+    border-radius: 14px;
+}
+QTabBar::tab, QTabBar#launcherTabs::tab {
+    border-radius: 16px;
+}
+QTabBar#homeTabs::tab {
+    border-radius: 12px; border-bottom-left-radius: 4px;
+}
+QListView#settingsNavigation {
+    border-radius: 18px;
+}
+QListView#settingsNavigation::item {
+    border-radius: 13px; border-top-left-radius: 5px;
+}
+QPushButton, QPushButton:flat, QFrame#composer QPushButton,
+QFrame#approvalCard QPushButton, QFrame#questionCard QPushButton {
+    border-radius: 13px; border-bottom-right-radius: 5px;
+}
+QPushButton#launchGame, QFrame#composer QPushButton#send {
+    border-radius: 19px; border-bottom-right-radius: 8px;
+}
+QToolButton, QWidget#launcherBar > QToolButton {
+    border-radius: 12px;
+}
+QTabBar QToolButton {
+    border-radius: 7px;
+}
+QToolButton#chatJumpToLatest {
+    border-radius: 16px;
+}
+QLineEdit, QComboBox, QAbstractSpinBox {
+    border-radius: 11px;
+}
+QPlainTextEdit, QTextEdit, QTextBrowser, QTreeView, QListView, QTableView,
+QFrame#approvalCard QPlainTextEdit, QFrame#questionCard QPlainTextEdit {
+    border-radius: 13px;
+}
+QListView::item, QComboBox QAbstractItemView::item, QMenu::item,
+QListWidget#resourceProjects::item, QListWidget#resourceVersions::item {
+    border-radius: 10px;
+}
+QCheckBox::indicator, QAbstractItemView::indicator {
+    border-radius: 6px;
+}
+QHeaderView::section, QTableCornerButton::section {
+    border-bottom-color: theme(accentText);
+}
+QProgressBar, QProgressBar::chunk {
+    border-radius: 8px;
+}
+QScrollBar::handle {
+    border-radius: 4px;
+}
+QFrame#chatUserMessage, QFrame#chatAssistantMessage,
+QFrame#chatNoticeMessage, QFrame#toolHistory, QFrame#approvalCard {
+    border-radius: 17px;
+}
+QFrame#chatUserMessage {
+    border-top-right-radius: 4px;
+}
+QFrame#chatAssistantMessage {
+    border-top-left-radius: 4px;
+}
+QFrame#chatNoticeMessage, QFrame#approvalCard {
+    border-bottom-left-radius: 5px;
+}
+QFrame#toolHistory {
+    border-radius: 10px;
+}
+QLabel#toolCallState, QLabel#approvalStats {
+    border-radius: 11px;
+}
+QFrame#composer {
+    border-radius: 20px;
+}
+QPushButton#refreshManagementManifests:disabled,
+QPushButton#openModsDirectory:disabled,
+QPushButton#refreshInstalledMods:disabled,
+QPushButton#instanceResourceOpen:disabled,
+QPushButton#instanceResourceRefresh:disabled {
+    border-style: dotted;
+}
+QWidget#launcherBar {
+    background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 theme(canvas), stop:1 theme(chatUser));
+}
+QTabBar::tab:selected { color: theme(selectionText); background: theme(selection); }
+QFrame#chatUserMessage { border-color: theme(buttonPressed); }
+QFrame#chatAssistantMessage { border-left: 3px solid theme(accent); }
+QFrame#composer { border-color: theme(lineStrong); }

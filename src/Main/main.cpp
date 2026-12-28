@@ -7,7 +7,7 @@
 #include "Gui/LauncherTranslations.hpp"
 #include "Gui/HomePage.hpp"
 #include "Gui/MainWindow.hpp"
-#include "Gui/LauncherTheme.hpp"
+#include "Gui/ThemePage.hpp"
 #include "Gui/TabManager.hpp"
 #include "InstallVersion/GameInstaller.hpp"
 #include <QApplication>
@@ -33,11 +33,11 @@ int main(int argc, char *argv[]) {
   GameInstaller managementInstaller(downloads, nullptr, false);
   TabManager tabManager;
   auto *home = registerLauncherPages(tabManager, context, downloads, managementInstaller);
+  auto *themes = new ThemePage(tabManager, context,
+      {.canSave = [home] { return home->canModifyGlobalSettings(); },
+       .notifyChanged = [home] { home->notifyLauncherSettingsChanged(); }});
   MainWindow mainWindow(tabManager);
-  if (!context.settings.theme.isEmpty() && !app.arguments().contains("--no-theme")) {
-    if (auto style = LauncherTheme::style(context.launcherProfileDir, context.settings.theme))
-      mainWindow.setThemeStyle(*style);
-  }
+  themes->attach(mainWindow, app.arguments().contains("--no-theme"));
   mainWindow.show();
   if (context.requireInit) QTimer::singleShot(0, home, &HomePage::openLauncherSettings);
   return app.exec();

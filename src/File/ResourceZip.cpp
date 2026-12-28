@@ -27,7 +27,7 @@ bool validPath(const QString &relative) {
   return true;
 }
 
-Result<void> visit(const QString &path, const Select &select) {
+Result<void> visit(const QString &path, const Select &select, int *entryCount) {
   constexpr qint64 limit = 4LL * 1024 * 1024 * 1024;
   const auto invalid = std::unexpected(QCoreApplication::translate("File",
       "ZIP 损坏、包含链接或不安全的路径、条目重复，或超出解压限制。"));
@@ -105,6 +105,8 @@ Result<void> visit(const QString &path, const Select &select) {
   }
   if (code != ARCHIVE_EOF || !count)
     return invalid;
+  if (entryCount)
+    *entryCount = count;
   return {};
 }
 } // namespace ResourceZip

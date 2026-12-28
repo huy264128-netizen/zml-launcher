@@ -1,4 +1,5 @@
 #include "Gui/SettingsPage.hpp"
+#include "LauncherIcon_p.hpp"
 #include "LauncherSpacing_p.hpp"
 #include <QCloseEvent>
 #include <QDialog>
@@ -11,18 +12,44 @@
 #include <QScrollArea>
 #include <QSignalBlocker>
 #include <QStackedWidget>
-#include <QStyle>
+#include <QStyledItemDelegate>
 #include <QTimer>
 #include <QVBoxLayout>
 #include <utility>
 
 namespace {
+// 列表按视口宽度询问行高，绘制时还会扣除间距和样式内边距。
+// 先取空白行的内容区，再由标准委托计入图标并按实际宽度换行。
+class CategoryDelegate final : public QStyledItemDelegate {
+public:
+  using QStyledItemDelegate::QStyledItemDelegate;
+
+  QSize sizeHint(const QStyleOptionViewItem &option,
+                 const QModelIndex &index) const override {
+    auto measured = option;
+    const auto *list = qobject_cast<const QListView *>(option.widget);
+    if (list && measured.rect.isValid()) {
+      measured.rect.adjust(0, 0, -2 * list->spacing(), 0);
+      measured.features |= QStyleOptionViewItem::HasDisplay;
+      measured.rect = list->style()->subElementRect(
+          QStyle::SE_ItemViewItemText, &measured, list);
+    }
+    return QStyledItemDelegate::sizeHint(measured, index);
+  }
+};
+
 // 分类始终对应右侧的一个页面。Ctrl+点击或空白区点击不能取消高亮。
 class CategoryList final : public QListWidget {
 public:
   using QListWidget::QListWidget;
 
 protected:
+  void resizeEvent(QResizeEvent *event) override {
+    QListWidget::resizeEvent(event);
+    if (currentItem())
+      scrollToItem(currentItem());
+  }
+
   QItemSelectionModel::SelectionFlags
   selectionCommand(const QModelIndex &index, const QEvent *) const override {
     return index.isValid() ? QItemSelectionModel::ClearAndSelect
@@ -224,6 +251,7 @@ SettingsPage::SettingsPage(QWidget *parent) : QWidget(parent) {
   navigation->setSelectionMode(QAbstractItemView::SingleSelection);
   navigation->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
   navigation->setVerticalScrollMode(QAbstractItemView::ScrollPerPixel);
+  navigation->setItemDelegate(new CategoryDelegate(navigation));
   navigation->setTextElideMode(Qt::ElideRight);
   navigation->setWordWrap(true);
   navigation->setResizeMode(QListView::Adjust);
@@ -319,7 +347,7 @@ bool SettingsPage::registerPage(Page page) {
              page.order)
     ++row;
   if (page.icon.isNull())
-    page.icon = style()->standardIcon(QStyle::SP_FileDialogDetailedView);
+    page.icon = LauncherIcon::make(LauncherIcon::Section);
   auto *item = new QListWidgetItem(page.icon, page.title);
   item->setData(Qt::UserRole, key);
   item->setData(Qt::AccessibleTextRole, page.title);

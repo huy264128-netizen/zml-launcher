@@ -1,4 +1,5 @@
 #include "Gui/AssistantCard.hpp"
+#include "Gui/ThemeColors.hpp"
 #include "Agent/InstanceTools.hpp"
 #include <QAbstractTextDocumentLayout>
 #include <QCheckBox>
@@ -34,8 +35,9 @@ protected:
                               a.greenF() + (b.greenF() - a.greenF()) * r,
                               a.blueF() + (b.blueF() - a.blueF()) * r);
     };
-    const auto fill = mix(surface, accent, dark ? 0.24f : 0.12f);
-    const auto stroke =
+    const auto *theme = ThemeColors::current();
+    const auto fill = theme ? theme->badge : mix(surface, accent, dark ? 0.24f : 0.12f);
+    const auto stroke = theme ? theme->badgeText :
         mix(accent, dark ? QColor(Qt::white) : ink, dark ? 0.36f : 0.20f);
     QPainter painter(this);
     painter.setRenderHint(QPainter::Antialiasing);
@@ -92,6 +94,7 @@ AssistantCard::AssistantCard(const Content &content, QWidget *parent)
   badge->setText(
       badge->fontMetrics().elidedText(content.instance, Qt::ElideMiddle, 145));
   badge->setToolTip(Qt::convertFromPlainText(content.instance));
+  badge->setAccessibleName(content.instance);
   header->addWidget(badge);
   auto *toggle = new QToolButton(this);
   toggle->setObjectName("toggleApprovalDetails");
@@ -161,7 +164,8 @@ AssistantCard::AssistantCard(const Content &content, QWidget *parent)
   }
 
   if (!question && !content.remember.isEmpty()) {
-    remember = new QCheckBox(content.remember, this);
+    remember =
+        new QCheckBox(QString(content.remember).replace('&', "&&"), this);
     remember->setObjectName("rememberApproval");
     remember->setToolTip(
         tr("批准本次请求后，同类操作在本次对话中不再询问。新建对话会重置此选择。"));
@@ -182,7 +186,8 @@ AssistantCard::AssistantCard(const Content &content, QWidget *parent)
   buttons->addStretch();
   auto *decline = new QPushButton(question ? tr("跳过") : tr("拒绝"), this);
   decline->setObjectName(question ? "skipQuestion" : "declineInstanceChange");
-  auto *confirm = new QPushButton(content.confirm, this);
+  auto *confirm =
+      new QPushButton(QString(content.confirm).replace('&', "&&"), this);
   confirm->setObjectName(question ? "sendAnswer" : "applyInstanceChange");
   confirm->setProperty("primary", true);
   for (auto *button : {decline, confirm}) {

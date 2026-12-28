@@ -198,6 +198,16 @@ std::expected<void, QString> AppContext::saveCheckLauncherUpdates(bool baseline,
     return commitLauncherSettings(std::move(candidate));
 }
 
+std::expected<void, QString> AppContext::saveLauncherTheme(const QString &baseline,
+        const QString &desired) {
+    if (settings.theme != baseline || requireInit == settings.initialized)
+        return std::unexpected(QCoreApplication::translate("AppContext", "主题设置已更改，请重新打开主题中心。"));
+    // 与其他独立偏好共用原子写入。不得替常规页完成首次设置。
+    auto candidate = settings;
+    candidate.theme = desired;
+    return commitLauncherSettings(std::move(candidate));
+}
+
 std::expected<void, QString> AppContext::commitLauncherSettings(LauncherSettings candidate, ConfigWriteBatch *pending) {
     KVConfigManager manager(launcherConfig);
     candidate.bind(manager);

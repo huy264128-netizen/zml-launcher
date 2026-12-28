@@ -1,0 +1,27 @@
+cmake_minimum_required(VERSION 3.20)
+project(zml_theme_entry_tests LANGUAGES CXX)
+if(NOT CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    message(FATAL_ERROR "The isolated theme entry test uses Linux XDG paths")
+endif()
+find_package(Qt6 6.9 REQUIRED COMPONENTS Core Test)
+find_package(Python3 REQUIRED COMPONENTS Interpreter)
+enable_testing()
+
+# 链接正式 main() 和页面，仅此目标注入测试回调和内存钥匙串。
+get_filename_component(Qt6Keychain_DIR "../settings-assistant/fakes" ABSOLUTE)
+set(ZML_GOOGLE_OAUTH_JSON "" CACHE FILEPATH "No credentials in the fixture" FORCE)
+set(CMAKE_AUTOGEN_PARALLEL 1)
+add_subdirectory(../.. launcher)
+target_sources(zml PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/ThemeEntryTest.cpp")
+target_link_libraries(zml PRIVATE Qt6::Test)
+set_target_properties(zml PROPERTIES OUTPUT_NAME theme_entry_test)
+add_test(NAME theme_palette_contract COMMAND Python3::Interpreter
+    "${CMAKE_CURRENT_SOURCE_DIR}/audit.py")
+set_tests_properties(theme_palette_contract PROPERTIES TIMEOUT 10 LABELS themes)
+foreach(language zh_CN en)
+    foreach(scale 1 1.25 2)
+        add_test(NAME theme_entry_${language}_${scale} COMMAND Python3::Interpreter
+            "${CMAKE_CURRENT_SOURCE_DIR}/entry.py" "$<TARGET_FILE:zml>" "${language}" "${scale}")
+        set_tests_properties(theme_entry_${language}_${scale} PROPERTIES TIMEOUT 180 LABELS themes)
+    endforeach()
+endforeach()

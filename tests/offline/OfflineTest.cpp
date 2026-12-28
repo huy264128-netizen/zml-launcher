@@ -3715,8 +3715,13 @@ private slots:
         if (!screenshot.isEmpty()) QVERIFY(window.grab().save(screenshot));
         auto *top = window.findChild<TopBar *>();
         QVERIFY(top);
-        const auto buttons = top->findChildren<QToolButton *>(QString{}, Qt::FindDirectChildrenOnly);
-        QCOMPARE(buttons.size(), 3);
+        QCOMPARE(top->findChildren<QToolButton *>(QString{}, Qt::FindDirectChildrenOnly).size(), 4);
+        auto *themeButton = top->findChild<QToolButton *>("themeButton");
+        QVERIFY(themeButton && themeButton->isHidden());
+        const QList<QToolButton *> buttons{top->findChild<QToolButton *>("windowMinimizeButton"),
+                                           top->findChild<QToolButton *>("windowMaximizeButton"),
+                                           top->findChild<QToolButton *>("windowCloseButton")};
+        for (auto *control : buttons) QVERIFY(control && control->isVisible());
         QCOMPARE(buttons.at(1)->accessibleName(), "最大化");
         QCOMPARE(buttons.first()->accessibleName(), "最小化");
         QCOMPARE(buttons.last()->accessibleName(), "关闭");

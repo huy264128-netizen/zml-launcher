@@ -2,7 +2,7 @@
 #include "AppContext/AppContext.hpp"
 #include "CloudStorage/StorageManager.hpp"
 
-#include <QApplication>
+#include "LauncherIcon_p.hpp"
 #include <QBoxLayout>
 #include <QCheckBox>
 #include <QComboBox>
@@ -21,7 +21,7 @@
 #include <QMessageBox>
 #include <QPushButton>
 #include <QSignalBlocker>
-#include <QStyle>
+#include <QTextDocument>
 #include <QTimer>
 #include <QTreeWidget>
 #include <chrono>
@@ -92,6 +92,9 @@ public:
   void present(QStringList values, QString description = {}) {
     fields = std::move(values);
     hint = std::move(description);
+    const auto text = fields.join('\n');
+    setToolTip(text.isEmpty() ? QString{} : Qt::convertFromPlainText(text));
+    setAccessibleDescription(text);
     fit();
   }
 
@@ -204,7 +207,6 @@ struct CloudSettingsSection::Private {
       *secretKey, *client, *clientSecret;
 
   Private(CloudSettingsSection &page, AppContext &context, Access access);
-  void matchPalette();
   void checkRevision();
   void buildEditor();
   void adapt();
@@ -371,7 +373,6 @@ CloudSettingsSection::Private::Private(CloudSettingsSection &page,
     update();
   });
   refreshList(manager.defaultAccountId());
-  matchPalette();
   adapt();
   update();
 }
@@ -485,18 +486,6 @@ void CloudSettingsSection::Private::adapt() {
   features->setMinimumHeight(unit * 7 + 60);
 }
 
-void CloudSettingsSection::Private::matchPalette() {
-  const auto text = page.palette().color(QPalette::Text);
-  const auto style =
-      QStringLiteral(
-          "QLineEdit { placeholder-text-color: rgba(%1,%2,%3,175); }")
-          .arg(text.red())
-          .arg(text.green())
-          .arg(text.blue());
-  if (inputs->styleSheet() != style)
-    inputs->setStyleSheet(style);
-}
-
 QUuid CloudSettingsSection::Private::selection() const {
   return list->currentItem() ? list->currentItem()->data(Qt::UserRole).toUuid()
                              : QUuid{};
@@ -521,6 +510,7 @@ void CloudSettingsSection::Private::refreshList(const QUuid &preferredId) {
                                 (account.isDefault ? tr(" · 默认") : QString{}),
                             list);
     item->setData(Qt::UserRole, account.uuid);
+    item->setToolTip(Qt::convertFromPlainText(item->text()));
     if (account.uuid == preferredId)
       selected = list->count() - 1;
     if (account.isDefault)
@@ -542,6 +532,7 @@ void CloudSettingsSection::Private::showDetails() {
   features->hide();
   note->hide();
   report->hide();
+  report->setToolTip({});
   if (reloadRequired || manager.state() == Phase::LoadError ||
       manager.state() == Phase::Loading) {
     title->setText(tr("账号详情暂不可用"));
@@ -582,13 +573,18 @@ void CloudSettingsSection::Private::showDetails() {
   }
   if (!result->expiry.isForever())
     expiry.start(std::chrono::milliseconds(result->expiry.remainingTime() + 1));
-  description =
-      tr("检测于 %1").arg(result->checkedAt.toLocalTime().toString("HH:mm:ss"));
-  if (result->availableBytes)
-    description +=
-        tr(" · 剩余空间 %1")
-            .arg(QLocale().formattedDataSize(qMin<quint64>(
-                *result->availableBytes, std::numeric_limits<qint64>::max())));
+  const QLocale locale;
+  const auto checked = result->checkedAt.toLocalTime();
+  description = tr("检测于 %1").arg(locale.toString(checked.time(), QLocale::ShortFormat));
+  report->setToolTip(locale.toString(checked, QLocale::LongFormat));
+  if (result->availableBytes) {
+    const auto bytes = *result->availableBytes;
+    // 避免英文单数显示为 “1 bytes”，也不截断超出有符号范围的容量。
+    const auto size = bytes == 1 || bytes > quint64(std::numeric_limits<qint64>::max())
+                          ? locale.toString(bytes) + QStringLiteral(" B")
+                          : locale.formattedDataSize(qint64(bytes));
+    description += tr(" · 剩余空间 %1").arg(size);
+  }
   using enum Capability;
   const auto plan = result->negotiate(
       {{List, Download, Upload, Remove, MakeDirectory}, {ConditionalWrite}});
@@ -617,7 +613,9 @@ void CloudSettingsSection::Private::showDetails() {
                        : support == Support::Advertised  ? tr("服务商声明支持，尚未验证")
                        : support == Support::Unsupported ? tr("不支持")
                                                          : tr("尚未确认");
-    new QTreeWidgetItem(features, {text, value});
+    auto *row = new QTreeWidgetItem(features, {text, value});
+    row->setToolTip(0, text);
+    row->setToolTip(1, value);
   }
   features->show();
   note->show();
@@ -1111,7 +1109,7 @@ void CloudSettingsSection::Private::finished(const QUuid &id,
 SettingsPage::Page CloudSettingsSection::makePage(AppContext &context,
                                                   Access access) {
   return {"cloud", tr("云存储"),
-          QApplication::style()->standardIcon(QStyle::SP_DriveNetIcon), 60,
+          LauncherIcon::make(LauncherIcon::Cloud), 60,
           [&context, access = std::move(access)](QWidget *parent) {
             return new CloudSettingsSection(context, access, parent);
           }};
@@ -1148,9 +1146,6 @@ void CloudSettingsSection::changeEvent(QEvent *event) {
   SettingsSection::changeEvent(event);
   if (!ui)
     return;
-  if (event->type() == QEvent::PaletteChange ||
-      event->type() == QEvent::StyleChange)
-    ui->matchPalette();
   if (event->type() == QEvent::FontChange ||
       event->type() == QEvent::DevicePixelRatioChange)
     ui->adapt();

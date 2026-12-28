@@ -1,0 +1,79 @@
+/* ZML  |  草坡方块  /  Meadow Blocks  |  1.1.0
+   草绿台阶、泥土分层和石灰色方键，适合白天启动游戏、整理实例。
+   Stepped grass, warm soil and stone-grey buttons for a bright daytime launcher.
+   颜色由 theme.json 的 colors 提供。 / See theme.json for all colors.
+*/
+
+QPushButton:enabled:focus, QToolButton:enabled:focus {
+    outline: none;
+}
+QWidget#launcherBar {
+    border-bottom-color: theme(lineStrong);
+}
+QFrame#settingsPanel, QFrame#downloadListCard, QFrame#resourceProjectCard,
+QTabWidget::pane, QGroupBox, QFrame#questionCard {
+    border-radius: 0; border-top-color: theme(accentText); border-left-color: theme(accentText); border-bottom-color: theme(accentText);
+}
+QFrame#downloadTaskCard {
+    border-radius: 0; border-bottom-color: theme(accentText);
+}
+QFrame#gettingStartedStep {
+    border-radius: 0; border-bottom-color: theme(accentText);
+}
+QLabel#guideProgress, QLabel#firstSetupWelcome, QLabel#downloadTaskStatus {
+    border-radius: 0;
+}
+QLabel#currentSkin, QLabel#localSkin {
+    border-radius: 0;
+}
+QTabBar::tab, QTabBar#homeTabs::tab, QTabBar#launcherTabs::tab, QTabBar QToolButton,
+QPushButton, QPushButton:flat, QPushButton#launchGame, QToolButton,
+QWidget#launcherBar > QToolButton, QFrame#composer QPushButton,
+QFrame#approvalCard QPushButton, QFrame#questionCard QPushButton,
+QToolButton#chatJumpToLatest, QCheckBox::indicator, QAbstractItemView::indicator,
+QLineEdit, QComboBox, QAbstractSpinBox, QPlainTextEdit, QTextEdit, QTextBrowser,
+QTreeView, QListView, QTableView, QComboBox QAbstractItemView::item,
+QListView::item, QListWidget#resourceProjects::item, QListWidget#resourceVersions::item,
+QListView#settingsNavigation, QListView#settingsNavigation::item, QMenu::item,
+QScrollBar::handle, QSplitter::handle, QSlider::handle, QSlider::groove:horizontal,
+QSlider::groove:vertical, QSlider::sub-page:horizontal, QSlider::add-page:vertical,
+QProgressBar, QProgressBar::chunk, QProgressBar[textVisible="false"],
+QProgressBar[textVisible="false"]::chunk, QFrame#approvalCard QPlainTextEdit,
+QFrame#questionCard QPlainTextEdit, QLabel#approvalStats, QLabel#toolCallState {
+    border-radius: 0;
+}
+QTabBar::tab:selected, QTabBar::tab:selected:enabled:hover {
+    border-top-color: theme(accent); border-bottom-color: theme(accent);
+}
+QHeaderView::section, QTableCornerButton::section {
+    border-bottom-color: theme(accentText);
+}
+QFrame#chatUserMessage, QFrame#chatAssistantMessage,
+QFrame#chatNoticeMessage, QFrame#toolHistory, QFrame#approvalCard, QFrame#composer {
+    border-radius: 0; border-bottom-color: theme(accentText);
+}
+QFrame#chatUserMessage {
+    border-top-color: theme(accentText);
+}
+QFrame#chatAssistantMessage {
+    border-left-color: theme(accentText);
+}
+QFrame#chatNoticeMessage, QFrame#approvalCard {
+    border-bottom-color: theme(accentText);
+}
+QFrame#composer {
+    border-top-color: theme(accentText);
+}
+QPushButton#refreshManagementManifests:disabled,
+QPushButton#openModsDirectory:disabled,
+QPushButton#refreshInstalledMods:disabled,
+QPushButton#instanceResourceOpen:disabled,
+QPushButton#instanceResourceRefresh:disabled {
+    border-style: dotted;
+}
+QTabBar::tab:selected { border-top-color: theme(accent); background: theme(selection); color: theme(selectionText); }
+QWidget#launcherBar { border-bottom: 2px solid theme(lineStrong); }
+QFrame#settingsPanel, QFrame#resourceProjectCard, QFrame#downloadListCard { border-bottom: 2px solid theme(lineStrong); }
+QPushButton#launchGame[stopMode="false"]:enabled:!hover:!pressed {
+    background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 theme(accentHover), stop:0.18 theme(accentHover), stop:0.19 theme(accent), stop:0.86 theme(accent), stop:0.87 theme(accentPressed), stop:1 theme(accentPressed));
+}

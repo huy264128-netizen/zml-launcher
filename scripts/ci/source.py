@@ -13,12 +13,23 @@ ICONS = "src/Gui/instance-icons/"
 RESOURCES = {ICONS + name for name in (
     "instance_icons.qrc", "README.md", "Minecraft.png", "Forge.png", "NeoForge.png",
     "Fabric.png", "OptiFine.png", "LiteLoader.png", "Rift.png", "CleanroomLoader.png", "Quilt.png")}
+THEME_IDS = (
+    "zml.cloud-white", "zml.apricot-paper", "zml.material-mint",
+    "zml.midnight-oled", "zml.arctic-frost", "zml.neon-cyber",
+    "zml.meadow-blocks", "zml.amber-terminal", "zml.sakura-notes",
+)
+THEME_RESOURCES = {f"assets/themes/{theme}/{part}" for theme in THEME_IDS
+                   for part in ("theme.json", "theme.qss", "logo.png")}
+# The palette audit compares each public importable ZIP with its three built-in files.
+THEME_PACKAGES = {f"docs/themes/{theme}.zip" for theme in THEME_IDS}
+THEME_EXAMPLES = {f"docs/themes/examples/{name}" for name in (
+    "example.wisteria.zip", "cloud-white.png", "wisteria.png", "checked-before.png", "checked-after.png")}
 REQUIRED = {"CMakeLists.txt", "LICENSE", "src/Main/main.cpp", "translations/zml_en.ts",
             "assets/zml-logo-rounded.svg", "assets/zml.png", "assets/zml.ico", "assets/material-buttons.qss",
             "tests/settings-assistant/fakes/qt6keychain/keychain.h", "packaging/zml.desktop",
             "packaging/arch/PKGBUILD", "packaging/rpm/zml.spec", "scripts/ci/native.sh",
-            "scripts/ci/native-container.sh", *RESOURCES}
-TOP.update(REQUIRED | {"docs/themes/青竹.qss", "assets/card-buttons.qss"})
+            "scripts/ci/native-container.sh", *RESOURCES, *THEME_RESOURCES, *THEME_PACKAGES}
+TOP.update(REQUIRED | THEME_EXAMPLES | {"docs/themes/青竹.qss", "assets/card-buttons.qss"})
 SUFFIXES = {
     "include": {".hpp"}, "src": {".cpp", ".hpp", ".java", ".ui"}, "cmake": {".cmake"},
     "tests": {".cpp", ".hpp", ".java", ".py", ".cmake"}, "docs": {".md"},

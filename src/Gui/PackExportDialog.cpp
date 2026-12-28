@@ -19,15 +19,24 @@
 #include <QPlainTextEdit>
 #include <QProgressBar>
 #include <QPushButton>
+#include <QScrollArea>
 #include <QSignalBlocker>
 #include <QSplitter>
 #include <QStackedWidget>
 #include <QTabWidget>
+#include <QTextDocument>
+#include <QTimer>
 #include <QTreeWidget>
 #include <QVBoxLayout>
 #include <QtConcurrentRun>
 
 namespace {
+QString sizeText(qint64 bytes) {
+  const QLocale locale;
+  return bytes < 1024 ? locale.toString(bytes) + QStringLiteral(" B")
+                      : locale.formattedDataSize(bytes);
+}
+
 QLabel *label(const QString &text = {}) {
   auto *item = new QLabel(text);
   item->setTextFormat(Qt::PlainText);
@@ -74,14 +83,25 @@ PackExportDialog::PackExportDialog(QDir directory, QWidget *parent)
   resize(850, 650);
   auto *layout = new QVBoxLayout(this);
   form = new QWidget;
-  layout->addWidget(form, 1);
+  auto *scroll = new QScrollArea;
+  scroll->setFrameShape(QFrame::NoFrame);
+  scroll->setWidgetResizable(true);
+  scroll->setWidget(form);
+  layout->addWidget(scroll, 1);
   auto *body = new QVBoxLayout(form);
   body->setContentsMargins(0, 0, 0, 0);
-  auto *heading = label(tr("当前实例 · %1").arg(game.dirName()));
+  auto *heading = label();
   auto font = heading->font();
   font.setBold(true);
   font.setPointSize(font.pointSize() + 2);
   heading->setFont(font);
+  const auto metrics = heading->fontMetrics();
+  const auto original = game.dirName();
+  const auto shortened = metrics.elidedText(original, Qt::ElideMiddle, 48 * metrics.averageCharWidth());
+  heading->setText(tr("当前实例 · %1").arg(shortened));
+  heading->setToolTip(Qt::convertFromPlainText(original));
+  heading->setAccessibleName(tr("当前实例 · %1").arg(original));
+  heading->setTextInteractionFlags(Qt::TextSelectableByMouse | Qt::TextSelectableByKeyboard);
   body->addWidget(heading);
 
   auto button = [this](const QString &text, const char *objectName, auto action) {
@@ -118,6 +138,7 @@ PackExportDialog::PackExportDialog(QDir directory, QWidget *parent)
   body->addLayout(fields);
   body->addWidget(label(tr("联网预览会发送文件校验值和项目 ID 来查询 Modrinth。模组、资源包和光影包只写入下载链接，安装时再下载。")));
   summary = label();
+  summary->setTextInteractionFlags(Qt::TextSelectableByMouse | Qt::TextSelectableByKeyboard);
   summary->setObjectName("packExportSummary");
   body->addWidget(summary);
   pages = new QStackedWidget;
@@ -152,8 +173,7 @@ PackExportDialog::PackExportDialog(QDir directory, QWidget *parent)
   auto *row = new QVBoxLayout(manual);
   row->addWidget(label(tr("以下项目未打包。请按说明核对文件，需要时遵照原项目许可手动安装。")));
   issues = table("packExportIssues", {tr("相关路径"), tr("原因与处理办法")}, 1);
-  issues->setUniformRowHeights(false);
-  issues->setWordWrap(true);
+  issues->setWordWrap(false);
   row->addWidget(issues, 1);
   row->addWidget(button(tr("复制待处理清单"), "packExportCopy",
                         [this] {
@@ -215,7 +235,7 @@ PackExportDialog::PackExportDialog(QDir directory, QWidget *parent)
   }));
   body->addLayout(output);
   status = label();
-  status->setTextInteractionFlags(Qt::TextSelectableByMouse);
+  status->setTextInteractionFlags(Qt::TextSelectableByMouse | Qt::TextSelectableByKeyboard);
   status->setObjectName("packExportStatus");
   layout->addWidget(status);
   auto *actions = new QHBoxLayout;
@@ -234,6 +254,9 @@ PackExportDialog::PackExportDialog(QDir directory, QWidget *parent)
   connect(name, &QLineEdit::textChanged, this, &PackExportDialog::refreshIndex);
   connect(versionId, &QLineEdit::textChanged, this, &PackExportDialog::refreshIndex);
   connect(destination, &QLineEdit::textChanged, this, &PackExportDialog::updateSelection);
+  connect(destination, &QLineEdit::textChanged, destination, [this](const QString &path) {
+    destination->setToolTip(Qt::convertFromPlainText(path));
+  });
   connect(allowPartial, &QCheckBox::toggled, this, &PackExportDialog::updateSelection);
   connect(configs, &QTreeWidget::itemChanged, this, &PackExportDialog::updateSelection);
   connect(configs, &QTreeWidget::currentItemChanged, this, [this](QTreeWidgetItem *item) {
@@ -313,10 +336,12 @@ void PackExportDialog::showPlan() {
   tabs->setEnabled(true);
   for (const auto &file : plan->files()) {
     const auto env = file.entry.value("env").toObject();
-    new QTreeWidgetItem(downloads,
-                        {file.path, file.projectId, file.version, file.releaseId,
-                         QLocale().formattedDataSize(file.entry.value("fileSize").toInteger()),
-                         side(env.value("client").toString()), side(env.value("server").toString())});
+    auto *row = new QTreeWidgetItem(
+        downloads, {file.path, file.projectId, file.version, file.releaseId,
+                    sizeText(file.entry.value("fileSize").toInteger()),
+                    side(env.value("client").toString()), side(env.value("server").toString())});
+    for (int column = 0; column < 4; ++column)
+      row->setToolTip(column, Qt::convertFromPlainText(row->text(column)));
   }
   auto addIssue = [](QTreeWidget *list, const PackExport::Issue &issue) {
     auto *item = new QTreeWidgetItem(list, {issue.path, issue.reason});
@@ -330,7 +355,7 @@ void PackExportDialog::showPlan() {
   const QSignalBlocker block(configs);
   for (const auto &item : plan->candidates()) {
     auto *line = new QTreeWidgetItem(
-        configs, {"overrides/" + item.path, QLocale().formattedDataSize(item.utf8.size())});
+        configs, {"overrides/" + item.path, sizeText(item.utf8.size())});
     line->setToolTip(0, line->text(0));
     line->setCheckState(0, Qt::Unchecked);
   }
@@ -395,11 +420,12 @@ void PackExportDialog::save() {
     return;
   const auto selected = selection();
   const auto path = QDir::fromNativeSeparators(destination->text());
+  const auto displayPath = QDir::toNativeSeparators(path);
   const bool incomplete = !plan->unresolved().isEmpty();
   auto text = tr("将写入 %1 个文件的下载链接和 %2 个配置文件。保存位置：\n%3")
                   .arg(plan->files().size())
                   .arg(selected.overrides.size())
-                  .arg(path);
+                  .arg(displayPath);
   if (incomplete)
     text += tr("\n\n此包不完整。%1 项需要手动检查或补装。").arg(plan->unresolved().size());
   if (!selected.overrides.isEmpty())
@@ -411,12 +437,23 @@ void PackExportDialog::save() {
   confirm.setDefaultButton(QMessageBox::Cancel);
   confirm.button(QMessageBox::Yes)->setText(incomplete ? tr("导出不完整的整合包") : tr("导出"));
   confirm.button(QMessageBox::Cancel)->setText(tr("返回检查"));
+  // Qt 的纯文本确认框可能裁掉没有空格的长文件名。按实际正文宽度补足折行高度。
+  QTimer::singleShot(0, &confirm, [&confirm] {
+    for (auto *label : confirm.findChildren<QLabel *>()) {
+      if (label->text() != confirm.text() || label->minimumSizeHint().width() <= label->width())
+        continue;
+      const int width = label->contentsRect().width();
+      const auto wrapped = label->fontMetrics().boundingRect(
+          QRect(0, 0, width, 0), Qt::TextWrapAnywhere, label->text());
+      label->setMinimumHeight(qMax(label->heightForWidth(width), wrapped.height()));
+    }
+  });
   if (confirm.exec() != QMessageBox::Yes)
     return;
   setBusy(true, tr("正在复核并写入整合包…"));
   using Result = std::expected<void, QString>;
   auto *watcher = new QFutureWatcher<Result>(this);
-  connect(watcher, &QFutureWatcher<Result>::finished, this, [this, watcher, path, incomplete] {
+  connect(watcher, &QFutureWatcher<Result>::finished, this, [this, watcher, displayPath, incomplete] {
     const auto result = watcher->result();
     watcher->deleteLater();
     setBusy(false, {});
@@ -425,8 +462,11 @@ void PackExportDialog::save() {
       status->setText(result.error());
     else {
       saveButton->setEnabled(false);
-      status->setText(incomplete ? tr("已导出不完整的整合包，保存位置为 %1。请复制并保留「待处理」清单。").arg(path)
-                                 : tr("已按预览导出：%1").arg(path));
+      // 完整路径可在保存位置中选取和复制，状态栏给后续提示保留空间。
+      const auto location = status->fontMetrics().elidedText(
+          displayPath, Qt::ElideMiddle, status->width() * 2 / 3);
+      status->setText(incomplete ? tr("已导出不完整的整合包，保存位置为 %1。请复制并保留「待处理」清单。").arg(location)
+                                 : tr("已按预览导出：%1").arg(location));
     }
   });
   watcher->setFuture(QtConcurrent::run([snapshot = *plan, selected, path, token = stop.get_token()] {

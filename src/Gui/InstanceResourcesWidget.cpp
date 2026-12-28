@@ -15,6 +15,7 @@
 #include <QShowEvent>
 #include <QSignalBlocker>
 #include <QTableWidget>
+#include <QTextDocument>
 #include <QVBoxLayout>
 #include <QtConcurrentRun>
 
@@ -394,11 +395,11 @@ void InstanceResourcesWidget::showRows(bool refreshIcons) {
     table->insertRow(row);
     auto *name = new QTableWidgetItem(item.name);
     name->setData(Qt::UserRole, i);
-    name->setToolTip(QDir::toNativeSeparators(item.path).toHtmlEscaped());
+    name->setToolTip(Qt::convertFromPlainText(QDir::toNativeSeparators(item.path)));
     table->setItem(row, 0, name);
     auto *state = new QTableWidgetItem(item.cacheOnly() ? tr("仅剩安装包")
-                                       : item.enabled   ? tr("启用")
-                                                        : tr("禁用"));
+                                       : item.enabled   ? tr("已启用")
+                                                        : tr("已禁用"));
     if (item.cacheOnly())
       state->setFlags(state->flags() & ~Qt::ItemIsUserCheckable);
     else

@@ -11,6 +11,7 @@
 #include <QPointer>
 #include <QPushButton>
 #include <QSignalBlocker>
+#include <QTextDocument>
 #include <QTreeWidget>
 #include <QVBoxLayout>
 #include <QtConcurrentRun>
@@ -70,7 +71,6 @@ ModUpdatesDialog::ModUpdatesDialog(DownloadManager &downloads, Target current,
   toolbar->addStretch();
   localButton = button(tr("选择本地包…"), "localModpackUpdate");
   checkButton = button(tr("检查更新"), "checkUpdates");
-  toolbar->addWidget(localButton);
   toolbar->addWidget(checkButton);
   layout->addLayout(toolbar);
   hint = new QLabel(this);
@@ -87,6 +87,9 @@ ModUpdatesDialog::ModUpdatesDialog(DownloadManager &downloads, Target current,
   table->setAlternatingRowColors(true);
   table->setHeaderLabels({tr("项目"), tr("当前版本"), tr("更新到")});
   table->header()->setSectionResizeMode(QHeaderView::Stretch);
+  table->header()->setSectionResizeMode(1, QHeaderView::Interactive);
+  table->setColumnWidth(1, table->header()->sectionSizeHint(1) +
+                              2 * table->fontMetrics().height());
   table->setSelectionMode(QAbstractItemView::SingleSelection);
   layout->addWidget(table, 3);
   auto *tools = new QHBoxLayout;
@@ -96,6 +99,7 @@ ModUpdatesDialog::ModUpdatesDialog(DownloadManager &downloads, Target current,
   tools->addWidget(all);
   tools->addWidget(none);
   tools->addStretch();
+  tools->addWidget(localButton);
   tools->addWidget(previewButton);
   layout->addLayout(tools);
   changes = new QPlainTextEdit(this);
@@ -369,8 +373,9 @@ void ModUpdatesDialog::showRows(QList<Row> result, QStringList notes) {
                           : row.target.instance.dirName() + " · " + item.title;
     auto *entry = new QTreeWidgetItem(
         table, {text, versionLabel(item.current), tr("无可用更新")});
-    entry->setToolTip(
-        0, (item.project.projectId + "\n" + item.fileName).toHtmlEscaped());
+    entry->setToolTip(0, Qt::convertFromPlainText(
+        text + '\n' + item.project.projectId + '\n' + item.fileName));
+    entry->setToolTip(1, Qt::convertFromPlainText(entry->text(1)));
     if (item.upgrades.isEmpty()) {
       entry->setFlags(entry->flags() & ~Qt::ItemIsUserCheckable);
       continue;
@@ -382,11 +387,22 @@ void ModUpdatesDialog::showRows(QList<Row> result, QStringList notes) {
                                 : Qt::Unchecked);
     auto *versions = new QComboBox(table);
     versions->setObjectName("updateVersion");
+    versions->setAccessibleName(tr("更新到") + " · " + text);
     if (catalog)
       versions->addItem(tr("自动（优先最新兼容版）"), QString{});
     for (const auto &version : item.upgrades)
       versions->addItem(versionLabel(version), version.releaseId);
+    const auto updateTip = [versions] {
+      versions->setToolTip(Qt::convertFromPlainText(versions->currentText()));
+    };
+    connect(versions, &QComboBox::currentTextChanged, versions, updateTip);
+    updateTip();
     table->setItemWidget(entry, 2, versions);
+    // 树项的上下留白会挤占内嵌下拉框的文字区域。
+    const auto cell = table->indexFromItem(entry, 2);
+    const int padding = table->sizeHintForIndex(cell).height() -
+                        table->fontMetrics().height();
+    entry->setSizeHint(2, {0, versions->sizeHint().height() + std::max(0, padding)});
     connect(versions, &QComboBox::currentIndexChanged, this,
             &ModUpdatesDialog::invalidate);
   }

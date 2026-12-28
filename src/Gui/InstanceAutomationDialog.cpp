@@ -10,8 +10,10 @@
 #include <QLabel>
 #include <QMessageBox>
 #include <QPushButton>
+#include <QScrollArea>
 #include <QSpinBox>
 #include <QTabWidget>
+#include <QTimer>
 #include <QTreeWidget>
 #include <QVBoxLayout>
 
@@ -24,6 +26,11 @@ QLabel *note(QWidget *parent, const QString &text = {}) {
   label->setTextFormat(Qt::PlainText);
   label->setTextInteractionFlags(Qt::TextSelectableByMouse);
   return label;
+}
+
+QString resultToolTip(const QString &text) {
+  // 保留原始换行和连续空格，让普通长句可折行，并把路径和外部错误当作纯文本。
+  return QStringLiteral(R"(<span style="white-space: pre-wrap">%1</span>)").arg(text.toHtmlEscaped());
 }
 
 bool confirm(QWidget *parent, QString title, QString text) {
@@ -73,8 +80,13 @@ InstanceAutomationDialog::InstanceAutomationDialog(InstanceAutomation &automatio
   auto *tabs = new QTabWidget(this);
   tabs->setObjectName("automationTabs");
   layout->addWidget(tabs, 1);
-  settings = new QWidget(tabs);
-  tabs->addTab(settings, tr("自动化设置"));
+  // 表单单独滚动，窄窗口中保留状态和操作按钮。
+  auto *scroll = new QScrollArea(tabs);
+  scroll->setFrameShape(QFrame::NoFrame);
+  scroll->setWidgetResizable(true);
+  settings = new QWidget;
+  scroll->setWidget(settings);
+  tabs->addTab(scroll, tr("自动化设置"));
   auto *form = new QVBoxLayout(settings);
   form->setContentsMargins(LauncherSpacing::card);
   form->setSpacing(10);
@@ -105,7 +117,11 @@ InstanceAutomationDialog::InstanceAutomationDialog(InstanceAutomation &automatio
   keep = new QSpinBox(full);
   keep->setObjectName("autoKeepFull");
   keep->setRange(0, 1000);
-  keep->setSuffix(tr(" 份"));
+  const auto updateSuffix = [this](int count) {
+    keep->setSuffix(count == 1 ? tr(" 份", "one snapshot") : tr(" 份"));
+  };
+  updateSuffix(keep->value());
+  connect(keep, &QSpinBox::valueChanged, this, updateSuffix);
   keep->setSpecialValueText(tr("不提醒"));
   schedule->addRow(tr("快照数量提醒上限"), keep);
   schedule->addRow(note(full, tr("定时快照仅在启动器运行时生效，游戏中会推迟到退出后保存。超过提醒上限只会提示，不会自动删除旧快照。")));
@@ -163,31 +179,49 @@ InstanceAutomationDialog::InstanceAutomationDialog(InstanceAutomation &automatio
   connect(saveButton, &QPushButton::clicked, this, &InstanceAutomationDialog::save);
   connect(reviewButton, &QPushButton::clicked, this, &InstanceAutomationDialog::review);
   connect(resetButton, &QPushButton::clicked, this, &InstanceAutomationDialog::reset);
-  connect(sync, &QComboBox::currentIndexChanged, this, &InstanceAutomationDialog::refresh);
+  connect(sync, &QComboBox::currentIndexChanged, this, [this, scroll] {
+    refresh();
+    // 切换方向后，等布局更新再显示需要核对的同步范围。
+    if (scroll->isVisible())
+      QTimer::singleShot(0, scroll, [this, scroll] { scroll->ensureWidgetVisible(destination, 0, 4); });
+  });
   connect(retryButton, &QPushButton::clicked, this, [this] {
     if (!service) return;
     const auto result = service->retry(target.game);
-    if (!result) status->setText(result.error());
+    if (!result) setStatus(result.error());
     refresh();
   });
   connect(cancelButton, &QPushButton::clicked, this, [this] {
     if (!service) return;
     const bool requested = service->cancel(service->activeJob(target.game));
-    status->setText(requested ? tr("正在取消。已保存的快照会保留。") : tr("任务已完成或正在保存，无法取消。"));
+    setStatus(requested ? tr("正在取消。已保存的快照会保留。") : tr("任务已完成或正在保存，无法取消。"));
   });
   connect(service, &InstanceAutomation::stageChanged, this, [this](QUuid, const QDir &game, Stage stage) {
     if (game != target.game) return;
-    status->setText(stageName(stage));
+    setStatus(stageName(stage));
     refresh();
   });
   connect(service, &InstanceAutomation::finished, this, [this](const Report &report) {
     if (report.game != target.game) return;
-    status->setText(report.message);
+    setStatus(report.message);
     refresh();
   });
   connect(service, &QObject::destroyed, this, &QDialog::reject);
   layout->addLayout(buttons);
   load();
+}
+
+void InstanceAutomationDialog::setStatus(const QString &text) {
+  status->setText(text);
+  status->setAccessibleName(text);
+  const auto metrics = status->fontMetrics();
+  const int available = qMin(width(), 710) - LauncherSpacing::dialog.left() - LauncherSpacing::dialog.right();
+  if (status->minimumSizeHint().width() > available || status->heightForWidth(available) > 5 * metrics.lineSpacing()) {
+    status->setText(metrics.elidedText(text.simplified(), Qt::ElideMiddle, available));
+    status->setToolTip(resultToolTip(text));
+  } else {
+    status->setToolTip({});
+  }
 }
 
 void InstanceAutomationDialog::load() {
@@ -203,12 +237,12 @@ void InstanceAutomationDialog::load() {
   keep->setValue(policy.keepFull);
   sync->setCurrentIndex(sync->findData(int(policy.sync)));
   const auto reports = service->history(target.game);
-  if (!result) status->setText(result.error());
-  else if (!service->activeJob(target.game).isNull()) status->setText(tr("任务进行中，关闭窗口不会停止任务。"));
+  if (!result) setStatus(result.error());
+  else if (!service->activeJob(target.game).isNull()) setStatus(tr("任务进行中，关闭窗口不会停止任务。"));
   else if (policy.sync != SyncMode::Off && !service->hasApproval(target.game))
-    status->setText(tr("自动同步已暂停。请核对存储账号、同步位置和方向，再保存自动化设置。"));
-  else if (!reports.isEmpty()) status->setText(reports.first().message);
-  else status->setText(tr("关闭窗口会放弃未保存的更改。"));
+    setStatus(tr("自动同步已暂停。请核对存储账号、同步位置和方向，再保存自动化设置。"));
+  else if (!reports.isEmpty()) setStatus(reports.first().message);
+  else setStatus(tr("关闭窗口会放弃未保存的更改。"));
   refresh();
 }
 
@@ -237,7 +271,11 @@ void InstanceAutomationDialog::refresh() {
         (report.snapshot.reused ? tr("内容未变，沿用快照 · ") : tr("已保存快照 · "));
     auto *row = new QTreeWidgetItem(history, {report.finishedAt.toLocalTime().toString("HH:mm:ss"),
                                             triggerName(report.trigger), snapshot + report.message});
-    row->setToolTip(2, report.snapshot.path.toHtmlEscaped());
+    auto details = row->text(2);
+    if (!report.snapshot.path.isEmpty())
+      details += '\n' + QDir::toNativeSeparators(report.snapshot.path);
+    row->setToolTip(2, resultToolTip(details));
+    row->setData(2, Qt::AccessibleDescriptionRole, details);
   }
 }
 
@@ -248,7 +286,7 @@ void InstanceAutomationDialog::save() {
   Approval approved;
   if (policy.sync != SyncMode::Off) {
     const auto current = service->approval(target.game, policy.sync);
-    if (!current) return status->setText(current.error());
+    if (!current) return setStatus(current.error());
     const auto warning = policy.sync == SyncMode::Preview
         ? tr("游戏正常退出后会比较本机和云端的文件，不会上传或下载实例内容。")
         : tr("游戏正常退出后会按所选方向自动传输新增内容。存档可能包含玩家资料和数据包。遇到文件冲突、需要覆盖文件或发现不受信任的模组时，自动同步会停止。");
@@ -257,7 +295,7 @@ void InstanceAutomationDialog::save() {
   }
   if (!service) return;
   const auto saved = service->savePolicy(target.game, policy, approved);
-  if (!saved) return status->setText(saved.error());
+  if (!saved) return setStatus(saved.error());
   accept();
 }
 
@@ -266,7 +304,7 @@ void InstanceAutomationDialog::review() {
   auto *dialog = new InstanceSyncDialog(*service->storageManager(), target, this);
   if (const auto reserved = service->reserveManualSync(*dialog); !reserved) {
     dialog->deleteLater();
-    return status->setText(reserved.error());
+    return setStatus(reserved.error());
   }
   dialog->setAttribute(Qt::WA_DeleteOnClose);
   connect(dialog, &QDialog::finished, this, [this, dialog](int result) {
@@ -274,11 +312,11 @@ void InstanceAutomationDialog::review() {
     refresh();
     const auto requested = dialog->requestedVersion();
     if (result == QDialog::Accepted && requested) {
-      status->setText(tr("请在「基本设置」中核对游戏版本和加载器。尚未保存或安装。"));
+      setStatus(tr("请在「基本设置」中核对游戏版本和加载器。尚未保存或安装。"));
       emit versionRequested(*requested);
       return;
     }
-    status->setText(tr("更改同步账号或内容后，请重新保存自动化设置。"));
+    setStatus(tr("更改同步账号或内容后，请重新保存自动化设置。"));
   });
   dialog->open();
 }
@@ -288,7 +326,7 @@ void InstanceAutomationDialog::reset() {
       tr("关闭所有自动任务并恢复默认设置？已保存的快照和云同步关联会保留。"))) return;
   if (!service) return;
   const auto saved = service->savePolicy(target.game, {});
-  if (!saved) return status->setText(saved.error());
+  if (!saved) return setStatus(saved.error());
   load();
-  status->setText(tr("已关闭该实例的自动化。"));
+  setStatus(tr("已关闭该实例的自动化。"));
 }

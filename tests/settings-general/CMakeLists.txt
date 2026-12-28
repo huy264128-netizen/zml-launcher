@@ -13,6 +13,7 @@ enable_testing()
 # 使用真实的配置事务和游戏目录加载路径，不启动首页、下载器或登录会话。
 add_executable(settings_general_test
     ../../src/Gui/LauncherTheme.cpp ../../src/File/ResourceZip.cpp
+    ../../src/Gui/ThemePage.cpp ../../include/Gui/ThemePage.hpp
     ../../src/Gui/GeneralSettingsSection.cpp ../../include/Gui/GeneralSettingsSection.hpp
     ../../src/Gui/SettingsPage.cpp ../../include/Gui/SettingsPage.hpp
     ../../src/Gui/MainWindow.cpp ../../src/Gui/TabManager.cpp
@@ -53,7 +54,7 @@ if(NOT CMAKE_CROSSCOMPILING)
     target_compile_definitions(settings_general_test PRIVATE ZML_TEST_TRANSLATIONS)
 endif()
 
-foreach(scale 1 1.5 2)
+foreach(scale 1 1.25 1.5 2)
     add_test(NAME settings_general_${scale} COMMAND settings_general_test)
     set_tests_properties(settings_general_${scale} PROPERTIES TIMEOUT 60
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QPA_PLATFORMTHEME=;QT_STYLE_OVERRIDE=Fusion;QT_IM_MODULE=compose;QT_IM_MODULES=compose;QT_SCALE_FACTOR=${scale}")

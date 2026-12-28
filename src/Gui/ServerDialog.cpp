@@ -1,6 +1,5 @@
 #include "Gui/ServerDialog.hpp"
 #include "LauncherSpacing_p.hpp"
-#include "AppContext/ServerStatus.hpp"
 #include <QApplication>
 #include <QClipboard>
 #include <QFormLayout>
@@ -10,6 +9,7 @@
 #include <QListWidget>
 #include <QMessageBox>
 #include <QPushButton>
+#include <QTextDocument>
 #include <QVBoxLayout>
 
 ServerDialog::ServerDialog(const QDir &config, QWidget *parent)
@@ -20,6 +20,7 @@ ServerDialog::ServerDialog(const QDir &config, QWidget *parent)
     hint = new QLabel(this);
     hint->setTextFormat(Qt::PlainText);
     hint->setWordWrap(true);
+    hint->installEventFilter(this);
     layout->addWidget(hint);
     list = new QListWidget(this);
     list->setObjectName("serverList");
@@ -66,13 +67,14 @@ ServerDialog::ServerDialog(const QDir &config, QWidget *parent)
     status->setObjectName("serverStatusResult");
     status->setTextFormat(Qt::PlainText);
     status->setWordWrap(true);
-    status->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    status->setTextInteractionFlags(Qt::TextSelectableByMouse | Qt::TextSelectableByKeyboard);
+    status->installEventFilter(this);
     status->setText(tr("尚未查询"));
     form->addRow(tr("状态"), status);
     connect(check, &QPushButton::clicked, this, &ServerDialog::queryStatus);
     connect(address, &QLineEdit::textChanged, this, [this] {
         stopQuery();
-        status->setToolTip({});
+        clearResponse();
         status->setText(tr("尚未查询"));
     });
     layout->addLayout(form);
@@ -125,9 +127,24 @@ ServerDialog::ServerDialog(const QDir &config, QWidget *parent)
 }
 
 void ServerDialog::setLaunchTarget(const QString &target, const QString &blockedReason) {
-    hint->setText(blockedReason.isEmpty() ? tr("点击「启动并加入」会用「%1」进入此服务器，仅对本次启动生效。").arg(target)
-                                          : blockedReason);
+    targetName = target;
+    launchMessage = blockedReason.isEmpty() ? tr("点击「启动并加入」会用「%1」进入此服务器，仅对本次启动生效。").arg(target)
+                                            : blockedReason;
+    updateLaunchHint();
     join->setEnabled(blockedReason.isEmpty());
+}
+
+void ServerDialog::updateLaunchHint() {
+    auto text = launchMessage;
+    if (!targetName.isEmpty()) {
+        const auto metrics = hint->fontMetrics();
+        // 为实例名两侧的引号留出空间，保留操作说明和实例名称的首尾。
+        const auto width = qMax(0, hint->contentsRect().width() - 2 * metrics.height());
+        text.replace(targetName, metrics.elidedText(targetName, Qt::ElideMiddle, width));
+    }
+    hint->setText(text);
+    hint->setAccessibleName(launchMessage);
+    hint->setToolTip(text == launchMessage ? QString{} : Qt::convertFromPlainText(launchMessage));
 }
 
 void ServerDialog::reloadBookmarks() {
@@ -145,7 +162,11 @@ void ServerDialog::reloadBookmarks() {
 }
 
 void ServerDialog::hideEvent(QHideEvent *event) {
-    stopQuery();
+    if (query) {
+        stopQuery();
+        // 返回同一条收藏时地址不变，不会触发 textChanged 清掉查询中的提示。
+        status->setText(tr("已取消查询。"));
+    }
     QWidget::hideEvent(event);
 }
 
@@ -165,7 +186,7 @@ void ServerDialog::queryStatus() {
         return;
     }
     query = new ServerStatusQuery(this);
-    status->setToolTip({});
+    clearResponse();
     check->setText(tr("取消查询"));
     status->setText(tr("正在查询…"));
     connect(query, &ServerStatusQuery::failed, this, [this](const QString &error) {
@@ -174,17 +195,47 @@ void ServerDialog::queryStatus() {
     });
     connect(query, &ServerStatusQuery::succeeded, this, [this](const ServerStatus &result) {
         stopQuery();
-        const auto players = result.online < 0 ? tr("人数未公开")
-            : result.maximum < 0 ? tr("%1 人在线").arg(result.online)
-            : tr("在线 %1 / %2").arg(result.online).arg(result.maximum);
-        const auto version = result.version.isEmpty() ? tr("版本未知") : result.version;
-        const auto motd = result.motd.isEmpty() ? tr("未提供") : result.motd;
-        status->setToolTip("<qt>" + motd.toHtmlEscaped() + "</qt>");
-        status->setText(tr("服务器已响应 · %1 · %2 · %3 ms\n服务器简介  %4")
-            .arg(players, version, QString::number(result.responseMs), status->fontMetrics().elidedText(
-                motd, Qt::ElideRight, qMax(520, status->width() * 2 - 65))));
+        response = result;
+        updateResponse();
     });
     query->start(address->text());
+}
+
+void ServerDialog::clearResponse() {
+    response.reset();
+    status->setToolTip({});
+    status->setAccessibleDescription({});
+}
+
+bool ServerDialog::eventFilter(QObject *watched, QEvent *event) {
+    if (event->type() == QEvent::Resize || event->type() == QEvent::FontChange) {
+        if (watched == hint) updateLaunchHint();
+        else if (watched == status) updateResponse();
+    }
+    return QWidget::eventFilter(watched, event);
+}
+
+void ServerDialog::updateResponse() {
+    if (!response) return;
+    const auto &result = *response;
+    const auto players = result.online < 0 ? tr("人数未公开")
+        : result.maximum < 0 ? tr("%1 人在线").arg(locale().toString(result.online))
+        : tr("在线 %1 / %2").arg(locale().toString(result.online), locale().toString(result.maximum));
+    const auto version = result.version.isEmpty() ? tr("版本未知") : result.version;
+    const auto motd = result.motd.isEmpty() ? tr("未提供") : result.motd;
+    const auto latency = locale().toString(result.responseMs);
+    const auto format = tr("服务器已响应 · %1 · %2 · %3 ms\n服务器简介  %4");
+    // 普通简介保留约两行。遇到不能断行的长串时按单行宽度省略，缩放后从原文重算。
+    const auto fit = [this](const QString &text) {
+        const auto metrics = status->fontMetrics();
+        const int width = status->contentsRect().width();
+        const auto bounds = metrics.boundingRect(QRect(0, 0, width, 0), Qt::TextWordWrap, text);
+        return metrics.elidedText(text, Qt::ElideRight, bounds.width() > width ? width : width * 2);
+    };
+    const auto full = format.arg(players, version, latency, motd);
+    status->setText(format.arg(players, fit(version), latency, fit(motd)));
+    status->setToolTip(Qt::convertFromPlainText(full));
+    status->setAccessibleDescription(full);
 }
 
 void ServerDialog::select(int row) {
@@ -200,8 +251,10 @@ void ServerDialog::select(int row) {
 void ServerDialog::refresh(int row) {
     const QSignalBlocker blocker(list);
     list->clear();
-    for (const auto &item : bookmarks.entries())
-        list->addItem(item.name + "    " + item.address);
+    for (const auto &item : bookmarks.entries()) {
+        auto *rowItem = new QListWidgetItem(item.name + "    " + item.address, list);
+        rowItem->setToolTip(Qt::convertFromPlainText(rowItem->text()));
+    }
     list->setVisible(list->count() > 0);
     emptyBookmarks->setVisible(list->count() == 0);
     list->setCurrentRow(qMin(row, list->count() - 1));

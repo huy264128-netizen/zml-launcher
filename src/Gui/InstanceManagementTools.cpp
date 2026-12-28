@@ -19,6 +19,7 @@
 #include <QPushButton>
 #include <QSignalBlocker>
 #include <QTabWidget>
+#include <QTextDocument>
 #include <algorithm>
 #include <atomic>
 #include <memory>
@@ -30,6 +31,24 @@ namespace au = zml::automation;
 st::SyncTarget targetFor(const DotMinecraft &root, const Instance &item) {
     const auto &spec = item.versionAsInstance && item.usingVersion ? item.usingVersion->spec : item.requiredVersion;
     return {root.dotMinecraftDirectory, item.directory, spec, root.modHashIndex, item.mods};
+}
+
+void showAutomationStatus(QLabel *status, const QDir &game, const QString &message) {
+    const auto pattern = InstanceManagementPage::tr("%1 · %2");
+    const auto full = pattern.arg(game.dirName(), message);
+    const auto metrics = status->fontMetrics();
+    constexpr int sidebarWidth = 300;
+    const auto name = metrics.elidedText(game.dirName(), Qt::ElideMiddle, sidebarWidth * 2 / 3);
+    // 优先保留开头的操作提示。连续的长文件名仍可能挤宽侧栏。
+    const auto summary = metrics.elidedText(message.simplified(), Qt::ElideRight, 2 * sidebarWidth);
+    status->setText(pattern.arg(name, summary));
+    if (status->minimumSizeHint().width() > sidebarWidth) {
+        const auto compact = metrics.elidedText(message.simplified(), Qt::ElideMiddle, sidebarWidth - metrics.height());
+        status->setText(pattern.arg(name, compact));
+    }
+    status->setToolTip(Qt::convertFromPlainText(full));
+    status->setAccessibleName(full);
+    status->show();
 }
 } // namespace
 
@@ -125,10 +144,7 @@ void InstanceManagementPage::setupAutomation() {
         return {};
     });
     const auto show = [this](const QDir &game, const QString &message) {
-        const auto text = tr("%1 · %2").arg(game.dirName(), message);
-        automationStatus->setText(text.size() > 130 ? text.left(129) + QStringLiteral("…") : text);
-        automationStatus->setToolTip(text.toHtmlEscaped());
-        automationStatus->show();
+        showAutomationStatus(automationStatus, game, message);
     };
     connect(policies, &au::InstanceAutomation::stageChanged, this,
             [this, show](QUuid id, QDir game, au::Stage stage) {
@@ -181,10 +197,8 @@ void InstanceManagementPage::syncWatchers() {
         else policies->forget(QDir(path));
     }
     for (const auto &path : std::as_const(paths)) {
-        if (const auto result = policies->watch(QDir(path)); !result) {
-            automationStatus->setText(tr("%1 · %2").arg(QDir(path).dirName(), result.error()));
-            automationStatus->show();
-        }
+        if (const auto result = policies->watch(QDir(path)); !result)
+            showAutomationStatus(automationStatus, QDir(path), result.error());
     }
     watched = std::move(paths);
 }

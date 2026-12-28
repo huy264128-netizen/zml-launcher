@@ -1,13 +1,12 @@
 #include "Gui/AccountsSettingsSection.hpp"
 #include "Account/SkinService.hpp"
 #include "AppContext/AppContext.hpp"
-#include <QApplication>
+#include "LauncherIcon_p.hpp"
 #include <QBoxLayout>
 #include <QComboBox>
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QGroupBox>
-#include <QIconEngine>
 #include <QLabel>
 #include <QListWidget>
 #include <QMessageBox>
@@ -30,37 +29,6 @@ QUuid accountId(const QString &value) {
   const auto id = QUuid::fromRfc4122(QByteArray::fromHex(value.toLatin1()));
   return key(id) == value ? id : QUuid{};
 }
-
-// 平台无头像图标时，按启动器当前调色板绘制。
-class AccountIcon final : public QIconEngine {
-public:
-  QIconEngine *clone() const override { return new AccountIcon; }
-  void paint(QPainter *p, const QRect &rect, QIcon::Mode mode,
-             QIcon::State) override {
-    const auto palette = QApplication::palette();
-    const bool dark = palette.base().color().lightness() <
-                      palette.text().color().lightness();
-    const auto accent = palette.highlight().color();
-    const auto target = dark ? QColor(Qt::white) : palette.text().color();
-    const float ratio = dark ? 0.36f : 0.20f;
-    const QColor selectedColor = QColor::fromRgbF(
-        accent.redF() + (target.redF() - accent.redF()) * ratio,
-        accent.greenF() + (target.greenF() - accent.greenF()) * ratio,
-        accent.blueF() + (target.blueF() - accent.blueF()) * ratio);
-    const auto color = mode == QIcon::Selected
-                           ? selectedColor
-                           : palette.windowText().color();
-    p->save();
-    p->setRenderHint(QPainter::Antialiasing);
-    p->translate(rect.topLeft());
-    p->scale(rect.width() / 16., rect.height() / 16.);
-    p->setPen(QPen(color, 1.4, Qt::SolidLine, Qt::RoundCap));
-    p->setBrush(Qt::NoBrush);
-    p->drawEllipse(QPointF(8, 5), 3, 3);
-    p->drawArc(QRectF(2, 10, 12, 8), 0, 180 * 16);
-    p->restore();
-  }
-};
 
 // 名称只用于展示。即使列表重排，操作也必须重新按唯一 UUID 取资料。
 const MicrosoftOnlineProfile *profile(const AppContext &context, QUuid id) {
@@ -325,14 +293,33 @@ void AccountsSettingsSection::Form::build() {
 }
 
 void AccountsSettingsSection::Form::reflow(int width) {
+  // 表单可能已经被横排按钮的最小宽度撑开，按滚动区实际可见宽度换行。
+  if (const auto *viewport = page->parentWidget())
+    width = qMin(width, viewport->width());
+  const auto margins = page->layout()->contentsMargins();
+  width -= margins.left() + margins.right();
   const int unit = qMax(16, page->fontMetrics().height());
   auto direction = [width](int threshold) {
-    return width < threshold ? QBoxLayout::TopToBottom
-                             : QBoxLayout::LeftToRight;
+    // 达到最小宽度时就换行，否则继续缩窄只会调整视口，不再触发表单的 resizeEvent。
+    return width <= threshold ? QBoxLayout::TopToBottom
+                              : QBoxLayout::LeftToRight;
   };
+  const auto rowWidth = [](const QBoxLayout *row) {
+    int required = 0;
+    for (int i = 0; i < row->count(); ++i) {
+      const auto *item = row->itemAt(i);
+      if (!item->isEmpty())
+        required += (required ? row->spacing() : 0) + item->sizeHint().width();
+    }
+    return required;
+  };
+  const auto *box = defaults->parentWidget();
+  const auto inset = box->contentsMargins() + box->layout()->contentsMargins();
   panels->setDirection(direction(qMax(550, unit * 28)));
-  defaultActions->setDirection(direction(unit * 24));
-  accountActions->setDirection(direction(unit * 22));
+  defaultActions->setDirection(direction(qMax(
+      unit * 24, rowWidth(defaultActions) + inset.left() + inset.right())));
+  accountActions->setDirection(
+      direction(qMax(unit * 22, rowWidth(accountActions))));
 }
 
 void AccountsSettingsSection::Form::connectActions() {
@@ -578,6 +565,8 @@ void AccountsSettingsSection::Form::synchronize(QUuid prefer) {
                                      accounts);
     item->setData(Qt::UserRole, entry.uuid);
     item->setData(Qt::UserRole + 1, verified);
+    item->setToolTip(item->text());
+    item->setData(Qt::AccessibleTextRole, item->text());
     defaults->addItem(name, key(entry.uuid));
     if (entry.uuid == wanted)
       row = accounts->count() - 1;
@@ -638,6 +627,8 @@ void AccountsSettingsSection::Form::update() {
   retry->setVisible(loadFailed);
   retry->setEnabled(loadFailed && !loading && now.canRetryLoad &&
                     services.retryLoad);
+  defaults->setToolTip(defaults->currentText());
+  reflow(page->width());
 
   QStringList reasons;
   if (loading || (!loaded && !loadFailed)) {
@@ -1104,8 +1095,7 @@ SettingsPage::Page
 makeAccountsSettingsPage(AppContext &context,
                          AccountsSettingsSection::Services services) {
   return {QStringLiteral("accounts"), AccountsSettingsSection::tr("游戏账号"),
-          QIcon::fromTheme(QStringLiteral("avatar-default"),
-                           QIcon(new AccountIcon)),
+          LauncherIcon::make(LauncherIcon::Accounts),
           30, [&context, services = std::move(services)](QWidget *parent) {
             return new Section(context, services, parent);
           }};

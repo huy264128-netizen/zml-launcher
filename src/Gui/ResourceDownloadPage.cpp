@@ -36,6 +36,7 @@
 #include <QSignalBlocker>
 #include <QSplitter>
 #include <QStyledItemDelegate>
+#include <QTextDocument>
 #include <QToolButton>
 #include <QVBoxLayout>
 #include <QtConcurrent/QtConcurrentRun>
@@ -50,6 +51,7 @@ enum ProjectItemRole {
   ProjectSummaryRole = Qt::UserRole + 1,
   ProjectIconUrlRole,
   ProjectPixmapRole,
+  ProjectFallbackRole,
 };
 
 enum ReleaseItemRole {
@@ -99,8 +101,8 @@ QString summarizeList(const QStringList &items, int limit) {
   if (items.size() <= limit)
     return items.join(QStringLiteral(", "));
   QStringList head = items.mid(0, limit);
-  return QObject::tr("%1 +%2").arg(head.join(QStringLiteral(", ")))
-      .arg(items.size() - limit);
+  return QObject::tr("%1 +%2").arg(head.join(QStringLiteral(", ")),
+                                   QString::number(items.size() - limit));
 }
 
 bool isLoopbackHost(const QString &host) {
@@ -180,6 +182,34 @@ QString elideTwoLines(const QString &text, const QFontMetrics &fm, int width,
   return first;
 }
 
+class ProjectCardLabel final : public QLabel {
+public:
+  explicit ProjectCardLabel(QWidget *parent) : QLabel(parent) {
+    setTextFormat(Qt::PlainText);
+    setWordWrap(true);
+    setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+  }
+
+protected:
+  void paintEvent(QPaintEvent *event) override {
+    const auto area = contentsRect();
+    const auto fm = fontMetrics();
+    const auto bounds = fm.boundingRect(area, Qt::TextWordWrap, text());
+    if (bounds.width() <= area.width() && bounds.height() <= area.height())
+      return QLabel::paintEvent(event);
+
+    // 分栏过窄时只省略绘制内容，提示和辅助功能仍能读到完整原文。
+    QString second;
+    const auto first = area.height() >= 2 * fm.lineSpacing()
+                           ? elideTwoLines(text(), fm, area.width(), &second)
+                           : fm.elidedText(text(), Qt::ElideRight, area.width());
+    QPainter painter(this);
+    painter.setPen(palette().color(foregroundRole()));
+    painter.drawText(area, Qt::AlignLeft | Qt::AlignVCenter,
+                     second.isEmpty() ? first : first + '\n' + second);
+  }
+};
+
 class ProjectItemDelegate final : public QStyledItemDelegate {
 public:
   using QStyledItemDelegate::QStyledItemDelegate;
@@ -207,11 +237,14 @@ public:
     style->drawPrimitive(QStyle::PE_PanelItemViewItem, &opt, painter,
                          opt.widget);
 
-    const QColor textCol = opt.palette.color(QPalette::Text);
+    const auto *theme = ThemeColors::current();
+    const bool selected = opt.state.testFlag(QStyle::State_Selected);
+    const QColor textCol = theme && selected ? theme->selectionText : opt.palette.color(QPalette::Text);
     const QColor baseCol = opt.palette.color(QPalette::Base);
     const bool dark = baseCol.lightness() < textCol.lightness();
-    const QColor mutedCol = mixColor(baseCol, textCol, dark ? 0.66 : 0.60);
-    const QColor dividerCol = mixColor(baseCol, textCol, dark ? 0.11 : 0.08);
+    const QColor mutedCol = theme ? (selected ? textCol : theme->secondary)
+                                  : mixColor(baseCol, textCol, dark ? 0.66 : 0.60);
+    const QColor dividerCol = theme ? theme->line : mixColor(baseCol, textCol, dark ? 0.11 : 0.08);
 
     const QRect content = opt.rect.adjusted(14, 10, -14, -10);
     using ResourceItemStyle::iconSize;
@@ -295,12 +328,15 @@ public:
     style->drawPrimitive(QStyle::PE_PanelItemViewItem, &opt, painter,
                          opt.widget);
 
-    const QColor textCol = opt.palette.color(QPalette::Text);
+    const auto *theme = ThemeColors::current();
+    const bool selected = opt.state.testFlag(QStyle::State_Selected);
+    const QColor textCol = theme && selected ? theme->selectionText : opt.palette.color(QPalette::Text);
     const QColor baseCol = opt.palette.color(QPalette::Base);
     const bool dark = baseCol.lightness() < textCol.lightness();
-    const QColor mutedCol = mixColor(baseCol, textCol, dark ? 0.68 : 0.62);
-    const QColor subtleCol = mixColor(baseCol, textCol, dark ? 0.52 : 0.48);
-    const QColor dividerCol = mixColor(baseCol, textCol, dark ? 0.11 : 0.08);
+    const QColor mutedCol = theme ? (selected ? textCol : theme->secondary)
+                                  : mixColor(baseCol, textCol, dark ? 0.68 : 0.62);
+    const QColor subtleCol = theme ? mutedCol : mixColor(baseCol, textCol, dark ? 0.52 : 0.48);
+    const QColor dividerCol = theme ? theme->line : mixColor(baseCol, textCol, dark ? 0.11 : 0.08);
 
     const QRect content = opt.rect.adjusted(16, 10, -16, -10);
 
@@ -346,23 +382,23 @@ public:
     QColor badgeFg;
     switch (channel) {
     case ModRelease::Channel::Stable:
-      badgeBg = dark ? QColor(16, 185, 129, 46) : QColor(16, 185, 129, 32);
-      badgeFg = dark ? QColor(QStringLiteral("#34d399"))
+      badgeBg = theme ? theme->successTint : dark ? QColor(16, 185, 129, 46) : QColor(16, 185, 129, 32);
+      badgeFg = theme ? theme->successText : dark ? QColor(QStringLiteral("#34d399"))
                      : QColor(QStringLiteral("#047857"));
       break;
     case ModRelease::Channel::Beta:
-      badgeBg = dark ? QColor(245, 158, 11, 48) : QColor(245, 158, 11, 34);
-      badgeFg = dark ? QColor(QStringLiteral("#fbbf24"))
+      badgeBg = theme ? theme->warningTint : dark ? QColor(245, 158, 11, 48) : QColor(245, 158, 11, 34);
+      badgeFg = theme ? theme->warningText : dark ? QColor(QStringLiteral("#fbbf24"))
                      : QColor(QStringLiteral("#b45309"));
       break;
     case ModRelease::Channel::Alpha:
-      badgeBg = dark ? QColor(239, 68, 68, 48) : QColor(239, 68, 68, 30);
-      badgeFg = dark ? QColor(QStringLiteral("#f87171"))
+      badgeBg = theme ? theme->dangerTint : dark ? QColor(239, 68, 68, 48) : QColor(239, 68, 68, 30);
+      badgeFg = theme ? theme->dangerText : dark ? QColor(QStringLiteral("#f87171"))
                      : QColor(QStringLiteral("#b91c1c"));
       break;
     case ModRelease::Channel::Unknown:
-      badgeBg = mixColor(baseCol, textCol, dark ? 0.14 : 0.08);
-      badgeFg = mutedCol;
+      badgeBg = theme ? theme->badge : mixColor(baseCol, textCol, dark ? 0.14 : 0.08);
+      badgeFg = theme ? theme->badgeText : mutedCol;
       break;
     }
     const QRect badgeRect(content.left() + actualVersionW + 8,
@@ -392,11 +428,11 @@ public:
       const QRect warnRect(content.right() - warningW + 1, row2Top, warningW,
                            smallFm.height() + 2);
       painter->setPen(Qt::NoPen);
-      painter->setBrush(dark ? QColor(239, 68, 68, 40)
+      painter->setBrush(theme ? theme->warningTint : dark ? QColor(239, 68, 68, 40)
                              : QColor(239, 68, 68, 26));
       painter->drawRoundedRect(warnRect, 5, 5);
       painter->setFont(badgeFont);
-      painter->setPen(dark ? QColor(QStringLiteral("#f87171"))
+      painter->setPen(theme ? theme->warningText : dark ? QColor(QStringLiteral("#f87171"))
                            : QColor(QStringLiteral("#b91c1c")));
       painter->drawText(warnRect, Qt::AlignCenter, warning);
       warningW += 8;
@@ -445,8 +481,8 @@ ResourceDownloadPage::ResourceDownloadPage(
       keyword(new QLineEdit), projectsCount(new QLabel(controls)),
       projects(new QListWidget), projectCard(new QFrame(controls)),
       projectIcon(new QLabel(projectCard)),
-      projectTitle(new QLabel(projectCard)),
-      projectSummary(new QLabel(projectCard)),
+      projectTitle(new ProjectCardLabel(projectCard)),
+      projectSummary(new ProjectCardLabel(projectCard)),
       openProjectPage(new QPushButton(tr("项目主页"), projectCard)),
       toggleDetails(new QToolButton(projectCard)),
       versionsCount(new QLabel(controls)), channelFilter(new QComboBox),
@@ -611,9 +647,7 @@ ResourceDownloadPage::ResourceDownloadPage(
   projectIcon->setScaledContents(true);
   auto *cardText = new QVBoxLayout;
   cardText->setSpacing(2);
-  projectTitle->setTextFormat(Qt::PlainText);
-  projectSummary->setTextFormat(Qt::PlainText);
-  projectSummary->setWordWrap(true);
+  projectTitle->setMinimumWidth(6 * projectTitle->fontMetrics().height());
   cardText->addWidget(projectTitle);
   cardText->addWidget(projectSummary);
   auto *cardActions = new QHBoxLayout;
@@ -795,6 +829,23 @@ ResourceKind ResourceDownloadPage::kind() const {
   return static_cast<ResourceKind>(kindPicker->currentData().toInt());
 }
 
+void ResourceDownloadPage::changeEvent(QEvent *event) {
+  QWidget::changeEvent(event);
+  if (event->type() != QEvent::PaletteChange || projectResults.isEmpty())
+    return;
+  // 只刷新本地生成的占位符，远端提供的项目图标保持原样。
+  for (int row = 0; row < projects->count() && row < projectResults.size(); ++row) {
+    auto *item = projects->item(row);
+    if (!item->data(ProjectFallbackRole).toBool())
+      continue;
+    const auto &project = projectResults.at(row);
+    const auto pixmap = fallbackIcon(project.name, project.kind);
+    item->setData(ProjectPixmapRole, pixmap);
+    if (row == projects->currentRow())
+      projectIcon->setPixmap(pixmap);
+  }
+}
+
 QPixmap ResourceDownloadPage::fallbackIcon(const QString &name,
                                            ResourceKind resourceKind) const {
   QImage img(kIconRenderSize, kIconRenderSize,
@@ -858,6 +909,7 @@ void ResourceDownloadPage::applyLoadedIcon(const QUrl &url,
   for (int i = 0; i < projects->count(); ++i) {
     auto *item = projects->item(i);
     if (item->data(ProjectIconUrlRole).toString() == key) {
+      item->setData(ProjectFallbackRole, false);
       item->setData(ProjectPixmapRole, pixmap);
       updatedList = true;
     }
@@ -889,9 +941,10 @@ void ResourceDownloadPage::updateProjectHeader() {
 
   projectCard->show();
   projectTitle->setText(project.name);
+  projectTitle->setToolTip(Qt::convertFromPlainText(project.name));
   projectSummary->setText(project.summary);
   projectSummary->setVisible(!project.summary.isEmpty());
-  projectSummary->setToolTip(project.summary);
+  projectSummary->setToolTip(Qt::convertFromPlainText(project.summary));
   openProjectPage->setVisible(project.projectUrl.isValid());
   toggleDetails->setEnabled(true);
 }
@@ -996,7 +1049,7 @@ void ResourceDownloadPage::rebuildVersionList(int preferredReleaseIndex) {
       tip << tr("支持版本：%1").arg(release.minecraftVersions.join(", "));
     if (primaryFile)
       tip << tr("文件：%1").arg(primaryFile->fileName);
-    item->setToolTip(tip.join('\n'));
+    item->setToolTip(Qt::convertFromPlainText(tip.join('\n')));
 
     if (i == preferredReleaseIndex)
       selectRow = versions->count() - 1;
@@ -1361,7 +1414,7 @@ void ResourceDownloadPage::updateInstanceInfo() {
     }
     path = dir->path();
   }
-  instancePicker->setToolTip(QDir::toNativeSeparators(path).toHtmlEscaped());
+  instancePicker->setToolTip(Qt::convertFromPlainText(QDir::toNativeSeparators(path)));
   if (kind() == ResourceKind::Mod && target->filter.loader.isEmpty())
     instanceSummary->setText(tr("此实例未配置支持的模组加载器。请选择其他实例，或在「首页 → 基本设置」中配置加载器。"));
   else if (kind() == ResourceKind::ShaderPack)
@@ -1440,15 +1493,15 @@ void ResourceDownloadPage::search(bool nextPage) {
             if (!iconKey.isEmpty() && iconCache.contains(iconKey)) {
               item->setData(ProjectPixmapRole, iconCache.value(iconKey));
             } else {
+              item->setData(ProjectFallbackRole, true);
               item->setData(ProjectPixmapRole,
                             fallbackIcon(project.name, project.kind));
               if (project.iconUrl.isValid())
                 requestProjectIcon(project.iconUrl);
             }
-            item->setToolTip(project.summary.isEmpty()
-                                 ? project.name
-                                 : project.name + QStringLiteral("\n") +
-                                       project.summary);
+            item->setToolTip(Qt::convertFromPlainText(
+                project.summary.isEmpty() ? project.name
+                                          : project.name + '\n' + project.summary));
           }
           projectCursor = result->nextCursor;
           projectsCount->setText(
@@ -1720,7 +1773,7 @@ void ResourceDownloadPage::resolveForInstance(
       .then(this, [this, ref, filter, target, library, index, instanceMods,
                    choices, reservation](ModInstallPlan plan) {
         if (!plan.unresolved.isEmpty()) {
-          status->setText(tr("找不到可用的必需前置，未开始安装。"));
+          status->setText(tr("依赖检查未通过，未开始安装。"));
           showDetailsMessage(plan.unresolved.join('\n'));
           setBusy(false);
           return;

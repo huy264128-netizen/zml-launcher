@@ -1,4 +1,5 @@
 #include "Gui/InstanceTreeWidget.hpp"
+#include "Gui/ThemeColors.hpp"
 #include "GameInstance/dotMinecraft.hpp"
 #include <QAction>
 #include <QDrag>
@@ -20,6 +21,7 @@
 #include <QSet>
 #include <QStyle>
 #include "LauncherIcon_p.hpp"
+#include <QTextDocument>
 #include <QTreeWidget>
 #include <QVariantAnimation>
 #include <QVBoxLayout>
@@ -134,7 +136,8 @@ protected:
         painter->save();
         painter->setRenderHint(QPainter::Antialiasing);
         painter->setOpacity(highlight.currentValue().toReal());
-        auto accent = palette().highlight().color();
+        const auto *theme = ThemeColors::current();
+        auto accent = theme ? theme->focus : palette().highlight().color();
         painter->setPen(accent);
         accent.setAlpha(42);
         painter->setBrush(accent);
@@ -165,7 +168,8 @@ private:
         preview.fill(Qt::transparent);
         QPainter painter(&preview);
         painter.setRenderHint(QPainter::Antialiasing);
-        painter.setPen(palette().highlight().color());
+        const auto *theme = ThemeColors::current();
+        painter.setPen(theme ? theme->focus : palette().highlight().color());
         painter.setBrush(palette().base());
         painter.drawRoundedRect(QRectF(QPointF(), size).adjusted(1, 1, -1, -1), 7, 7);
         item->icon(0).paint(&painter, 10, (size.height() - icon) / 2, icon, icon);
@@ -293,8 +297,8 @@ void InstanceTreeWidget::refresh() {
     auto *root = new QTreeWidgetItem(tree, {tr("所有实例")});
     root->setData(0, nameRole, QString{});
     root->setData(0, folderRole, true);
-    const QIcon folderIcon(new LauncherIcon(LauncherIcon::Folder));
-    const QIcon instanceIcon(new LauncherIcon(LauncherIcon::Instance));
+    const auto folderIcon = LauncherIcon::make(LauncherIcon::Folder);
+    const auto instanceIcon = LauncherIcon::make(LauncherIcon::Instance);
     root->setIcon(0, folderIcon);
     root->setToolTip(0, tr("右键管理分组，拖到这里可移出分组。"));
     root->setFlags((root->flags() & ~Qt::ItemIsDragEnabled) | Qt::ItemIsDropEnabled);
@@ -315,6 +319,7 @@ void InstanceTreeWidget::refresh() {
             const bool folder = folders.contains(name);
             auto *item = new QTreeWidgetItem(items.value(parentName), {name});
             item->setData(0, nameRole, name);
+            item->setToolTip(0, Qt::convertFromPlainText(name));
             item->setData(0, folderRole, folder);
             item->setFlags((item->flags() | Qt::ItemIsDragEnabled) & ~Qt::ItemIsDropEnabled);
             if (folder) item->setFlags(item->flags() | Qt::ItemIsDropEnabled);
@@ -337,7 +342,13 @@ void InstanceTreeWidget::refresh() {
 
 void InstanceTreeWidget::updateSelectedInstance() {
     const auto name = minecraft.selectedInstance;
-    selection->setText(name.isEmpty() ? tr("双击或按回车选择实例") : tr("当前实例 · %1").arg(name));
+    const auto pattern = tr("当前实例 · %1");
+    const auto full = name.isEmpty() ? tr("双击或按回车选择实例") : pattern.arg(name);
+    const auto metrics = selection->fontMetrics();
+    const auto shortName = metrics.elidedText(name, Qt::ElideMiddle, 32 * metrics.averageCharWidth());
+    selection->setText(name.isEmpty() ? full : pattern.arg(shortName));
+    selection->setToolTip(name.isEmpty() ? QString{} : Qt::convertFromPlainText(full));
+    selection->setAccessibleName(full);
     selection->setVisible(!minecraft.instances.isEmpty());
     for (auto it = items.cbegin(); it != items.cend(); ++it) {
         auto font = it.value()->font(0);

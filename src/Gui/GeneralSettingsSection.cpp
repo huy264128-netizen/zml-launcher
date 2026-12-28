@@ -1,9 +1,8 @@
 #include "Gui/GeneralSettingsSection.hpp"
 #include "AppContext/AppContext.hpp"
 #include "Gui/LaunchModeSelector.hpp"
-#include "Gui/LauncherTheme.hpp"
-#include "Gui/MainWindow.hpp"
-#include <QApplication>
+#include "Gui/ThemePage.hpp"
+#include "LauncherIcon_p.hpp"
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QGridLayout>
@@ -12,7 +11,6 @@
 #include <QPushButton>
 #include <QSet>
 #include <QSignalBlocker>
-#include <QStyle>
 #include <QToolButton>
 #include <QVBoxLayout>
 #include <optional>
@@ -73,7 +71,7 @@ SettingsPage::Page
 makeGeneralSettingsPage(AppContext &context,
                         GeneralSettingsSection::Services services) {
   return {"general", GeneralSettingsSection::tr("常规"),
-          QApplication::style()->standardIcon(QStyle::SP_DirHomeIcon), 10,
+          LauncherIcon::make(LauncherIcon::General), 10,
           [&context, services = std::move(services)](QWidget *parent) {
             return new GeneralSettingsSection(context, services, parent);
           }};
@@ -176,22 +174,15 @@ GeneralSettingsSection::GeneralSettingsSection(AppContext &context,
   options->addLayout(preferences);
 
   auto *appearance = new QHBoxLayout;
-  theme = new QComboBox(preferencesPanel);
-  theme->setObjectName("launcherTheme");
-  theme->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
-  theme->setMinimumContentsLength(5);
-  importTheme = new QPushButton(tr("导入主题…"), preferencesPanel);
-  importTheme->setObjectName("importTheme");
-  importTheme->setToolTip(tr("仅导入可信的 QSS 文件或含 theme.qss 的 ZIP 包。保存设置后切换主题，取消更改会保留已导入的文件。"));
-  appearance->addWidget(label(tr("界面主题"), preferencesPanel, theme));
-  appearance->addWidget(theme, 1);
-  appearance->addWidget(importTheme);
-  options->addLayout(appearance);
+  openThemes = new QPushButton(tr("主题中心…"), preferencesPanel);
+  openThemes->setObjectName("openThemeCenter");
+  openThemes->setToolTip(tr("预览、导入和应用主题。不会提交本页的其他更改。"));
   themeInfo = label({}, preferencesPanel);
-  themeInfo->hide();
-  options->addWidget(themeInfo);
-  connect(importTheme, &QPushButton::clicked, this,
-          &GeneralSettingsSection::browseTheme);
+  themeInfo->setObjectName("currentLauncherTheme");
+  themeInfo->setMinimumWidth(0);
+  appearance->addWidget(themeInfo, 1);
+  appearance->addWidget(openThemes);
+  options->addLayout(appearance);
 
   auto *actions = new QHBoxLayout;
   deferHint = label(tr("稍后设置会放弃更改，下次启动再提醒。"), this);
@@ -239,10 +230,6 @@ GeneralSettingsSection::GeneralSettingsSection(AppContext &context,
   };
   connect(launchMode, &QComboBox::currentIndexChanged, this, selectionChanged);
   connect(language, &QComboBox::currentIndexChanged, this, selectionChanged);
-  connect(theme, &QComboBox::currentIndexChanged, this, [this, selectionChanged] {
-    themeInfo->hide();
-    selectionChanged();
-  });
   if (this->services.connectChanges)
     this->services.connectChanges(*this);
 }
@@ -252,8 +239,6 @@ void GeneralSettingsSection::syncControls() {
   directory->setEnabled(canWrite());
   launchMode->setEnabled(canWrite());
   language->setEnabled(canWrite());
-  theme->setEnabled(canWrite());
-  importTheme->setEnabled(canWrite());
   addExisting->setEnabled(canWrite());
   newDirectory->setEnabled(canWrite());
   retry->setEnabled(!current.busy);
@@ -264,6 +249,7 @@ void GeneralSettingsSection::syncControls() {
 
 void GeneralSettingsSection::showEvent(QShowEvent *event) {
   SettingsSection::showEvent(event);
+  updateTheme();
   // 容器不会向有草稿的页面发送 refreshRequested。
   if (state().dirty)
     contextChanged();
@@ -282,8 +268,6 @@ void GeneralSettingsSection::load() {
   savedDirectory = context.settings.defaultDirectory;
   savedMode = context.settings.defaultLaunchMode;
   savedLanguage = context.settings.language;
-  savedTheme = context.settings.theme;
-  loadThemes(savedTheme);
   firstSetup = context.requireInit;
   explicitlySelected = false;
   initialText = QDir::toNativeSeparators(context.initialGameDirectory());
@@ -379,7 +363,6 @@ void GeneralSettingsSection::directoryEdited(bool selected) {
 QString GeneralSettingsSection::validationError() const {
   if (context.settings.defaultDirectory != savedDirectory ||
       context.settings.language != savedLanguage ||
-      context.settings.theme != savedTheme ||
       context.settings.defaultLaunchMode != savedMode ||
       firstSetup != context.requireInit ||
       (directory->currentText() == initialText &&
@@ -431,7 +414,6 @@ void GeneralSettingsSection::updateForm() {
       directory->currentText() != initialText ||
       launchMode->currentData().toString() != savedMode ||
       language->currentData().toString() != savedLanguage ||
-      theme->currentData().toString() != savedTheme ||
       (explicitlySelected && (!known || path != savedDirectory)) ||
       !saveError.isEmpty();
   State next{.writable = permitted(), .dirty = dirty};
@@ -462,40 +444,18 @@ void GeneralSettingsSection::updateForm() {
   setState(next);
 }
 
-void GeneralSettingsSection::loadThemes(const QString &selection) {
-  const QSignalBlocker block(theme);
-  theme->clear();
-  theme->addItem(tr("默认主题"), QString{});
-  for (const auto &name : LauncherTheme::installed(context.launcherProfileDir))
-    theme->addItem(name, name);
-  if (theme->findData(selection) < 0)
-    theme->addItem(tr("不可用的主题"), selection);
-  theme->setCurrentIndex(theme->findData(selection));
-  themeInfo->setText(tr("无法加载所选主题，当前使用默认主题。请选择其他主题或保存默认主题。"));
-  themeInfo->setVisible(!LauncherTheme::style(context.launcherProfileDir, selection));
-}
-
-void GeneralSettingsSection::browseTheme() {
-  if (!canWrite() || !permitted())
-    return updateForm();
-  auto *picker = new QFileDialog(this, tr("导入主题"), {},
-                                 tr("主题文件 (*.qss *.zip)"));
-  picker->setFileMode(QFileDialog::ExistingFile);
-  picker->setAttribute(Qt::WA_DeleteOnClose);
-  connect(picker, &QFileDialog::fileSelected, this, [this](const QString &path) {
-    if (!canWrite() || !permitted())
-      return updateForm();
-    auto result = LauncherTheme::install(context.launcherProfileDir, path);
-    if (!result) {
-      themeInfo->setText(result.error());
-      themeInfo->show();
-      return;
-    }
-    loadThemes(*result);
-    saveError.clear();
-    updateForm();
-  });
-  picker->open();
+void GeneralSettingsSection::updateTheme() {
+  auto *center = window()->findChild<ThemePage *>();
+  openThemes->setEnabled(center != nullptr);
+  if (!center)
+    return;
+  connect(openThemes, &QPushButton::clicked, center, &ThemePage::open,
+          Qt::UniqueConnection);
+  connect(center, &ThemePage::currentChanged, this,
+          &GeneralSettingsSection::updateTheme, Qt::UniqueConnection);
+  themeInfo->setText(tr("当前主题：%1").arg(center->current().name));
+  themeInfo->setToolTip(center->notice());
+  openThemes->setAccessibleDescription(themeInfo->text());
 }
 
 void GeneralSettingsSection::browse(bool create) {
@@ -544,12 +504,6 @@ void GeneralSettingsSection::save(bool finishSetup) {
     return updateForm();
   const auto path = directoryPath();
   const auto mode = launchMode->currentData().toString();
-  const auto selectedTheme = theme->currentData().toString();
-  const auto style = LauncherTheme::style(context.launcherProfileDir, selectedTheme);
-  if (!style && selectedTheme != savedTheme) {
-    saveError = style.error();
-    return updateForm();
-  }
   try {
     auto root = DotMinecraft::create(QDir(path), context);
     if (!permitted() || !validationError().isEmpty())
@@ -560,7 +514,6 @@ void GeneralSettingsSection::save(bool finishSetup) {
     // 只合并本页拥有的字段。目录自身的运行方式优先于新目录默认值。
     auto candidate = context.settings;
     candidate.defaultDirectory = path;
-    candidate.theme = selectedTheme;
     candidate.language = language->currentData().toString();
     candidate.defaultLaunchMode = mode;
     root.launchMode = registeredMode(context, path).value_or(mode);
@@ -577,10 +530,6 @@ void GeneralSettingsSection::save(bool finishSetup) {
   } catch (const std::exception &) {
     saveError = tr("无法创建游戏目录。请检查路径、子目录和写入权限后重试。");
     return updateForm();
-  }
-  if (selectedTheme != savedTheme) {
-    if (auto *host = dynamic_cast<MainWindow *>(window()))
-      host->setThemeStyle(*style);
   }
   load();
   services.refreshHome();

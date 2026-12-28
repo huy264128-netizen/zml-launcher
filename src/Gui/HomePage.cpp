@@ -23,9 +23,13 @@
 #include <QStackedWidget>
 #include <QTabBar>
 #include <QTabWidget>
+#include <QTextDocument>
+#include <QTextOption>
 #include <QToolButton>
 
+#include <QApplication>
 #include <QCheckBox>
+#include <QChildEvent>
 #include <QComboBox>
 #include <QFileDialog>
 #include <QFileInfo>
@@ -34,6 +38,7 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QPushButton>
+#include <QScreen>
 #include <QSignalBlocker>
 #include <QStyle>
 #include <QVBoxLayout>
@@ -47,6 +52,77 @@ QLabel *plainLabel(QWidget *parent, const QString &name = {}) {
     label->setTextFormat(Qt::PlainText);
     label->setWordWrap(true);
     return label;
+}
+
+// 目录名可能没有断词点。只改变排版，让原生选择、复制和路径值始终使用原文。
+class WorkingDirectoryLabel final : public QLabel {
+public:
+    explicit WorkingDirectoryLabel(QWidget *parent) : QLabel(parent) {
+        setObjectName("gameWorkingDirectory");
+        setTextFormat(Qt::PlainText);
+        setTextInteractionFlags(Qt::TextSelectableByMouse | Qt::TextSelectableByKeyboard);
+        setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+        setWordWrap(true);
+    }
+
+    int heightForWidth(int width) const override { return wrappedHeight(this, width); }
+
+protected:
+    bool event(QEvent *event) override {
+        const bool handled = QLabel::event(event);
+        if (event->type() == QEvent::Resize) {
+            wrappedHeight(this, width());
+        } else if (event->type() == QEvent::ChildPolished) {
+            auto *tip = qobject_cast<QLabel *>(static_cast<QChildEvent *>(event)->child());
+            if (tip && tip->windowType() == Qt::ToolTip)
+                tip->installEventFilter(this);
+        } else if (event->type() == QEvent::ToolTip) {
+            // 从其他控件移入时，Qt 可能复用已显示的提示，不再触发 Show。
+            for (auto *window : QApplication::topLevelWidgets())
+                if (window->windowType() == Qt::ToolTip && window->isVisible())
+                    fitToolTip(qobject_cast<QLabel *>(window));
+        }
+        return handled;
+    }
+
+    bool eventFilter(QObject *object, QEvent *event) override {
+        if (event->type() == QEvent::Show)
+            fitToolTip(qobject_cast<QLabel *>(object));
+        return QLabel::eventFilter(object, event);
+    }
+
+private:
+    void fitToolTip(QLabel *tip) const {
+        if (!tip || tip->text() != toolTip()) return;
+        const QRect available = tip->screen()->availableGeometry();
+        if (tip->frameGeometry().width() <= available.width()) return;
+        const int width = available.width() * 2 / 3;
+        tip->resize(width, wrappedHeight(tip, width));
+        wrappedHeight(tip, width);
+        const QRect frame = tip->frameGeometry();
+        const QSize room = (available.size() - frame.size()).expandedTo({0, 0});
+        tip->move(qBound(available.left(), frame.left(), available.left() + room.width()),
+                  qBound(available.top(), frame.top(), available.top() + room.height()));
+    }
+
+    static int wrappedHeight(const QLabel *label, int width) {
+        // QLabel 重新布局时会重置换行方式，先让它准备好当前文本和可用宽度。
+        const int original = label->QLabel::heightForWidth(width);
+        auto *document = label->findChild<QTextDocument *>();
+        if (!document) return original;
+        auto option = document->defaultTextOption();
+        if (option.wrapMode() == QTextOption::WrapAtWordBoundaryOrAnywhere) return original;
+        option.setWrapMode(QTextOption::WrapAtWordBoundaryOrAnywhere);
+        document->setDefaultTextOption(option);
+        return label->QLabel::heightForWidth(width);
+    }
+};
+
+void updateSelectorHint(QComboBox *selector) {
+    const bool selected = selector->currentIndex() >= 0;
+    const auto text = selected ? selector->currentText() : selector->placeholderText();
+    selector->setToolTip(selected ? selector->currentData(Qt::ToolTipRole).toString() : text);
+    selector->setAccessibleDescription(text);
 }
 }
 
@@ -128,10 +204,11 @@ HomePage::HomePage(AppContext &context, DownloadManager &downloads, QWidget *par
     gameRoot = management->directories->lineEdit();
     versions = new QComboBox(settings);
     versions->setObjectName("versionSelector");
+    versions->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+    versions->setMinimumContentsLength(10);
     versions->setPlaceholderText(tr("请选择实例"));
     form->addRow(tr("当前实例"), versions);
-    workingDirectory = plainLabel(settings, "gameWorkingDirectory");
-    workingDirectory->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    workingDirectory = new WorkingDirectoryLabel(settings);
     form->addRow(tr("实例运行目录"), workingDirectory);
     auto *onlineAccountControls = new QWidget(settings);
     auto *onlineLayout = new QVBoxLayout(onlineAccountControls);
@@ -159,14 +236,12 @@ HomePage::HomePage(AppContext &context, DownloadManager &downloads, QWidget *par
     uuid = plainLabel(settings, "playerUuid");
     uuid->setTextInteractionFlags(Qt::TextSelectableByMouse);
     form->addRow(tr("玩家 ID（UUID）"), uuid);
-    auto *javaControls = new QWidget(settings);
-    auto *javaRow = new QHBoxLayout(javaControls);
-    javaRow->setContentsMargins(0, 0, 0, 0);
     java = new QComboBox(settings);
     java->setAccessibleName(tr("Java 运行时"));
     java->setObjectName("javaSelector");
     java->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
-    java->setMinimumContentsLength(10);
+    // 窄窗下让 Java 选择框独占一行，为可编辑区域和下拉箭头预留空间。
+    java->setMinimumContentsLength(28);
     java->setEditable(true);
     java->setInsertPolicy(QComboBox::NoInsert);
     java->lineEdit()->setPlaceholderText(tr("输入 Java 安装目录，留空自动选择"));
@@ -177,10 +252,12 @@ HomePage::HomePage(AppContext &context, DownloadManager &downloads, QWidget *par
     connect(manageJava, &QPushButton::clicked, this, [this] {
         emit settingsRequested(QStringLiteral("java"));
     });
-    javaRow->addWidget(java, 1);
-    javaRow->addWidget(browseJava);
-    javaRow->addWidget(manageJava);
-    form->addRow(tr("Java"), javaControls);
+    form->addRow(tr("Java"), java);
+    auto *javaActions = new QHBoxLayout;
+    javaActions->addStretch();
+    javaActions->addWidget(browseJava);
+    javaActions->addWidget(manageJava);
+    form->addRow(javaActions);
     graalVM = new QCheckBox(tr("使用 GraalVM 启动（实验性）"), settings);
     graalVM->setObjectName("useGraalVM");
     form->addRow(QString{}, graalVM);
@@ -756,6 +833,7 @@ void HomePage::rebuildVersionList() {
         auto text = instance.name();
         if (instance.versionError) text = tr("%1（版本读取失败）").arg(text);
         versions->addItem(text, instance.name());
+        versions->setItemData(versions->count() - 1, Qt::convertFromPlainText(text), Qt::ToolTipRole);
     }
     versions->setCurrentIndex(versions->findData(minecraft->selectedInstance));
 }
@@ -774,6 +852,7 @@ void HomePage::selectVersion() {
     settingsStatus->clear();
     if (!minecraft || versions->currentIndex() < 0 || versions->currentIndex() >= minecraft->instances.size()) {
         workingDirectory->clear();
+        workingDirectory->setToolTip({});
         if (auto *form = qobject_cast<QFormLayout *>(settings->layout()))
             form->setRowVisible(workingDirectory, false);
         graalVM->setChecked(false);
@@ -798,6 +877,7 @@ void HomePage::selectVersion() {
         management->editInstance(name);
     }
     workingDirectory->setText(instance.directory.absolutePath());
+    workingDirectory->setToolTip(Qt::convertFromPlainText(workingDirectory->text()));
     if (auto *form = qobject_cast<QFormLayout *>(settings->layout()))
         form->setRowVisible(workingDirectory, true);
     graalVM->setChecked(instance.useGraalVM);
@@ -839,6 +919,9 @@ void HomePage::refreshLaunchOptions() {
 }
 
 void HomePage::updateJavaHint() {
+    const auto text = java->currentText().isEmpty() ? java->lineEdit()->placeholderText() : java->currentText();
+    java->setToolTip(Qt::convertFromPlainText(text));
+    java->setAccessibleDescription(text);
     javaAutoHint->show();
     if (graalVM->isChecked()) {
         javaAutoHint->setText(tr("首次运行会收集编译所需的数据，正常退出游戏后开始编译。需要 GraalVM Native Image 和 C 编译工具。"));
@@ -873,7 +956,8 @@ void HomePage::refreshJava(bool scan) {
     java->addItem(tr("自动按版本匹配"), QString{});
     for (const auto &runtime : context.jvmList) {
         java->addItem(runtime.path.absolutePath(), runtime.path.absolutePath());
-        java->setItemData(java->count() - 1, runtime.name + " (" + runtime.version + ')', Qt::ToolTipRole);
+        const auto hint = runtime.name + " (" + runtime.version + ")\n" + runtime.path.absolutePath();
+        java->setItemData(java->count() - 1, Qt::convertFromPlainText(hint), Qt::ToolTipRole);
     }
     if (!previous.isEmpty()) java->setEditText(previous);
     else java->setCurrentIndex(0);
@@ -894,7 +978,9 @@ void HomePage::refreshOnlineAccounts(const QUuid &selectUuid) {
         const QString state = !profile.launchAccount()
                                   ? tr("需刷新登录")
                                   : tr("已就绪");
-        onlineAccounts->addItem(tr("%1（%2）").arg(profile.username, state), id);
+        const auto text = tr("%1（%2）").arg(profile.username, state);
+        onlineAccounts->addItem(text, id);
+        onlineAccounts->setItemData(onlineAccounts->count() - 1, Qt::convertFromPlainText(text), Qt::ToolTipRole);
     }
     if (keepEmpty) onlineAccounts->setCurrentIndex(-1);
     else if (!previous.isEmpty()) onlineAccounts->setCurrentIndex(onlineAccounts->findData(previous));
@@ -1011,7 +1097,7 @@ bool HomePage::eventFilter(QObject *watched, QEvent *event) {
     }
     auto *question = new QMessageBox(QMessageBox::Warning, tr("退出并停止所有游戏？"),
         tr("有 %1 个实例正在启动或运行。退出启动器会取消启动并停止所有游戏，未保存的进度可能丢失。")
-            .arg(sessions->activeCount()), QMessageBox::Yes | QMessageBox::Cancel, closeWindow);
+            .arg(locale().toString(sessions->activeCount())), QMessageBox::Yes | QMessageBox::Cancel, closeWindow);
     exitPrompt = question;
     question->setObjectName("confirmCloseSessions");
     question->button(QMessageBox::Yes)->setText(tr("停止游戏并退出"));
@@ -1048,6 +1134,7 @@ void HomePage::updatePlayer() {
     onlineAccounts->setPlaceholderText(loadingAccounts
         ? (onlineLoadFailed && !reloadingAccounts ? tr("账号读取失败") : tr("正在读取微软账号…"))
         : (onlineAccounts->count() ? tr("请选择账号") : tr("请先登录")));
+    updateSelectorHint(onlineAccounts);
     uuid->setText(index < 0 ? QString{} : context.OnlineProfiles.at(index).uuid.toString(QUuid::WithoutBraces));
     if (auto *form = qobject_cast<QFormLayout *>(settings->layout()))
         form->setRowVisible(uuid, index >= 0);
@@ -1199,6 +1286,8 @@ void HomePage::updateActions() {
     const bool blocked = navigating || active || savingAccounts;
     settings->setEnabled(!blocked);
     if (serverPage) refreshServersPage(false);
+    // 重建列表、恢复选择时会临时阻塞组合框信号，按最终选择同步提示。
+    updateSelectorHint(versions);
     const bool manualAuth = authSession->isBusy() && refreshing.runId.isNull();
     management->navigation->setEnabled(!navigating);
     management->settings->setEnabled(!closing && !repairTarget);
@@ -1223,7 +1312,7 @@ void HomePage::updateActions() {
             : !entry->processId() ? tr("取消启动") : tr("停止游戏"));
         launch->setToolTip(manualAuth ? tr("取消本次微软账号登录。")
             : entry->phase() == RunSession::Phase::Installing ? tr("取消本次启动，已开始的安装任务会继续运行。")
-            : tr("仅停止「%1」，其他游戏不受影响。").arg(entry->name().toHtmlEscaped()));
+            : Qt::convertFromPlainText(tr("仅停止「%1」，其他游戏不受影响。").arg(entry->name())));
     } else {
         launch->setEnabled(canLaunchSelected());
         launch->setText(hint.isEmpty() ? tr("启动游戏")

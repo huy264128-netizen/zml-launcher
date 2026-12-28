@@ -1,4 +1,5 @@
 #include "Gui/RuntimeMonitorWidget.hpp"
+#include "Gui/ThemeColors.hpp"
 #include "GameRunner/OfflineLaunchController.hpp"
 #include "RuntimeMonitorScale_p.hpp"
 
@@ -32,10 +33,6 @@ QString threadStateLabel(const QString &state) {
     if (state == "TIMED_WAITING") return RuntimeMonitorWidget::tr("限时等待");
     if (state == "TERMINATED") return RuntimeMonitorWidget::tr("已结束");
     return RuntimeMonitorWidget::tr("状态未知");
-}
-
-QString bytes(qint64 n) {
-    return n < 0 ? QStringLiteral("—") : QLocale().formattedDataSize(n, 1);
 }
 
 QLabel *label(const QString &text, bool strong = false) {
@@ -113,15 +110,16 @@ protected:
         QPainter p(this);
         const QColor baseColor = palette().color(QPalette::Base);
         const QColor inkColor = palette().color(QPalette::Text);
-        const QColor usedColor = palette().color(QPalette::Highlight);
+        const auto *theme = ThemeColors::current();
+        const QColor usedColor = theme ? theme->graphUsed : palette().color(QPalette::Highlight);
         const bool dark = baseColor.lightness() < inkColor.lightness();
 
-        const QColor borderColor = mixColor(baseColor, inkColor, dark ? 0.24f : 0.16f);
-        const QColor gridColor = mixColor(baseColor, inkColor, dark ? 0.16f : 0.10f);
-        const QColor axisColor = mixColor(baseColor, inkColor, dark ? 0.34f : 0.26f);
-        const QColor labelColor = mixColor(baseColor, inkColor, 0.67f);
-        const QColor committedColor = mixColor(baseColor, inkColor, dark ? 0.52f : 0.45f);
-        const QColor crosshairColor = mixColor(baseColor, inkColor, dark ? 0.45f : 0.38f);
+        const QColor borderColor = theme ? theme->graphBorder : mixColor(baseColor, inkColor, dark ? 0.24f : 0.16f);
+        const QColor gridColor = theme ? theme->graphGrid : mixColor(baseColor, inkColor, dark ? 0.16f : 0.10f);
+        const QColor axisColor = theme ? theme->graphAxis : mixColor(baseColor, inkColor, dark ? 0.34f : 0.26f);
+        const QColor labelColor = theme ? theme->graphLabel : mixColor(baseColor, inkColor, 0.67f);
+        const QColor committedColor = theme ? theme->graphCommitted : mixColor(baseColor, inkColor, dark ? 0.52f : 0.45f);
+        const QColor crosshairColor = theme ? theme->graphCrosshair : mixColor(baseColor, inkColor, dark ? 0.45f : 0.38f);
 
         // 圆角外框背景
         p.setRenderHint(QPainter::Antialiasing, true);
@@ -171,7 +169,7 @@ protected:
         for (int i = 0; i <= yScale.divisions; ++i) {
             const QString text = samples.empty()
                 ? (i == 0 ? QStringLiteral("0") : QString())
-                : formatAxisBytes(yScale.stepBytes * i);
+                : formatAxisBytes(yScale.stepBytes * i, locale());
             yLabels.append(text);
             if (!text.isEmpty()) {
                 maxLabelWidth = qMax(maxLabelWidth, axisFm.horizontalAdvance(text));
@@ -407,9 +405,9 @@ protected:
         if (hovered) {
             const qint64 ageSec = std::lround(std::clamp<qint64>(end - hovered->time, 0, kWindowMs) / 1000.0);
             const QString timeStr = ageSec == 0 ? QStringLiteral("0s") : QStringLiteral("-%1s").arg(ageSec);
-            QString readout = tr("%1 · 已用 %2").arg(timeStr, bytes(hovered->used));
+            QString readout = tr("%1 · 已用 %2").arg(timeStr, formatMemory(hovered->used, locale()));
             if (hovered->committed >= 0) {
-                readout += tr(" · 已分配 %1").arg(bytes(hovered->committed));
+                readout += tr(" · 已分配 %1").arg(formatMemory(hovered->committed, locale()));
             }
             drawHeaderTitle(readout, inkColor);
         } else {
@@ -441,6 +439,7 @@ RuntimeMonitorWidget::RuntimeMonitorWidget(OfflineLaunchController &source, QWid
         caption->setWordWrap(true);
         stats->addWidget(caption, 0, i);
         values[i] = label("—", true);
+        if (i == 3) values[i]->setWordWrap(true);
         stats->addWidget(values[i], 1, i);
         stats->setColumnStretch(i, i == 3 ? 3 : 2);
     }
@@ -459,6 +458,8 @@ RuntimeMonitorWidget::RuntimeMonitorWidget(OfflineLaunchController &source, QWid
     summary->setWordWrap(true);
     search = new QLineEdit;
     search->setPlaceholderText(tr("筛选线程名或状态"));
+    search->setAccessibleName(search->placeholderText());
+    search->setToolTip(search->placeholderText());
     search->setClearButtonEnabled(true);
     search->setObjectName("runtimeThreadSearch");
     bar->addWidget(search, 1);
@@ -488,7 +489,7 @@ RuntimeMonitorWidget::RuntimeMonitorWidget(OfflineLaunchController &source, QWid
     stack->setPlaceholderText(tr("调用栈（栈顶在前）"));
     split->addWidget(threads);
     split->addWidget(stack);
-    split->setSizes({320, 420});
+    split->setSizes({380, 360});
     layout->addWidget(split, 2);
 
     freshness = new QTimer(this);
@@ -562,13 +563,14 @@ void RuntimeMonitorWidget::updateMetrics(const QJsonObject &data) {
     const auto seconds = time / 1000;
     status->setText(tr("运行中 · %1:%2:%3").arg(seconds / 3600, 2, 10, QChar('0'))
         .arg(seconds / 60 % 60, 2, 10, QChar('0')).arg(seconds % 60, 2, 10, QChar('0')));
-    values[0]->setText(bytes(number("heapUsed")));
+    const auto bytes = [&](const char *key) { return zml::runtime_monitor::formatMemory(number(key), locale()); };
+    values[0]->setText(bytes("heapUsed"));
     values[1]->setText(count("threads"));
     values[2]->setText(count("loadedClasses"));
     const auto elapsed = number("gcTimeMs") < 0 ? QStringLiteral("—") : count("gcTimeMs") + " ms";
     values[3]->setText(count("gcCount") + " / " + elapsed);
     memory->setText(tr("已分配堆内存 %1    ·    堆内存上限 %2    ·    已用非堆内存 %3")
-        .arg(bytes(number("heapCommitted")), bytes(number("heapMax")), bytes(number("nonHeapUsed"))));
+        .arg(bytes("heapCommitted"), bytes("heapMax"), bytes("nonHeapUsed")));
     memory->show();
     history->append(time, number("heapUsed"), number("heapCommitted"));
     if (!available) summary->setText(tr("当前 Java 不支持获取线程快照（缺少 JVMTI）"));
@@ -590,7 +592,7 @@ void RuntimeMonitorWidget::showSnapshot(const QJsonObject &data) {
         const auto thread = value.toObject();
         const auto state = thread["state"].toString();
         auto *item = new QTreeWidgetItem(threads, {thread["name"].toString(), threadStateLabel(state)});
-        item->setToolTip(0, item->text(0).toHtmlEscaped());
+        item->setToolTip(0, zml::runtime_monitor::formatToolTip(item->text(0)));
         item->setData(1, Qt::UserRole, state);
         item->setToolTip(1, state.toHtmlEscaped());
         QStringList lines;
@@ -599,8 +601,9 @@ void RuntimeMonitorWidget::showSnapshot(const QJsonObject &data) {
         item->setData(0, Qt::UserRole, lines.empty() ? tr("此线程没有可显示的 Java 调用记录") : lines.join('\n'));
         if (item->text(0) == previous) threads->setCurrentItem(item);
     }
-    summary->setText(tr("%1 · %2 个线程").arg(QTime::currentTime().toString("HH:mm:ss"))
-        .arg(data["total"].toInt()) + (data["truncated"].toBool() ? tr("（仅显示前 %1 个）").arg(list.size()) : QString{}));
+    auto text = tr("%1 · %2 个线程").arg(QTime::currentTime().toString("HH:mm:ss"), locale().toString(data["total"].toInteger()));
+    if (data["truncated"].toBool()) text += tr("（仅显示前 %1 个）").arg(locale().toString(list.size()));
+    summary->setText(text);
     filterThreads();
 }
 

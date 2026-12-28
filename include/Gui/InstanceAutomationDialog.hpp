@@ -25,6 +25,7 @@ private:
   void load();
   void save();
   void refresh();
+  void setStatus(const QString &text);
   void review();
   void reset();
   QPointer<zml::automation::InstanceAutomation> service;

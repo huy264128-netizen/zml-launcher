@@ -6,8 +6,10 @@
 #include <QDialogButtonBox>
 #include <QFormLayout>
 #include <QLabel>
+#include <QLineEdit>
 #include <QProgressBar>
 #include <QPushButton>
+#include <QTextDocument>
 #include <QVBoxLayout>
 #include <algorithm>
 
@@ -53,11 +55,16 @@ JavaRuntimeDialog::JavaRuntimeDialog(AppContext &context, DownloadManager &downl
     }
     versions->setEnabled(mode == Mode::Manage && target.has_value());
     form->addRow(tr("Eclipse Temurin JRE"), versions);
+    const auto root = QDir::toNativeSeparators(zml::java::runtimeRoot(context).absolutePath());
+    auto *location = new QLineEdit(root, this);
+    location->setObjectName("runtimeInstallLocation");
+    location->setReadOnly(true);
+    location->setCursorPosition(0);
+    location->setAccessibleName(tr("安装位置"));
+    location->setToolTip(Qt::mightBeRichText(root) ? Qt::convertFromPlainText(root) : root);
+    form->addRow(location->accessibleName(), location);
     layout->addLayout(form);
     label(tr("将从 GitHub 下载 Eclipse Temurin（Java 运行环境）。使用 GraalVM 需另行安装。"));
-    const auto root = QDir::toNativeSeparators(zml::java::runtimeRoot(context).absolutePath());
-    auto *location = label(tr("安装位置  %1").arg(fontMetrics().elidedText(root, Qt::ElideMiddle, 405)));
-    location->setToolTip(root);
     layout->addStretch();
     status = label({});
     status->setObjectName("runtimeInstallStatus");
@@ -72,6 +79,7 @@ JavaRuntimeDialog::JavaRuntimeDialog(AppContext &context, DownloadManager &downl
     install->setEnabled(target.has_value());
     closeButton = buttons->addButton(tr("取消"), QDialogButtonBox::RejectRole);
     closeButton->setObjectName("cancelRuntimeInstall");
+    setTabOrder(closeButton, location);
     layout->addWidget(buttons);
     if (!target) status->setText(target.error());
     connect(buttons, &QDialogButtonBox::accepted, this, &JavaRuntimeDialog::start);

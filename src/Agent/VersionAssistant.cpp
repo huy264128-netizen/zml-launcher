@@ -118,16 +118,16 @@ Review makePlan(Bound scope, bool runtime, const QJsonObject &args,
                                 "仅修复本版本的客户端和共享依赖，同一游戏目录的"
                                 "其他实例也可能使用这些缓存。"
                                 "不会启动游戏或运行模组。")
-                       .arg(label(scope->required))
-                       .arg(check["total"].toInteger())
-                       .arg(check["missingOrInvalid"].toInteger());
+                       .arg(label(scope->required),
+                            QString::number(check["total"].toInteger()),
+                            QString::number(check["missingOrInvalid"].toInteger()));
     if (check["localClientMismatch"].toBool())
       plan.details = QCoreApplication::translate(
           "Agent", "%1\n此版本的本地客户端 JAR 与清单不符，可能经过自定义修改。"
                    "将保留该文件，只修复其余 %2 个依赖。共享依赖可能供其他实例使用。"
                    "不会启动游戏或运行模组。")
-                         .arg(label(scope->required))
-                         .arg(check["repairCandidates"].toInteger());
+                         .arg(label(scope->required),
+                              QString::number(check["repairCandidates"].toInteger()));
     if (check["assetIndexMissing"].toBool())
       plan.details += QCoreApplication::translate(
           "Agent", "\n资源索引需要补装，下载后才可确定其余资源的数量。");

@@ -3,7 +3,7 @@
 #include "Update/LauncherUpdater.hpp"
 
 #include <QAbstractTextDocumentLayout>
-#include <QApplication>
+#include "LauncherIcon_p.hpp"
 #include <QCheckBox>
 #include <QDir>
 #include <QFormLayout>
@@ -14,7 +14,6 @@
 #include <QProgressBar>
 #include <QPushButton>
 #include <QSignalBlocker>
-#include <QStyle>
 #include <QTextEdit>
 #include <QVBoxLayout>
 #include <utility>
@@ -84,7 +83,7 @@ SettingsPage::Page
 makeUpdatesSettingsPage(AppContext &context, LauncherUpdater *updater,
                         UpdatesSettingsSection::Bindings bindings) {
   return {"updates", UpdatesSettingsSection::tr("启动器更新"),
-          QApplication::style()->standardIcon(QStyle::SP_BrowserReload), 80,
+          LauncherIcon::make(LauncherIcon::Updates), 80,
           [&context, service = QPointer(updater),
            bindings = std::move(bindings)](QWidget *parent) {
             return new UpdatesSettingsSection(context, service, bindings,

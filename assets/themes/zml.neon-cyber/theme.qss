@@ -1,0 +1,179 @@
+/* ZML  |  霓虹赛博  /  Neon Cyber  |  1.1.0
+   黑紫底搭配柔和洋红主操作和青色焦点。交错切角区分卡片与状态，适合在实例、下载和助理之间切换。
+   A black-violet cockpit with soft magenta actions, cyan focus cues and clipped corners for multitasking.
+   颜色由 theme.json 的 colors 提供。 / See theme.json for all colors.
+*/
+
+QLabel#currentSkin, QLabel#localSkin {
+    border-radius: 3px;
+}
+QWidget#launcherBar {
+    border-bottom-color: theme(lineStrong);
+}
+QFrame#settingsPanel, QTabWidget::pane {
+    border-top-left-radius: 2px; border-top-right-radius: 14px; border-bottom-right-radius: 2px; border-bottom-left-radius: 14px; border-top-color: theme(accentText);
+}
+QFrame#downloadListCard {
+    border-top-left-radius: 14px; border-top-right-radius: 2px; border-bottom-right-radius: 14px; border-bottom-left-radius: 2px;
+}
+QFrame#resourceProjectCard, QFrame#downloadTaskCard {
+    border-top-left-radius: 2px; border-top-right-radius: 10px; border-bottom-right-radius: 2px; border-bottom-left-radius: 10px; border-left-color: theme(accentText);
+}
+QFrame#downloadTaskCard:hover, QFrame#resourceProjectCard:hover {
+    border-left-color: theme(accentText);
+}
+QFrame#gettingStartedStep {
+    border-top-left-radius: 10px; border-top-right-radius: 2px; border-bottom-right-radius: 10px; border-bottom-left-radius: 2px;
+}
+QLabel#guideProgress, QLabel#firstSetupWelcome {
+    border-top-left-radius: 2px; border-top-right-radius: 10px; border-bottom-right-radius: 2px; border-bottom-left-radius: 10px;
+}
+QFrame#downloadTaskCard QLabel#downloadTaskStatus, QLabel#downloadTaskStatus {
+    border-top-left-radius: 2px; border-top-right-radius: 8px; border-bottom-right-radius: 2px; border-bottom-left-radius: 8px;
+}
+QGroupBox {
+    border-top-color: theme(accentText); border-top-left-radius: 0px; border-top-right-radius: 11px; border-bottom-right-radius: 0px; border-bottom-left-radius: 11px;
+}
+QTabBar::tab {
+    border-top-left-radius: 2px; border-top-right-radius: 9px; border-bottom-right-radius: 2px; border-bottom-left-radius: 9px;
+}
+QTabBar::tab:selected, QTabBar::tab:selected:enabled {
+    border-top-color: theme(accent); border-bottom-color: theme(accent);
+}
+QTabBar::tab:selected:enabled:hover {
+    border-top-color: theme(accent); border-bottom-color: theme(accent);
+}
+QTabBar#homeTabs::tab:selected {
+    border-top-color: theme(accent); border-bottom-color: theme(accent);
+}
+QListView#settingsNavigation {
+    border-top-left-radius: 12px; border-top-right-radius: 2px; border-bottom-right-radius: 12px; border-bottom-left-radius: 2px;
+}
+QListView#settingsNavigation::item {
+    border-top-left-radius: 2px; border-top-right-radius: 8px; border-bottom-right-radius: 2px; border-bottom-left-radius: 8px;
+}
+QPushButton, QFrame#composer QPushButton {
+    border-top-left-radius: 2px; border-top-right-radius: 11px; border-bottom-right-radius: 2px; border-bottom-left-radius: 11px; border-bottom-color: theme(lineStrong);
+}
+QPushButton#launchGame {
+    border-top-left-radius: 2px; border-top-right-radius: 15px; border-bottom-right-radius: 2px; border-bottom-left-radius: 15px;
+}
+QFrame#composer QPushButton#send {
+    border-top-left-radius: 12px; border-top-right-radius: 2px; border-bottom-right-radius: 12px; border-bottom-left-radius: 2px;
+}
+QFrame#questionCard QPushButton, QFrame#approvalCard QPushButton {
+    border-top-left-radius: 2px; border-top-right-radius: 11px; border-bottom-right-radius: 2px; border-bottom-left-radius: 11px;
+}
+QPushButton:flat {
+    border-top-left-radius: 2px; border-top-right-radius: 11px; border-bottom-right-radius: 2px; border-bottom-left-radius: 11px;
+}
+QPushButton#launchGame:enabled {
+    border-right-color: theme(lineStrong); border-bottom-color: theme(lineStrong);
+}
+QToolButton {
+    border-top-left-radius: 2px; border-top-right-radius: 8px; border-bottom-right-radius: 2px; border-bottom-left-radius: 8px;
+}
+QToolButton#chatJumpToLatest {
+    border-radius: 5px;
+}
+QWidget#launcherBar > QToolButton {
+    border-top-left-radius: 2px; border-top-right-radius: 8px; border-bottom-right-radius: 2px; border-bottom-left-radius: 8px;
+}
+QLineEdit, QComboBox, QSpinBox, QDoubleSpinBox, QDateTimeEdit, QDateEdit, QTimeEdit,
+QPlainTextEdit, QTextEdit, QTextBrowser {
+    border-top-left-radius: 2px; border-top-right-radius: 9px; border-bottom-right-radius: 2px; border-bottom-left-radius: 9px;
+}
+QLineEdit, QComboBox, QSpinBox, QDoubleSpinBox, QDateTimeEdit, QDateEdit, QTimeEdit {
+    border-bottom-color: theme(accentText);
+}
+QTabBar QToolButton {
+    border-radius: 2px;
+}
+QComboBox::down-arrow, QAbstractSpinBox::up-arrow, QAbstractSpinBox::down-arrow,
+QPushButton::menu-indicator, QToolButton#approvalCategories::menu-indicator,
+QHeaderView::up-arrow, QHeaderView::down-arrow, QMenu::right-arrow,
+QTabBar QToolButton::left-arrow, QTabBar QToolButton::right-arrow {
+    border-radius: 3px;
+}
+QMenu::indicator:checked {
+    border-radius: 4px;
+}
+QCheckBox::indicator, QAbstractItemView::indicator {
+    border-top-left-radius: 1px; border-top-right-radius: 5px; border-bottom-right-radius: 1px; border-bottom-left-radius: 5px;
+}
+QTreeView, QListView, QTableView {
+    border-top-left-radius: 2px; border-top-right-radius: 11px; border-bottom-right-radius: 2px; border-bottom-left-radius: 11px;
+}
+QListView::item, QListWidget#resourceProjects::item, QListWidget#resourceVersions::item {
+    border-top-left-radius: 1px; border-top-right-radius: 7px; border-bottom-right-radius: 1px; border-bottom-left-radius: 7px;
+}
+QComboBox QAbstractItemView {
+    border-top-left-radius: 1px; border-top-right-radius: 7px; border-bottom-right-radius: 1px; border-bottom-left-radius: 7px;
+}
+QComboBox QAbstractItemView::item {
+    border-top-left-radius: 1px; border-top-right-radius: 7px; border-bottom-right-radius: 1px; border-bottom-left-radius: 7px;
+}
+QHeaderView::section {
+    border-bottom-color: theme(accentText);
+}
+QProgressBar {
+    border-radius: 1px;
+}
+QProgressBar::chunk {
+    border-radius: 1px;
+}
+QProgressBar[textVisible="false"] {
+    border-radius: 1px;
+}
+QProgressBar[textVisible="false"]::chunk {
+    border-radius: 1px;
+}
+QSlider::handle {
+    border-radius: 3px;
+}
+QMenu::item, QMenuBar::item {
+    border-top-left-radius: 1px; border-top-right-radius: 7px; border-bottom-right-radius: 1px; border-bottom-left-radius: 7px;
+}
+QScrollBar::handle {
+    border-radius: 1px;
+}
+QFrame#chatUserMessage {
+    border-top-left-radius: 12px; border-top-right-radius: 2px; border-bottom-right-radius: 12px; border-bottom-left-radius: 2px; border-right-color: theme(accentText);
+}
+QFrame#chatAssistantMessage {
+    border-top-left-radius: 2px; border-top-right-radius: 12px; border-bottom-right-radius: 2px; border-bottom-left-radius: 12px; border-left-color: theme(accentText);
+}
+QFrame#toolHistory {
+    border-top-left-radius: 2px; border-top-right-radius: 9px; border-bottom-right-radius: 2px; border-bottom-left-radius: 9px;
+}
+QFrame#chatNoticeMessage {
+    border-top-left-radius: 9px; border-top-right-radius: 2px; border-bottom-right-radius: 9px; border-bottom-left-radius: 2px;
+}
+QFrame#approvalCard, QFrame#questionCard {
+    border-top-left-radius: 2px; border-top-right-radius: 12px; border-bottom-right-radius: 2px; border-bottom-left-radius: 12px;
+}
+QFrame#approvalCard {
+    border-left-color: theme(accentText);
+}
+QFrame#composer {
+    border-top-left-radius: 2px; border-top-right-radius: 16px; border-bottom-right-radius: 2px; border-bottom-left-radius: 16px; border-bottom-color: theme(accentText);
+}
+QFrame#composer QPlainTextEdit:focus {
+    border-top-left-radius: 2px; border-top-right-radius: 9px; border-bottom-right-radius: 2px; border-bottom-left-radius: 9px;
+}
+QFrame#approvalCard QPlainTextEdit, QFrame#questionCard QPlainTextEdit {
+    border-top-left-radius: 2px; border-top-right-radius: 9px; border-bottom-right-radius: 2px; border-bottom-left-radius: 9px;
+}
+QLabel#toolCallState {
+    border-top-left-radius: 2px; border-top-right-radius: 8px; border-bottom-right-radius: 2px; border-bottom-left-radius: 8px;
+}
+QLabel#toolCallState[tone="active"], QLabel#approvalStats {
+    border-top-left-radius: 2px; border-top-right-radius: 8px; border-bottom-right-radius: 2px; border-bottom-left-radius: 8px;
+}
+QWidget#launcherBar {
+    background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 theme(chatUser), stop:1 theme(input));
+}
+QFrame#resourceProjectCard, QFrame#downloadTaskCard { border-left: 2px solid theme(focus); }
+QTabBar::tab:selected { border-bottom-color: theme(focus); color: theme(accentText); }
+QFrame#chatUserMessage { border-right: 3px solid theme(accent); }
+QFrame#chatAssistantMessage { border-left: 3px solid theme(focus); }

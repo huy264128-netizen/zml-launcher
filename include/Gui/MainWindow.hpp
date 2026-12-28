@@ -1,4 +1,6 @@
 #pragma once
+#include "Gui/LauncherTheme.hpp"
+#include <optional>
 #include <QCoreApplication>
 #include <QBoxLayout>
 #include <QtWidgets>
@@ -9,11 +11,17 @@ class MainWindow : public QWidget {
 public:
   // tabManager 在窗口存活期间必须保持有效。
   explicit MainWindow(TabManager &tabManager, QWidget *parent = nullptr);
-  void setThemeStyle(const QString &style);
+  ~MainWindow() override;
+  static QString composedStyle(const QString &themeStyle = {},
+                               const std::optional<ThemeColors> &colors = {});
+  static QString composedStyle(const LauncherTheme::Theme &theme);
+  void setTheme(const LauncherTheme::Theme &theme);
 
 protected:
   bool event(QEvent *event) override;
+  bool eventFilter(QObject *object, QEvent *event) override;
 
 private:
-  QString themeStyle;
+  LauncherTheme::Theme activeTheme;
+  std::optional<QPalette> originalToolTips;
 };

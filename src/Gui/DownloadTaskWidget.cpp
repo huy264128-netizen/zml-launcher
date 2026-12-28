@@ -7,12 +7,44 @@
 #include <QProgressBar>
 #include <QPushButton>
 #include <QMessageBox>
+#include <QPainter>
+#include <QStyle>
+#include <QTextDocument>
 #include <QVBoxLayout>
 #include <utility>
 
 namespace {
 using Action = DownloadTask::Action;
 using State = DownloadTask::State;
+
+// 文件名或目录中有整行都放不下的片段时，仅在显示时折行，保留原文。
+class FileLabel final : public QLabel {
+public:
+  using QLabel::QLabel;
+
+  int heightForWidth(int width) const override {
+    if (bounds(width, Qt::TextWordWrap).width() <= width)
+      return QLabel::heightForWidth(width);
+    return bounds(width, Qt::TextWrapAnywhere).height();
+  }
+
+protected:
+  void paintEvent(QPaintEvent *event) override {
+    const int width = contentsRect().width();
+    if (bounds(width, Qt::TextWordWrap).width() <= width)
+      return QLabel::paintEvent(event);
+    QPainter painter(this);
+    style()->drawItemText(&painter, contentsRect(),
+                          int(alignment()) | Qt::TextWrapAnywhere, palette(),
+                          isEnabled(), text(), foregroundRole());
+  }
+
+private:
+  QRect bounds(int width, int flags) const {
+    return fontMetrics().boundingRect(QRect(0, 0, width, 0), flags, text());
+  }
+};
+
 QString stateText(DownloadTask::State state) {
   switch (state) {
   case DownloadTask::State::Waiting:
@@ -32,12 +64,15 @@ QString stateText(DownloadTask::State state) {
   }
   return {};
 }
-
-QString bytesText(qint64 bytes) {
-  return QLocale().formattedDataSize(qMax(qint64{0}, bytes), 2,
-                                     QLocale::DataSizeIecFormat);
-}
 } // namespace
+
+QString DownloadTaskWidget::sizeText(qint64 bytes) {
+  const QLocale locale;
+  // 不足 1 KiB 时 Qt 会拼入系统语言的单位（如“1 bytes”）。保留本地数字格式。
+  if (bytes < 1024)
+    return locale.toString(qMax(qint64{0}, bytes)) + QStringLiteral(" B");
+  return locale.formattedDataSize(bytes, 2, QLocale::DataSizeIecFormat);
+}
 
 DownloadTaskWidget::DownloadTaskWidget(DownloadTaskPtr task, QWidget *parent)
     : QFrame(parent), task_(std::move(task)) {
@@ -50,7 +85,7 @@ DownloadTaskWidget::DownloadTaskWidget(DownloadTaskPtr task, QWidget *parent)
   layout->setContentsMargins(LauncherSpacing::card);
   layout->setSpacing(6);
   auto *heading = new QHBoxLayout;
-  title_ = new QLabel(this);
+  title_ = new FileLabel(this);
   title_->setObjectName(QStringLiteral("downloadTaskTitle"));
   title_->setWordWrap(true);
   title_->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
@@ -78,7 +113,7 @@ DownloadTaskWidget::DownloadTaskWidget(DownloadTaskPtr task, QWidget *parent)
   size_->setObjectName(QStringLiteral("downloadTaskSize"));
   size_->setWordWrap(true);
   size_->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
-  directory_ = new QLabel(this);
+  directory_ = new FileLabel(this);
   directory_->setObjectName(QStringLiteral("downloadTaskDirectory"));
   directory_->setWordWrap(true);
   directory_->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
@@ -186,7 +221,7 @@ void DownloadTaskWidget::refresh() {
 
   const auto title = task_->displayName().isEmpty() ? tr("下载任务") : task_->displayName();
   title_->setText(title);
-  title_->setToolTip(title.toHtmlEscaped());
+  title_->setToolTip(Qt::convertFromPlainText(title));
   setAccessibleName(title);
   toggle_->setText(task_->state() == State::Paused ? tr("继续") : tr("暂停"));
   auto status = stateText(task_->state());
@@ -224,11 +259,11 @@ void DownloadTaskWidget::refresh() {
     progress_->setValue(progress);
   }
   QString sizes = total > 0 ? tr("%1 / %2 · %3%")
-                                 .arg(bytesText(completed), bytesText(total))
+                                 .arg(sizeText(completed), sizeText(total))
                                  .arg(progress / 10)
-                           : tr("已下载 %1").arg(bytesText(completed));
+                           : tr("已下载 %1").arg(sizeText(completed));
   if (task_->state() == State::Active)
-    sizes += tr(" · %1/s").arg(bytesText(task_->bytesPerSecond()));
+    sizes += tr(" · %1/s").arg(sizeText(task_->bytesPerSecond()));
   size_->setText(sizes);
   progress_->setAccessibleDescription(sizes);
   const auto directory = task_->directory().isEmpty() ? tr("默认下载目录") : task_->directory();
@@ -236,7 +271,7 @@ void DownloadTaskWidget::refresh() {
   directory_->setText(tr("保存到 %1").arg(directory));
   if (task_->isManaged() && complete)
     status_->setToolTip(tr("文件已下载。请在发起下载的页面查看文件校验和安装结果。"));
-  directory_->setToolTip(directory.toHtmlEscaped());
+  directory_->setToolTip(Qt::convertFromPlainText(directory));
   QString error = task_->error();
   if (task_->state() == State::Retryable)
     error += tr("  请在倒计时结束前点击「重试」，超时后本次下载将结束。");

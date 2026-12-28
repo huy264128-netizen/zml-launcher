@@ -23,9 +23,13 @@ inline QColor drawPanel(QPainter &p, const QRect &rect, const QPalette &palette,
   const auto ink = palette.text().color();
   const auto accent = palette.highlight().color();
   const bool dark = base.lightness() < ink.lightness();
-  const auto border =
-      selected || focus ? accent : mixColor(base, ink, hover ? 0.26 : 0.13);
-  const auto fill = selected ? mixColor(base, accent, dark ? 0.25 : 0.09)
+  const auto *theme = ThemeColors::current();
+  const auto border = theme ? (selected || focus ? theme->focus
+                               : hover ? theme->lineStrong : theme->line)
+                            : selected || focus ? accent : mixColor(base, ink, hover ? 0.26 : 0.13);
+  const auto fill = theme ? (selected ? theme->instanceSelected
+                              : hover ? theme->instanceHover : theme->instanceCard)
+                   : selected ? mixColor(base, accent, dark ? 0.25 : 0.09)
                              : mixColor(base, ink, hover ? 0.055 : 0.015);
   p.setRenderHint(QPainter::Antialiasing);
   p.setPen(QPen(border, focus ? 2 : 1));
@@ -96,7 +100,8 @@ public:
     const auto &palette = opt.palette;
     const auto base = palette.base().color();
     const auto ink = palette.text().color();
-    const auto accent = palette.highlight().color();
+    const auto *theme = ThemeColors::current();
+    const auto accent = theme ? theme->accent : palette.highlight().color();
     const bool dark = base.lightness() < ink.lightness();
     const bool selected = opt.state & QStyle::State_Selected;
     const bool hover = opt.state & QStyle::State_MouseOver;
@@ -108,7 +113,8 @@ public:
     const bool enabled = checked.toInt() == Qt::Checked;
     const bool editable = (opt.state & QStyle::State_Enabled) &&
                           (state.flags() & Qt::ItemIsUserCheckable);
-    const auto muted = mixColor(base, ink, dark ? 0.70 : 0.64);
+    const auto muted = theme ? (selected ? theme->selectionText : theme->secondary)
+                             : mixColor(base, ink, dark ? 0.70 : 0.64);
     p->save();
     p->fillRect(opt.rect, base);
     const QRect card = opt.rect.adjusted(1, 4, -1, -4);
@@ -146,7 +152,7 @@ public:
         std::max(0, width - (badgeWidth ? badgeWidth + 8 : 0));
     const QString text = titleFm.elidedText(name, Qt::ElideRight, titleWidth);
     p->setFont(title);
-    p->setPen(ink);
+    p->setPen(theme && selected ? theme->selectionText : ink);
     p->drawText(QRect(left, top, titleWidth, titleFm.height()),
                 Qt::AlignVCenter | Qt::AlignLeft, text);
     p->setFont(small);
@@ -156,10 +162,12 @@ public:
                       fm.height() + 6);
       const auto amber = dark ? QColor("#ffc666") : QColor("#945000");
       p->setPen(Qt::NoPen);
-      p->setBrush(warning ? mixColor(fill, amber, 0.14)
+      p->setBrush(theme ? (warning ? theme->warningTint : theme->badge)
+                  : warning ? mixColor(fill, amber, 0.14)
                           : mixColor(fill, ink, 0.07));
       p->drawRoundedRect(tag, 5, 5);
-      p->setPen(warning ? amber : muted);
+      p->setPen(theme ? (warning ? theme->warningText : theme->badgeText)
+                     : warning ? amber : muted);
       p->drawText(tag, Qt::AlignCenter, label);
     }
 
@@ -174,13 +182,15 @@ public:
     }
     const QRect track(toggle.center().x() - 16, toggle.top(), 34, 19);
     p->setPen(Qt::NoPen);
-    p->setBrush(!editable ? mixColor(base, ink, 0.22)
+    p->setBrush(theme ? (!editable ? theme->lineStrong : enabled ? accent : theme->switchOff)
+                : !editable ? mixColor(base, ink, 0.22)
                 : enabled ? accent
                           : mixColor(base, ink, 0.39));
     p->drawRoundedRect(QRectF(track), 9.5, 9.5);
-    p->setBrush(Qt::white);
+    p->setBrush(theme ? theme->switchThumb : QColor(Qt::white));
     p->drawEllipse(track.left() + (enabled ? 18 : 3), track.top() + 3, 13, 13);
-    p->setPen(enabled && editable ? mixColor(accent, ink, 0.45) : muted);
+    p->setPen(enabled && editable ? (theme ? theme->iconSelected : mixColor(accent, ink, 0.45))
+                                  : muted);
     p->drawText(
         QRect(toggle.left(), track.bottom() + 3, toggle.width(), fm.height()),
         Qt::AlignCenter,
@@ -255,7 +265,7 @@ inline void iconButton(QPushButton *button, LauncherIcon::Shape shape) {
   button->setAccessibleName(button->text());
   button->setToolTip(button->text());
   button->setText({});
-  button->setIcon(QIcon(new LauncherIcon(shape)));
+  button->setIcon(LauncherIcon::make(shape, button));
   button->setFlat(true);
 }
 
@@ -278,7 +288,8 @@ inline void addSorting(QTableView *table, QHBoxLayout *filters,
       [sort, order](int column, Qt::SortOrder direction) {
         sort->setCurrentIndex(column);
         const bool ascending = direction == Qt::AscendingOrder;
-        order->setText(ascending ? QStringLiteral("↑") : QStringLiteral("↓"));
+        order->setIcon(LauncherIcon::make(
+            ascending ? LauncherIcon::SortUp : LauncherIcon::SortDown, order));
         order->setToolTip(ascending ? QCoreApplication::translate(
                                           "InstalledModsWidget", "切换为降序")
                                     : QCoreApplication::translate(

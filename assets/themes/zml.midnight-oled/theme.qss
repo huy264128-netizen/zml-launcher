@@ -1,0 +1,164 @@
+/* ZML  |  午夜 OLED  /  Midnight OLED  |  1.1.0
+   纯黑底配电蓝主操作。细边框和下划线标签减少亮色面积，适合夜间启动游戏、查看日志或使用 OLED 屏幕。
+   A pure black canvas with electric blue actions, fine outlines and quiet, compact tabs for night sessions.
+   颜色由 theme.json 的 colors 提供。 / See theme.json for all colors.
+*/
+
+QLabel#currentSkin, QLabel#localSkin {
+    border-radius: 6px;
+}
+QWidget#launcherBar {
+    border-bottom-color: theme(lineStrong);
+}
+QFrame#settingsPanel, QFrame#downloadListCard, QTabWidget::pane {
+    border-radius: 8px;
+}
+QFrame#resourceProjectCard, QFrame#downloadTaskCard {
+    border-radius: 6px;
+}
+QFrame#gettingStartedStep {
+    border-radius: 6px;
+}
+QLabel#guideProgress, QLabel#firstSetupWelcome {
+    border-radius: 4px;
+}
+QFrame#downloadTaskCard QLabel#downloadTaskStatus, QLabel#downloadTaskStatus {
+    border-radius: 4px;
+}
+QGroupBox {
+    border-radius: 6px;
+}
+QTabBar::tab {
+    border-radius: 4px;
+}
+QTabBar::tab:selected, QTabBar::tab:selected:enabled {
+    border-bottom-color: theme(accent);
+}
+QTabBar::tab:selected:enabled:hover {
+    border-bottom-color: theme(accent);
+}
+QTabBar#homeTabs::tab:selected {
+    border-bottom-color: theme(accent);
+}
+QListView#settingsNavigation {
+    border-radius: 7px;
+}
+QListView#settingsNavigation::item {
+    border-radius: 3px;
+}
+QPushButton, QFrame#composer QPushButton {
+    border-radius: 6px;
+}
+QPushButton#launchGame {
+    border-radius: 8px;
+}
+QFrame#composer QPushButton#send {
+    border-radius: 6px;
+}
+QFrame#questionCard QPushButton, QFrame#approvalCard QPushButton {
+    border-radius: 6px;
+}
+QPushButton:flat {
+    border-radius: 6px;
+}
+QToolButton {
+    border-radius: 5px;
+}
+QToolButton#chatJumpToLatest {
+    border-radius: 8px;
+}
+QWidget#launcherBar > QToolButton {
+    border-radius: 5px;
+}
+QLineEdit, QComboBox, QSpinBox, QDoubleSpinBox, QDateTimeEdit, QDateEdit, QTimeEdit,
+QPlainTextEdit, QTextEdit, QTextBrowser {
+    border-radius: 5px;
+}
+QTabBar QToolButton {
+    border-radius: 5px;
+}
+QComboBox::down-arrow, QAbstractSpinBox::up-arrow, QAbstractSpinBox::down-arrow,
+QPushButton::menu-indicator, QToolButton#approvalCategories::menu-indicator,
+QHeaderView::up-arrow, QHeaderView::down-arrow, QMenu::right-arrow,
+QTabBar QToolButton::left-arrow, QTabBar QToolButton::right-arrow {
+    border-radius: 3px;
+}
+QMenu::indicator:checked {
+    border-radius: 4px;
+}
+QCheckBox::indicator, QAbstractItemView::indicator {
+    border-radius: 3px;
+}
+QTreeView, QListView, QTableView {
+    border-radius: 6px;
+}
+QListView::item, QListWidget#resourceProjects::item, QListWidget#resourceVersions::item {
+    border-radius: 3px;
+}
+QComboBox QAbstractItemView {
+    border-radius: 3px;
+}
+QComboBox QAbstractItemView::item {
+    border-radius: 3px;
+}
+QHeaderView::section {
+    border-bottom-color: theme(accentText);
+}
+QProgressBar {
+    border-radius: 4px;
+}
+QProgressBar::chunk {
+    border-radius: 3px;
+}
+QProgressBar[textVisible="false"] {
+    border-radius: 1px;
+}
+QProgressBar[textVisible="false"]::chunk {
+    border-radius: 1px;
+}
+QSlider::handle {
+    border-radius: 6px;
+}
+QMenu::item, QMenuBar::item {
+    border-radius: 3px;
+}
+QScrollBar::handle {
+    border-radius: 2px;
+}
+QFrame#chatUserMessage {
+    border-top-left-radius: 9px; border-top-right-radius: 2px; border-bottom-right-radius: 9px; border-bottom-left-radius: 9px;
+}
+QFrame#chatAssistantMessage {
+    border-top-left-radius: 2px; border-top-right-radius: 9px; border-bottom-right-radius: 9px; border-bottom-left-radius: 9px;
+}
+QFrame#toolHistory {
+    border-radius: 6px;
+}
+QFrame#chatNoticeMessage {
+    border-radius: 6px;
+}
+QFrame#approvalCard, QFrame#questionCard {
+    border-radius: 8px;
+}
+QFrame#approvalCard {
+    border-top-color: theme(accentText);
+}
+QFrame#composer {
+    border-radius: 10px;
+}
+QFrame#composer QPlainTextEdit:focus {
+    border-radius: 5px;
+}
+QFrame#approvalCard QPlainTextEdit, QFrame#questionCard QPlainTextEdit {
+    border-radius: 5px;
+}
+QLabel#toolCallState {
+    border-radius: 5px;
+}
+QLabel#toolCallState[tone="active"], QLabel#approvalStats {
+    border-radius: 5px;
+}
+QWidget#launcherBar { background: theme(canvas); }
+QTabBar::tab:selected { background: theme(canvas); color: theme(accentText); border-bottom-color: theme(focus); }
+QFrame#chatUserMessage { border-color: theme(selection); }
+QFrame#composer { border-color: theme(lineStrong); }

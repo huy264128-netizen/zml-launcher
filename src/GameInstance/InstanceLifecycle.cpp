@@ -119,7 +119,7 @@ void replaceFiles(QTemporaryDir &stage, const QDir &target, const QStringList &r
         : name == jvmName ? before.jvmHash.toHex()
                           : (before.runtimeHash.isEmpty() ? before.configHash : before.runtimeHash).toHex();
     if (run([&] { return digest(previous.filePath(name)); }) != expected) {
-      failure = name + QCoreApplication::translate("GameInstance", "（内容已变化）");
+      failure = QCoreApplication::translate("GameInstance", "%1（内容已变化）").arg(name);
       break;
     }
   }
@@ -148,12 +148,18 @@ void replaceFiles(QTemporaryDir &stage, const QDir &target, const QStringList &r
   for (auto it = created.crbegin(); it != created.crend(); ++it)
     ok &= run([&] { checkParents(target, *it); }).has_value() && !link(QFileInfo(target.filePath(*it))) &&
           target.rmdir(*it);
+  const bool configuration = before.kind == versionKind;
   if (!ok) {
     stage.setAutoRemove(false);
-    throw Failure{
-        QCoreApplication::translate("GameInstance", "写入失败，部分原文件未能放回。请保留临时目录 %1 和恢复前的快照 %2。").arg(stage.path(), backup)};
+    const auto message = configuration
+        ? QCoreApplication::translate("GameInstance", "写入失败，部分原文件未能放回。请保留临时目录 %1 和回滚前的配置修订版：%2")
+        : QCoreApplication::translate("GameInstance", "写入失败，部分原文件未能放回。请保留临时目录 %1 和恢复前的快照：%2");
+    throw Failure{message.arg(stage.path(), backup)};
   }
-  throw Failure{QCoreApplication::translate("GameInstance", "写入 %1 失败，已放回原文件。恢复前快照位于 %2。").arg(failure, backup)};
+  const auto message = configuration
+      ? QCoreApplication::translate("GameInstance", "写入 %1 失败，已放回原文件。回滚前的配置修订版：%2")
+      : QCoreApplication::translate("GameInstance", "写入 %1 失败，已放回原文件。恢复前的快照：%2");
+  throw Failure{message.arg(failure, backup)};
 }
 
 bool worldExists(const Location &target, const QString &name) {
@@ -624,7 +630,7 @@ Result<QString> archiveWorld(const QDir &game, const QString &world, Reservation
       try {
         moveDirectory(to, from);
       } catch (const Failure &) {
-        throw Failure{QCoreApplication::translate("GameInstance", "移出时存档已变化，原始数据保留在 %1。").arg(to)};
+        throw Failure{QCoreApplication::translate("GameInstance", "移出时存档已变化。原始数据保留位置：%1").arg(to)};
       }
       stage.setAutoRemove(true);
       throw;

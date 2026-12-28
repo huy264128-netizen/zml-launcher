@@ -21,6 +21,7 @@
 #include <QShortcut>
 #include <QSortFilterProxyModel>
 #include <QTableView>
+#include <QTextDocument>
 #include <QVBoxLayout>
 #include <QtConcurrentRun>
 #include <algorithm>
@@ -92,6 +93,7 @@ InstalledModsWidget::InstalledModsWidget(QWidget *parent) : QWidget(parent) {
   download->setProperty("primary", true);
   InstalledCards::iconButton(open, LauncherIcon::Folder);
   InstalledCards::iconButton(refresh, LauncherIcon::Refresh);
+  toolbar->setSpacing(5);
   toolbar->addWidget(download);
   toolbar->addWidget(add);
   toolbar->addWidget(updates);
@@ -99,7 +101,6 @@ InstalledModsWidget::InstalledModsWidget(QWidget *parent) : QWidget(parent) {
   toolbar->addWidget(open);
   toolbar->addWidget(refresh);
   layout->addLayout(toolbar);
-
   auto *filters = new QHBoxLayout;
   search = new QLineEdit(this);
   search->setObjectName("installedModsSearch");
@@ -396,7 +397,7 @@ void InstalledModsWidget::run(Action action, QList<InstalledModInfo> rows,
         status->setText(tr("无法确认所选文件是否与共享资源库共用。请刷新后重试。"));
         return;
       }
-      files.append(row.absolutePath);
+      files.append(QDir::toNativeSeparators(row.absolutePath));
       if (!row.record.enabled && action != Action::Uninstall) {
         for (const auto &warning : row.warnings)
           warnings.append(row.record.fileName + " · " + warning);
@@ -545,8 +546,7 @@ void InstalledModsWidget::apply(
                           .arg(result.completed)
                           .arg(result.errors.size())
                           .arg(result.errors.first()));
-      status->setToolTip(
-          result.errors.join('\n').toHtmlEscaped().replace('\n', "<br>"));
+      status->setToolTip(Qt::convertFromPlainText(result.errors.join('\n')));
     } else {
       status->setToolTip({});
       QString message;
@@ -597,6 +597,9 @@ void InstalledModsWidget::importFiles(const QStringList &paths) {
     const auto text =
         tr("将向当前实例复制并启用 %1 个模组文件。模组可以在游戏中执行代码，请只添加可信文件。")
             .arg(paths.size());
+    QStringList displayFiles = warnings;
+    for (const auto &path : paths)
+      displayFiles.append(QDir::toNativeSeparators(path));
     const bool accepted =
         isVisible() &&
         confirm(this, tr("添加本地模组"),
@@ -604,7 +607,7 @@ void InstalledModsWidget::importFiles(const QStringList &paths) {
                     ? text
                     : text +
                           tr("\n发现 %1 条兼容性警告。").arg(warnings.size()),
-                warnings + paths);
+                displayFiles);
     if (current != generation)
       return;
     if (accepted)

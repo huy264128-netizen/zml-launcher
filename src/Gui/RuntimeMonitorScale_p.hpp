@@ -1,5 +1,6 @@
 #pragma once
 
+#include <QLocale>
 #include <QString>
 #include <QtGlobal>
 #include <array>
@@ -48,7 +49,20 @@ inline MemoryAxisScale computeMemoryAxisScale(qint64 maxUsed, qint64 maxCommitte
     return MemoryAxisScale{step, maxBytes, divisions};
 }
 
-inline QString formatAxisBytes(qint64 bytes) {
+inline QString formatToolTip(const QString &text) {
+    // Qt 富文本会分别换行 CR 和 LF。只对提示框合并 CRLF，保留原文中的空格和空行。
+    return QStringLiteral("<span style=\"white-space: pre-wrap\">%1</span>")
+        .arg(text.toHtmlEscaped().replace("\r\n", "\n"));
+}
+
+inline QString formatMemory(qint64 bytes, const QLocale &locale) {
+    if (bytes < 0) return QStringLiteral("—");
+    // 小于 1 KiB 时 Qt 会使用区域语言的完整单位名，图表和读数统一使用 B。
+    if (bytes < 1024) return locale.toString(bytes) + QStringLiteral(" B");
+    return locale.formattedDataSize(bytes, 1);
+}
+
+inline QString formatAxisBytes(qint64 bytes, const QLocale &locale = QLocale()) {
     if (bytes <= 0) {
         return QStringLiteral("0");
     }
@@ -61,10 +75,8 @@ inline QString formatAxisBytes(qint64 bytes) {
         unitSize *= 1024;
         ++unitIndex;
     }
-    if (bytes % unitSize == 0) {
-        return QStringLiteral("%1 %2").arg(bytes / unitSize).arg(QLatin1StringView(kUnits[unitIndex]));
-    }
-    return QStringLiteral("%1 %2").arg(value, 0, 'f', 1).arg(QLatin1StringView(kUnits[unitIndex]));
+    const auto number = bytes % unitSize == 0 ? locale.toString(bytes / unitSize) : locale.toString(value, 'f', 1);
+    return QStringLiteral("%1 %2").arg(number, QLatin1StringView(kUnits[unitIndex]));
 }
 
 inline int chooseTimeTickStepSeconds(qreal plotWidth, qreal labelWidth, int windowSeconds = 60) {

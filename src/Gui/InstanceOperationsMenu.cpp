@@ -14,6 +14,7 @@
 #include <QPlainTextEdit>
 #include <QProgressBar>
 #include <QPushButton>
+#include <QTextDocument>
 #include <QTreeWidget>
 #include <QVBoxLayout>
 #include <QtConcurrentRun>
@@ -66,13 +67,17 @@ QString summary(const Change &item) {
         lines << QObject::tr("将「%1」恢复到").arg(item.name) << next
               << (item.parent.isEmpty() ? QObject::tr("放回「所有实例」顶层") : QObject::tr("放回分组「%1」").arg(item.parent));
         break;
-    case Operation::Purge:
+    case Operation::Purge: {
+        const QLocale locale;
+        const auto size = item.bytes < 1024 ? locale.toString(item.bytes) + QStringLiteral(" B")
+                                            : locale.formattedDataSize(item.bytes);
         lines << QObject::tr("永久删除回收站中的「%1」").arg(item.name)
               << QDir::toNativeSeparators(QDir(item.root).filePath("zml/instance-trash/" + item.trashId))
               << QObject::tr("包括存档、模组、配置和历史记录，共 %1 个文件（%2）。")
-                     .arg(item.files).arg(QLocale().formattedDataSize(item.bytes))
+                     .arg(QString::number(item.files), size)
               << QObject::tr("删除后无法恢复。共享文件和游戏版本会保留。");
         return lines.join("\n\n");
+    }
     }
     if (item.hadHistory) lines << QObject::tr("配置修订版和快照会保留。");
     lines << (item.selectedInstance.isEmpty() ? QObject::tr("操作后没有选中的实例。")
@@ -213,8 +218,6 @@ private:
         const bool deleting = viewing && preview->change().operation == Operation::Purge;
         const auto *item = current();
         const bool usable = !bin() || (item && item->error.isEmpty());
-        details->setVisible(!viewing);
-        reviewText->setVisible(viewing);
         list->setVisible(bin() && !viewing);
         list->setEnabled(!busy);
         const bool editing = !viewing && mode != Operation::Trash && (!bin() || (usable && !item->purging));
@@ -245,6 +248,16 @@ private:
         } else {
             details->setText(QDir::toNativeSeparators(game.absolutePath()));
         }
+        // 标签不能折断很长的连续文件名，此时复用可换行、可复制的预览框。
+        const auto margins = layout()->contentsMargins();
+        const auto available = width() - margins.left() - margins.right();
+        const auto maxHeight = 16 * details->fontMetrics().height();
+        const bool longPath = !viewing && !bin() &&
+            (details->minimumSizeHint().width() > available || details->heightForWidth(available) > maxHeight);
+        if (longPath && reviewText->toPlainText() != details->text())
+            reviewText->setPlainText(details->text());
+        details->setVisible(!viewing && !longPath);
+        reviewText->setVisible(viewing || longPath);
     }
 
     template <typename Job, typename Done>
@@ -293,7 +306,7 @@ private:
                     item.id.left(8),
                     !item.error.isEmpty() ? tr("无法确认能否恢复") : item.purging ? tr("删除中断") : tr("可恢复")});
                 row->setToolTip(0, item.id);
-                row->setToolTip(2, item.parent);
+                if (!item.parent.isEmpty()) row->setToolTip(2, Qt::convertFromPlainText(item.parent));
                 row->setToolTip(4, item.id);
                 if (item.id == selected) chosen = row;
             }
@@ -328,7 +341,16 @@ private:
                 return failure(tr("回收站条目已更换，请重新打开。"));
             preview = std::move(*result);
             reviewText->setPlainText(summary(preview->change()));
-            purgePrompt->setText(tr("请输入原名「%1」确认永久删除。").arg(preview->change().name));
+            if (preview->change().operation == Operation::Purge) {
+                const auto prompt = tr("请输入原名「%1」确认永久删除。");
+                const auto &original = preview->change().name;
+                const auto metrics = purgePrompt->fontMetrics();
+                auto shortName = metrics.elidedText(original, Qt::ElideMiddle, 30 * metrics.averageCharWidth());
+                // 有 buddy 的 QLabel 会把单个 & 当成快捷键标记。
+                purgePrompt->setText(prompt.arg(shortName.replace('&', "&&")));
+                purgePrompt->setToolTip(Qt::convertFromPlainText(prompt.arg(original)));
+                purgePrompt->setAccessibleName(prompt.arg(original));
+            }
             updateControls();
             if (typed->isVisible()) typed->setFocus();
             else cancel->setFocus();

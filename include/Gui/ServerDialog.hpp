@@ -1,14 +1,15 @@
 #pragma once
 
 #include "AppContext/ServerBookmarks.hpp"
+#include "AppContext/ServerStatus.hpp"
 #include <QWidget>
+#include <optional>
 
 class QHideEvent;
 class QLabel;
 class QLineEdit;
 class QListWidget;
 class QPushButton;
-class ServerStatusQuery;
 
 class ServerDialog final : public QWidget {
     Q_OBJECT
@@ -23,6 +24,7 @@ signals:
 
 protected:
     void hideEvent(QHideEvent *event) override;
+    bool eventFilter(QObject *watched, QEvent *event) override;
 
 private:
     void refresh(int row);
@@ -30,14 +32,20 @@ private:
     void commit(bool remove);
     void queryStatus();
     void stopQuery();
+    void updateLaunchHint();
+    void clearResponse();
+    void updateResponse();
     ServerBookmarks bookmarks;
     QLabel *hint;
+    QString targetName;
+    QString launchMessage;
     QLabel *emptyBookmarks;
     QListWidget *list;
     QLineEdit *name;
     QLineEdit *address;
     QLabel *message;
     QLabel *status;
+    std::optional<ServerStatus> response;
     QPushButton *check;
     ServerStatusQuery *query = nullptr;
     QPushButton *add;

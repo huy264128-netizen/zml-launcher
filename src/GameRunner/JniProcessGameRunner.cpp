@@ -305,7 +305,7 @@ void JniProcessGameRunner::launch() {
     const auto bytes = QJsonDocument(object).toJson(QJsonDocument::Compact);
     if (bytes.size() >= qsizetype(PacketStream::defaultMaxPayload)) {
         QPointer guard(this);
-        emit sendLog("JNI: launch plan exceeds 16 MiB.\n");
+        emit sendLog(tr("JNI: 启动计划超过 16 MiB。\n").toUtf8());
         if (guard) emit streamFinished(-1);
         return;
     }

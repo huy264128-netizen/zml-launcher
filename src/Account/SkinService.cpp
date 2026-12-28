@@ -25,7 +25,7 @@ QString failure(const zml::http::Response &response, bool texture) {
         return QObject::tr("皮肤服务返回了重定向，已停止请求。");
     if (response.status == 429) return QObject::tr("请求过于频繁，请稍后再试。");
     if (!texture) {
-        if (response.status == 401) return QObject::tr("登录已过期，请回到启动设置刷新令牌或重新登录。");
+        if (response.status == 401) return QObject::tr("登录已过期。请在「游戏账号」中点击「刷新登录」或重新登录。");
         if (response.status == 403) return QObject::tr("Minecraft Services 未授权此操作，请检查账号权限或在官网管理皮肤。");
         if (response.status == 400) return QObject::tr("Minecraft Services 拒绝了请求，请检查皮肤格式和模型。");
     }

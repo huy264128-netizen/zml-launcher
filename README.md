@@ -225,7 +225,7 @@ ZML 支持搜索和下载 CurseForge 上的模组、资源包、光影包、数�
 
 - 在[「设置 → 游戏账号」](docs/PlayerServices.md#皮肤管理)可以预览皮肤正反面，另存 PNG，上传新皮肤或恢复默认皮肤。
 
-- 在「设置 → 常规」可以切换[中英文界面](docs/LauncherSettings.md#界面语言)，也能导入 [QSS 或 ZIP 主题](docs/LauncherSettings.md#自定义主题)，例如[青竹](docs/themes/青竹.qss)。
+- 顶栏换肤按钮与「设置 → 常规」都能打开[主题中心](docs/themes/THEME-CENTER.md)，选择不应用 QSS 的「系统原生」或九款内置配色，也可以导入[三件套主题包和旧 QSS](docs/themes/THEME-PACKAGE.md)。想自己配色，可以跟着[主题设计教程](docs/themes/THEME-DESIGN.md)制作「藤紫」主题。[中英文界面](docs/LauncherSettings.md#界面语言)仍在常规设置切换。
 
 - [启动器更新](docs/PlayerServices.md#更新启动器)支持手动检查 GitHub 上的最新稳定版，也可以设置为每次启动时自动检查。安装包通过校验后，你可以确认安装。ZML 会先备份当前程序，再进行更新。
 

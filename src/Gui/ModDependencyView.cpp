@@ -1,4 +1,5 @@
 #include "Gui/ModDependencyView.hpp"
+#include "Gui/ThemeColors.hpp"
 #include "LauncherSpacing_p.hpp"
 #include <QCheckBox>
 #include <QComboBox>
@@ -25,45 +26,6 @@ constexpr int downloadWidth = 32;
 constexpr int columnSpacing = 16;
 constexpr int rowMargin = 18;
 
-QColor blend(const QColor &base, const QColor &tint, qreal amount) {
-  const auto mix = [amount](qreal a, qreal b) { return a + (b - a) * amount; };
-  return QColor::fromRgbF(mix(base.redF(), tint.redF()),
-                          mix(base.greenF(), tint.greenF()),
-                          mix(base.blueF(), tint.blueF()));
-}
-
-QString viewStyle(const QPalette &palette) {
-  const auto window = palette.color(QPalette::Window);
-  const auto text = palette.color(QPalette::WindowText);
-  const auto accent = palette.color(QPalette::Highlight);
-  return QStringLiteral(R"(
-    QFrame#dependencyCard {
-      background: %1;
-      border: 1px solid %2;
-      border-radius: 12px;
-    }
-    QFrame#dependencyCard[selected="true"] {
-      background: %3;
-      border-color: %4;
-    }
-    QFrame#dependencyCard:hover { border-color: %5; }
-    QPushButton#dependencyConfirm:enabled {
-      background: %6;
-      color: %7;
-      border: 1px solid %6;
-      padding: 8px 18px;
-    }
-    QPushButton#dependencyConfirm:hover { background: %8; }
-    QPushButton#dependencyConfirm:pressed { background: %4; color: %7; }
-  )")
-      .arg(blend(window, text, 0.042).name(), blend(window, text, 0.12).name(),
-           blend(window, accent, 0.11).name(),
-           blend(window, accent, 0.46).name(),
-           blend(window, accent, 0.64).name(), accent.name(),
-           palette.color(QPalette::HighlightedText).name(),
-           blend(accent, text, 0.13).name());
-}
-
 QPixmap placeholder(const QString &name, const QPalette &palette,
                     qreal pixelRatio) {
   QPixmap image(qRound(logoSize * pixelRatio), qRound(logoSize * pixelRatio));
@@ -74,9 +36,10 @@ QPixmap placeholder(const QString &name, const QPalette &palette,
   const auto hue = int(qHash(name, 0) % 360);
   const bool dark = palette.color(QPalette::Base).lightness() < 128;
   painter.setPen(Qt::NoPen);
-  painter.setBrush(QColor::fromHsl(hue, 108, dark ? 66 : 224));
+  const auto *theme = ThemeColors::current();
+  painter.setBrush(theme ? theme->badge : QColor::fromHsl(hue, 108, dark ? 66 : 224));
   painter.drawRoundedRect(QRectF(0, 0, logoSize, logoSize), 11, 11);
-  painter.setPen(QColor::fromHsl(hue, dark ? 137 : 144, dark ? 215 : 69));
+  painter.setPen(theme ? theme->badgeText : QColor::fromHsl(hue, dark ? 137 : 144, dark ? 215 : 69));
   auto font = painter.font();
   font.setBold(true);
   font.setPixelSize(21);
@@ -107,7 +70,6 @@ ModDependencyView::ModDependencyView(const ModInstallPlan &plan,
     : QDialog(parent), initial(std::move(choices)) {
   setWindowTitle(tr("确认要安装的模组和前置"));
   setObjectName("modDependencyView");
-  setStyleSheet(viewStyle(palette()));
   auto *layout = new QVBoxLayout(this);
   layout->setContentsMargins(LauncherSpacing::dialog);
   layout->setSpacing(15);

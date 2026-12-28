@@ -147,10 +147,13 @@ Result<Artifact> inspect(const QFileInfo &file, const QString &path, const Origi
     const auto project = record.value("projectId").toString();
     const auto release = record.value("releaseId").toString();
     static const QRegularExpression numeric(R"(\A[1-9][0-9]{0,9}\z)");
-    const auto ids = project.contains(numeric) && release.contains(numeric)
-                         ? QCoreApplication::translate("InstallVersion", "（项目 %1，文件 %2）").arg(project, release)
-                         : QString{};
-    return std::unexpected(QCoreApplication::translate("InstallVersion", "CurseForge 文件%1不随包分发，请从原项目按许可安装。").arg(ids));
+    if (project.contains(numeric) && release.contains(numeric)) {
+      const auto reason = QCoreApplication::translate(
+          "InstallVersion", "CurseForge 文件（项目 %1，文件 %2）不随包分发，请从原项目按许可安装。");
+      return std::unexpected(reason.arg(project, release));
+    }
+    return std::unexpected(QCoreApplication::translate(
+        "InstallVersion", "CurseForge 文件不随包分发，请从原项目按许可安装。"));
   }
   if (!platform.isEmpty() && platform != "modrinth" && platform != "local")
     return std::unexpected(QCoreApplication::translate("InstallVersion", "此来源不支持自动分发，请向原项目确认许可。"));

@@ -41,8 +41,7 @@ private:
   void updateForm();
   void syncControls();
   void browse(bool create);
-  void browseTheme();
-  void loadThemes(const QString &selection);
+  void updateTheme();
   void save(bool finishSetup);
   void discard(bool deferSetup);
   [[nodiscard]] QString directoryPath() const;
@@ -55,8 +54,7 @@ private:
   QComboBox *launchMode;
   QLabel *launchModeHint;
   QComboBox *language;
-  QComboBox *theme;
-  QPushButton *importTheme;
+  QPushButton *openThemes;
   QLabel *themeInfo;
   QPushButton *addExisting;
   QPushButton *newDirectory;
@@ -73,7 +71,6 @@ private:
   QString savedDirectory;
   QString savedMode;
   QString savedLanguage;
-  QString savedTheme;
   QString initialText;
   bool firstSetup = false;
   bool explicitlySelected = false;

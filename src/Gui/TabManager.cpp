@@ -7,11 +7,16 @@
 #include <QWidget>
 #include <cassert>
 #include <utility>
-void TabManager::createTab(QString title, QWidget *content) {
+void TabManager::createTab(QString title, QWidget *content, Entry entry) {
   // 标题与页面同步追加，二者的相同索引用于切换页面。
   tabTitles.append(title);
+  actionTabs.append(entry == Entry::Button);
   assert(content != nullptr);
   tabContents.append(content);
+}
+void TabManager::goBack() {
+  if (launcherTabs && previous != current)
+    launcherTabs->setCurrentIndex(previous);
 }
 void TabManager::selectTab(QWidget *page) {
   const auto index = tabContents.indexOf(page);
@@ -43,12 +48,14 @@ void TabManager::setupTopBar(QHBoxLayout *layout, TopBar *topbar) {
   tabBar->setDrawBase(false);
   tabBar->setExpanding(false);
   tabBar->setUsesScrollButtons(true);
-  tabBar->setElideMode(Qt::ElideRight);
+  tabBar->setElideMode(Qt::ElideNone);
   tabBar->setCursor(Qt::PointingHandCursor);
   tabBar->setAccessibleName(QObject::tr("主导航"));
   tabBar->setFocusPolicy(Qt::StrongFocus);
   for (const auto &title : std::as_const(tabTitles)) {
     const auto index = tabBar->addTab(title);
+    if (actionTabs.at(index))
+      tabBar->setTabVisible(index, false);
     if (index >= 9) continue;
     const QKeySequence keys(Qt::ControlModifier | static_cast<Qt::Key>(Qt::Key_1 + index));
     tabBar->setTabToolTip(index, title + "  " + keys.toString(QKeySequence::NativeText));
@@ -57,7 +64,13 @@ void TabManager::setupTopBar(QHBoxLayout *layout, TopBar *topbar) {
   layout->addWidget(tabBar);
   // 同步当前标签，鼠标和键盘切换都与页面保持一致。
   topbar->connect(tabBar, &QTabBar::currentChanged, topbar,
-                  &TopBar::switchPage);
+                  [this, topbar](int index) {
+                    if (index < 0 || index >= tabContents.size())
+                      return;
+                    previous = current;
+                    current = index;
+                    emit topbar->switchPage(index);
+                  });
 }
 void TabManager::setupPageContainer(QWidget *pageContainer,
                                     QStackedLayout *pageLayout) {
@@ -72,7 +85,8 @@ void TabManager::setupTabView(QTabBar *tabs, QStackedWidget *stack) {
   assert(tabs && stack && tabs->count() == 0 && stack->count() == 0);
   for (qsizetype i = 0; i < tabContents.size(); ++i) {
     stack->addWidget(tabContents.at(i));
-    tabs->addTab(tabTitles.at(i));
+    const auto index = tabs->addTab(tabTitles.at(i));
+    tabs->setTabToolTip(index, tabTitles.at(i));
   }
   QObject::connect(tabs, &QTabBar::currentChanged, stack, &QStackedWidget::setCurrentIndex);
   QObject::connect(stack, &QStackedWidget::currentChanged, tabs, &QTabBar::setCurrentIndex);

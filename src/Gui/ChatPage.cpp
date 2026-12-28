@@ -12,10 +12,13 @@
 #include <QJsonDocument>
 #include <QKeyEvent>
 #include <QLabel>
+#include <QLocale>
 #include <QMap>
+#include <QPainter>
 #include <QPlainTextEdit>
 #include <QPushButton>
 #include <QSignalBlocker>
+#include <QTextDocument>
 #include <QTimer>
 #include <QVBoxLayout>
 #include <QtConcurrentRun>
@@ -24,6 +27,34 @@
 using namespace zml::agent;
 
 namespace {
+// 连续的标识、文件名或外部错误可能没有可换行的空格。只在这种情况下按字形换行。
+class ReceiptLabel final : public QLabel {
+public:
+  explicit ReceiptLabel(QWidget *parent) : QLabel(parent) {
+    setTextFormat(Qt::PlainText);
+    setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+    setWordWrap(true);
+  }
+
+  int heightForWidth(int width) const override {
+    if (width >= minimumSizeHint().width())
+      return QLabel::heightForWidth(width);
+    return fontMetrics()
+        .boundingRect(QRect(0, 0, width, 0), Qt::TextWrapAnywhere, text())
+        .height();
+  }
+
+protected:
+  void paintEvent(QPaintEvent *event) override {
+    if (contentsRect().width() >= minimumSizeHint().width())
+      return QLabel::paintEvent(event);
+    QPainter painter(this);
+    painter.setPen(palette().color(foregroundRole()));
+    painter.drawText(contentsRect(), Qt::TextWrapAnywhere | Qt::AlignVCenter,
+                     text());
+  }
+};
+
 bool supportsVersion(const InstanceTarget &target, const QString &name,
                      const QString &action = {}) {
   const auto &items = target.versionExtensions;
@@ -167,11 +198,12 @@ ChatPage::ChatPage(AssistantSettings &settings, QWidget *parent)
   column = new QVBoxLayout(body);
   column->setSpacing(14);
   auto *toolbar = new QHBoxLayout;
-  toolbar->setSpacing(6);
+  toolbar->setSpacing(4);
   scope = new QLabel(body);
   scope->setObjectName("assistantScope");
   scope->setWordWrap(true);
   scope->setTextFormat(Qt::PlainText);
+  scope->installEventFilter(this);
   approvalPicker = new QComboBox(body);
   approvalPicker->setObjectName("approvalMode");
   approvalPicker->setAccessibleName(tr("本次对话的操作确认方式"));
@@ -245,10 +277,9 @@ ChatPage::ChatPage(AssistantSettings &settings, QWidget *parent)
   notice->setWordWrap(true);
   column->addWidget(notice);
 
-  receipt = new QLabel(body);
-  receipt->setTextFormat(Qt::PlainText);
+  receipt = new ReceiptLabel(body);
   receipt->setObjectName("instanceActionResult");
-  receipt->setWordWrap(true);
+  receipt->installEventFilter(this);
   auto *results = new QHBoxLayout;
   results->addWidget(receipt, 1);
   undoEdit = new QPushButton(tr("撤销上次文件操作…"), body);
@@ -263,6 +294,7 @@ ChatPage::ChatPage(AssistantSettings &settings, QWidget *parent)
   box->setContentsMargins(18, 16, 18, 14);
   input = new QPlainTextEdit(composer);
   input->setPlaceholderText(tr("输入消息…"));
+  input->setAccessibleName(tr("消息输入框"));
   input->setFixedHeight(82);
   input->installEventFilter(this);
   box->addWidget(input);
@@ -271,14 +303,14 @@ ChatPage::ChatPage(AssistantSettings &settings, QWidget *parent)
   picker->setObjectName("chatInstance");
   picker->setAccessibleName(tr("助手可操作的实例"));
   picker->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
-  picker->setMinimumContentsLength(7);
+  picker->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);
+  picker->setMinimumWidth(100);
   picker->setMaximumWidth(240);
   picker->setMinimumHeight(32);
   picker->view()->setMinimumWidth(420);
   row->addWidget(picker, 1);
   choose = new QPushButton(tr("选择模型  ▾"), composer);
   choose->setObjectName("chooseModel");
-  choose->setMinimumWidth(56);
   choose->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Fixed);
   row->addWidget(choose);
   row->addStretch();
@@ -370,6 +402,7 @@ void ChatPage::updateToolbar() {
   const auto fresh = compact ? tr("新对话", "compact") : tr("新对话");
   if (clear->text() != fresh)
     clear->setText(fresh);
+  updateModelLabel();
 }
 
 void ChatPage::showEvent(QShowEvent *event) {
@@ -429,9 +462,11 @@ void ChatPage::reloadInstances() {
   targets = std::move(next);
   const QSignalBlocker blocker(picker);
   picker->clear();
-  picker->addItem(targets.isEmpty() ? tr("暂无实例 · 普通聊天")
-                                    : tr("普通聊天（不关联实例）"),
-                  QString{});
+  picker->addItem(tr("普通聊天"), QString{});
+  picker->setItemData(0,
+                      targets.isEmpty() ? tr("暂无实例 · 普通聊天")
+                                        : tr("普通聊天（不关联实例）"),
+                      Qt::ToolTipRole);
   QHash<QString, int> counts;
   for (const auto &target : std::as_const(targets))
     ++counts[target.name];
@@ -439,10 +474,12 @@ void ChatPage::reloadInstances() {
     QString label = target.name;
     if (!target.minecraft.isEmpty())
       label += " · " + target.minecraft;
+    const auto directory = QDir::toNativeSeparators(target.directory);
+    const auto hint = Qt::convertFromPlainText(label + "\n" + directory);
     if (counts.value(target.name) > 1)
-      label += " · " + QDir::toNativeSeparators(target.directory);
+      label += " · " + directory;
     picker->addItem(label, target.directory);
-    picker->setItemData(picker->count() - 1, target.directory, Qt::ToolTipRole);
+    picker->setItemData(picker->count() - 1, hint, Qt::ToolTipRole);
   }
   picker->setCurrentIndex(index);
   if (oldIndex >= 0 && !index)
@@ -637,10 +674,15 @@ void ChatPage::updateControls() {
                              !input->toPlainText().isEmpty()));
   choose->setEnabled(idle && !settings.busy());
   picker->setEnabled(idle && !targets.isEmpty());
-  picker->setToolTip(
-      picker->currentIndex() > 0
-          ? picker->currentData().toString()
-          : tr("选择要检查或管理的实例"));
+  const bool selected = picker->currentIndex() > 0;
+  picker->setLabelDrawingMode(selected
+                                  ? QComboBox::LabelDrawingMode::UseDelegate
+                                  : QComboBox::LabelDrawingMode::UseStyle);
+  const auto hint = picker->currentData(Qt::ToolTipRole).toString();
+  picker->setAccessibleDescription(selected ? picker->currentText() : hint);
+  picker->setToolTip(selected || targets.isEmpty()
+                         ? hint
+                         : hint + "\n" + tr("选择要检查或管理的实例"));
   const bool draft = !input->toPlainText().trimmed().isEmpty();
   submit->setText(active                            ? tr("停止")
                   : draft && !settings.configured() ? tr("配置模型…")
@@ -649,18 +691,29 @@ void ChatPage::updateControls() {
                                  !settings.busy() && draft));
 }
 
+void ChatPage::updateModelLabel() {
+  const bool compact = window()->width() < 880;
+  if (!settings.configured())
+    return;
+  const auto &name = settings.current().model.name;
+  const int width = compact ? 120 : 196;
+  auto label = choose->fontMetrics().elidedText(name, Qt::ElideRight, width);
+  choose->setText(label.replace('&', "&&") + "  ▾");
+}
+
 void ChatPage::updateModel() {
   input->setPlaceholderText(settings.configured()
                                 ? tr("输入消息…")
                                 : tr("先选择模型，再发送消息…"));
+  choose->setAccessibleName(
+      settings.configured() ? settings.current().model.name : QString{});
+  updateModelLabel();
   if (settings.configured()) {
     const auto &model = settings.current().model;
-    auto label =
-        choose->fontMetrics().elidedText(model.name, Qt::ElideRight, 240);
-    choose->setText(label.replace('&', "&&") + "  ▾");
-    choose->setToolTip(model.baseUrl.toString() + (settings.temporary()
-                                                       ? tr(" · 仅在关闭启动器前有效")
-                                                       : QString{}));
+    auto details = model.name + "\n" + model.baseUrl.toString();
+    if (settings.temporary())
+      details += tr(" · 仅在关闭启动器前有效");
+    choose->setToolTip(Qt::convertFromPlainText(details));
   } else if (settings.busy()) {
     choose->setText(tr("正在读取模型设置…"));
     choose->setToolTip({});
@@ -668,7 +721,8 @@ void ChatPage::updateModel() {
     const auto error = settings.loadError();
     choose->setText(error.isEmpty() ? tr("选择模型  ▾")
                                     : tr("检查模型设置  ▾"));
-    choose->setToolTip(error.isEmpty() ? tr("打开 AI 助手设置") : error);
+    choose->setToolTip(error.isEmpty() ? tr("打开 AI 助手设置")
+                                       : Qt::convertFromPlainText(error));
   }
   updateControls();
 }
@@ -710,6 +764,7 @@ void ChatPage::updateApprovals() {
   const int index = picker->currentIndex() - 1;
   if (index < 0) {
     scope->clear();
+    scope->setMinimumHeight(0);
     approvalMenu->setCategories({});
     return;
   }
@@ -728,6 +783,7 @@ void ChatPage::updateApprovals() {
                  : automatic.isEmpty() ? tr("实例助手")
                                        : tr("实例助手 · %1 类操作自动批准")
                                              .arg(automatic.size()));
+  scope->setMinimumHeight(scope->heightForWidth(scope->width()));
   approvalPicker->setToolTip(
       autoAll
           ? tr("本次对话会自动批准涉及隐私的读取、联网查询和修改操作，不再逐项确认。"
@@ -814,9 +870,9 @@ void ChatPage::approveQuery(const QString &name, const QJsonObject &args,
     details = tr("查询兼容模组和所需前置时，将通过所选 %1 来源发送游戏版本、加载器及查询条件。")
                   .arg(args["source"] == "curseforge" ? "CurseForge" : "Modrinth");
     if (name == "manage_mod" || name == "mod_updates")
-      details += tr("检查会发送本实例相关的同源项目及版本 ID。");
+      details += "\n" + tr("检查会发送本实例相关的同源项目及版本 ID。");
     if (name == "manage_mod")
-      details += tr("此次只批准查询。安装或更新模组需要单独批准。");
+      details += "\n" + tr("此次只批准查询。安装或更新模组需要单独批准。");
     break;
   default:
     return respond(false);
@@ -1034,6 +1090,7 @@ void ChatPage::undoLastEdit() {
 }
 
 void ChatPage::showResult(const QJsonObject &outcome) {
+  const QLocale locale;
   if (outcome["kind"] == "instance" || outcome["kind"] == "sync")
     notice->hide();
   const auto status = outcome["status"].toString();
@@ -1097,25 +1154,36 @@ void ChatPage::showResult(const QJsonObject &outcome) {
       if (action == "preview" && outcome["needsRevisionChoice"].toBool())
         receipt->setText(tr("发现多个存储端版本。请先选择版本再预览，尚未同步。"));
       else if (action == "preview")
-        receipt->setText(tr("已完成同步预览，共 %1 组变更，%2 组冲突。尚未同步。")
-                             .arg(outcome["groups"].toInt()).arg(outcome["conflicts"].toInt()));
+        receipt->setText(
+            tr("已完成同步预览，共 %1 组变更，%2 组冲突。尚未同步。")
+                .arg(locale.toString(outcome["groups"].toInteger()),
+                     locale.toString(outcome["conflicts"].toInteger())));
       else if (action == "trust_mods")
         receipt->setText(tr("已确认此计划中的模组来源。同步仍需单独批准。"));
       else if (outcome["baselineOnly"].toBool())
         receipt->setText(tr("已记录同步基线，未传输实例内容。"));
       else {
-        const QLocale locale;
-        receipt->setText(tr("同步完成。上传 %1，下载 %2。")
-                             .arg(locale.formattedDataSize(outcome["uploadBytes"].toInteger()),
-                                  locale.formattedDataSize(outcome["downloadBytes"].toInteger()))
-                         + (outcome["preservedCopy"].toBool() ? tr(" 已保留旧文件或冲突副本。") : QString{})
-                         + (outcome["receivedManifest"].toBool() ? tr(" 已另存版本清单，运行版本未更改。") : QString{}));
+        const auto dataSize = [&locale](qint64 bytes) {
+          // 与同步预览一致，避免系统字节名称混入界面或出现 “1 bytes”。
+          if (bytes >= 0 && bytes < 1024)
+            return locale.toString(bytes) + QStringLiteral(" B");
+          return locale.formattedDataSize(bytes);
+        };
+        receipt->setText(
+            tr("同步完成。上传 %1，下载 %2。")
+                .arg(dataSize(outcome["uploadBytes"].toInteger()),
+                     dataSize(outcome["downloadBytes"].toInteger())) +
+            (outcome["preservedCopy"].toBool() ? tr(" 已保留旧文件或冲突副本。")
+                                               : QString{}) +
+            (outcome["receivedManifest"].toBool()
+                 ? tr(" 已另存版本清单，运行版本未更改。")
+                 : QString{}));
       }
     } else if (outcome["kind"] == "configBatch") {
       undoPath.clear();
       undoBatchRef = outcome["undoRef"].toString();
       hasBatchRecord = !undoBatchRef.isEmpty();
-      const auto files = outcome["files"].toInt();
+      const auto files = locale.toString(outcome["files"].toInteger());
       receipt->setText(action == "undo"
                            ? tr("已撤销配置变更，恢复了 %1 个文件。").arg(files)
                            : tr("已保存 %1 个配置文件，可在本机撤销本批变更。").arg(files));
@@ -1131,8 +1199,10 @@ void ChatPage::showResult(const QJsonObject &outcome) {
         receipt->setText(tr("已撤销上一次模组安装或更新。"));
       else if (action == "repair_dependencies")
         receipt->setText(tr("已补装缺失的必需前置。"));
-      else if (action == "update" && outcome["selected"].toInt() > 1)
-        receipt->setText(tr("已更新 %1 个模组及所需前置。").arg(outcome["selected"].toInt()));
+      else if (action == "update" && outcome["selected"].toInteger() > 1)
+        receipt->setText(
+            tr("已更新 %1 个模组及所需前置。")
+                .arg(locale.toString(outcome["selected"].toInteger())));
       else
         receipt->setText(label + " · " + id);
       emit instanceModsChanged(picker->currentData().toString());
@@ -1148,8 +1218,12 @@ void ChatPage::showResult(const QJsonObject &outcome) {
     }
   } else if (status == "declined")
     receipt->setText(tr("已拒绝，操作未执行。"));
-  else
-    receipt->setText(tr("操作未完成 · %1").arg(outcome["error"].toString()));
+  else {
+    const auto error = outcome["error"].toString();
+    receipt->setText(error.isEmpty() ? tr("操作未完成。")
+                                     : tr("操作未完成 · %1").arg(error));
+  }
+  receipt->setMinimumHeight(receipt->heightForWidth(receipt->width()));
   receipt->show();
   updateControls();
 }
@@ -1320,7 +1394,9 @@ void ChatPage::endReply(const QString &error, bool canceled) {
   dismissCard();
   notice->hide();
   if (!error.isEmpty()) {
-    messages->interruptReply(tr("%1。本轮未加入上下文，下次提问时模型看不到这轮对话。").arg(error), canceled);
+    messages->interruptReply(
+        tr("%1\n本轮未加入上下文，下次提问时模型看不到这轮对话。").arg(error),
+        canceled);
     welcome->hide();
     messages->show();
     if (input->toPlainText().isEmpty())
@@ -1345,6 +1421,12 @@ void ChatPage::keyPressEvent(QKeyEvent *event) {
 bool ChatPage::eventFilter(QObject *watched, QEvent *event) {
   if (event->type() == QEvent::Resize && watched == window() && isVisible())
     updateToolbar();
+  // 滚动页按最小尺寸布局，换行后为状态和回执留出完整高度。
+  if (event->type() == QEvent::Resize &&
+      (watched == scope || watched == receipt)) {
+    auto *label = static_cast<QLabel *>(watched);
+    label->setMinimumHeight(label->heightForWidth(label->width()));
+  }
   if (watched == input) {
     if (event->type() == QEvent::InputMethod)
       composing =

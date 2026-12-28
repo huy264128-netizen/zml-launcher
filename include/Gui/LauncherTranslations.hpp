@@ -19,6 +19,28 @@ public:
   }
 
 private:
-  QTranslator qt;
+  // 部分 Qt 版本的控件增加了快捷键，但 qtbase 中文包仍沿用原标签。
+  // 优先使用完整匹配的译文，只为这两个旧标签补回助记键。
+  class ChineseQtTranslator final : public QTranslator {
+  public:
+    QString translate(const char *context, const char *source, const char *comment,
+                      int n) const override {
+      auto text = QTranslator::translate(context, source, comment, n);
+      if (!text.isNull() || qstrcmp(context, "QFileDialog") != 0)
+        return text;
+      const bool lookIn = qstrcmp(source, "&Look in:") == 0;
+      if (!lookIn && qstrcmp(source, "Files of &type:") != 0)
+        return text;
+
+      text = QTranslator::translate(context, lookIn ? "Look in:" : "Files of type:", comment, n);
+      if (text.isEmpty() || text.contains(u'&'))
+        return text;
+      const auto end = text.endsWith(u'：') || text.endsWith(u':') ? text.size() - 1 : text.size();
+      text.insert(end, lookIn ? QStringLiteral("(&L)") : QStringLiteral("(&T)"));
+      return text;
+    }
+  };
+
+  ChineseQtTranslator qt;
   QTranslator launcher;
 };

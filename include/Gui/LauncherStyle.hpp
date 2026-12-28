@@ -4,6 +4,9 @@
 
 class LauncherStyle final : public QProxyStyle {
 public:
+  QIcon standardIcon(StandardPixmap icon, const QStyleOption *option = nullptr,
+                     const QWidget *widget = nullptr) const override;
+
   QRect subControlRect(ComplexControl control, const QStyleOptionComplex *option,
                        SubControl part, const QWidget *widget = nullptr) const override {
     auto rect = QProxyStyle::subControlRect(control, option, part, widget);

@@ -15,6 +15,7 @@ public:
   explicit DownloadTaskWidget(DownloadTaskPtr task, QWidget *parent = nullptr);
   void setManager(DownloadManager *manager);
   static QString categoryText(DownloadTask::Category category);
+  static QString sizeText(qint64 bytes);
   DownloadTaskPtr task() const { return task_; }
 
 public slots:

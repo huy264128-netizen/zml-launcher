@@ -1,0 +1,159 @@
+/* ZML  |  柔和薄荷  /  Material Mint  |  1.1.0
+   低饱和薄荷色面板、圆润导航和深青主按钮，适合日常启动、下载与助理对话。
+   Soft mint surfaces, rounded navigation and deep teal actions for everyday play and chat.
+   颜色由 theme.json 的 colors 提供。 / See theme.json for all colors.
+*/
+
+QWidget#launcherBar {
+    border-bottom-color: theme(lineStrong);
+}
+QFrame#settingsPanel, QFrame#downloadListCard, QTabWidget::pane {
+    border-radius: 18px;
+}
+QFrame#resourceProjectCard, QFrame#downloadTaskCard {
+    border-radius: 14px;
+}
+QFrame#gettingStartedStep {
+    border-radius: 16px;
+}
+QGroupBox {
+    border-radius: 15px;
+}
+QLabel#guideProgress, QLabel#firstSetupWelcome, QLabel#downloadTaskStatus {
+    border-radius: 13px;
+}
+QLabel#currentSkin, QLabel#localSkin {
+    border-radius: 15px;
+}
+QLabel#importPackNameError, QLabel#instanceTreeError, QLabel#downloadTaskError,
+QLabel#assistantLoadError {
+    border-radius: 7px;
+}
+QTabBar::tab {
+    border-radius: 18px;
+}
+QTabBar QToolButton, QWidget#launcherBar > QToolButton {
+    border-radius: 14px;
+}
+QPushButton, QFrame#composer QPushButton {
+    border-radius: 18px;
+}
+QFrame#approvalCard QPushButton, QFrame#questionCard QPushButton,
+QFrame#composer QPushButton#send {
+    border-radius: 17px;
+}
+QPushButton#launchGame {
+    border-radius: 22px;
+}
+QToolButton {
+    border-radius: 15px;
+}
+QToolButton#chatJumpToLatest {
+    border-radius: 16px;
+}
+QLineEdit, QComboBox, QSpinBox, QDoubleSpinBox, QDateTimeEdit, QDateEdit, QTimeEdit,
+QTextEdit, QPlainTextEdit, QTextBrowser {
+    border-top-left-radius: 11px; border-top-right-radius: 11px; border-bottom-right-radius: 4px; border-bottom-left-radius: 4px;
+}
+QLineEdit, QComboBox, QSpinBox, QDoubleSpinBox, QDateTimeEdit, QDateEdit, QTimeEdit {
+    border-bottom-color: theme(accentText);
+}
+QTextEdit, QPlainTextEdit, QTextBrowser {
+    border-radius: 13px;
+}
+QLineEdit:enabled:hover, QComboBox:enabled:hover, QSpinBox:enabled:hover,
+QDoubleSpinBox:enabled:hover, QDateTimeEdit:enabled:hover, QDateEdit:enabled:hover,
+QTimeEdit:enabled:hover, QTextEdit:enabled:hover, QPlainTextEdit:enabled:hover,
+QTextBrowser:enabled:hover {
+    border-bottom-color: theme(accentText);
+}
+QComboBox::drop-down:hover {
+    border-radius: 8px;
+}
+QComboBox QAbstractItemView::item {
+    border-radius: 10px;
+}
+QCheckBox:enabled:focus, QRadioButton:enabled:focus {
+    border-radius: 8px;
+}
+QCheckBox::indicator, QAbstractItemView::indicator {
+    border-radius: 6px;
+}
+QTreeView, QListView, QTableView {
+    border-radius: 14px;
+}
+QListView::item {
+    border-radius: 12px;
+}
+QListWidget#resourceProjects::item, QListWidget#resourceVersions::item {
+    border-radius: 14px;
+}
+QHeaderView::section {
+    border-bottom-color: theme(accentText);
+}
+QListView#settingsNavigation {
+    border-radius: 18px;
+}
+QListView#settingsNavigation::item {
+    border-radius: 18px;
+}
+QProgressBar {
+    border-radius: 9px;
+}
+QProgressBar::chunk {
+    border-radius: 8px;
+}
+QProgressBar[textVisible="false"] {
+    border-radius: 3px;
+}
+QProgressBar[textVisible="false"]::chunk {
+    border-radius: 3px;
+}
+QSlider::handle {
+    border-radius: 8px;
+}
+QMenu::item {
+    border-radius: 13px;
+}
+QScrollBar::handle {
+    border-radius: 4px;
+}
+QFrame#chatAssistantMessage {
+    border-top-left-radius: 5px; border-top-right-radius: 18px; border-bottom-right-radius: 18px; border-bottom-left-radius: 18px;
+}
+QFrame#chatUserMessage {
+    border-top-left-radius: 18px; border-top-right-radius: 5px; border-bottom-right-radius: 18px; border-bottom-left-radius: 18px;
+}
+QFrame#chatNoticeMessage, QFrame#toolHistory {
+    border-radius: 14px;
+}
+QFrame#questionCard, QFrame#approvalCard {
+    border-radius: 18px;
+}
+QFrame#composer {
+    border-radius: 20px;
+}
+QFrame#approvalCard {
+    border-top-color: theme(accentText);
+}
+QLabel#approvalStats {
+    border-radius: 10px;
+}
+QLabel#approvalHint {
+    border-radius: 2px;
+}
+QLabel#toolCallState {
+    border-radius: 12px;
+}
+QFrame#composer QPlainTextEdit:focus {
+    border-radius: 10px;
+}
+QFrame#approvalCard QPlainTextEdit, QFrame#questionCard QPlainTextEdit {
+    border-radius: 11px;
+}
+QWidget#launcherBar { background: theme(surface); }
+QTabBar::tab:selected, QListView#settingsNavigation::item:selected {
+    background: theme(selection); color: theme(selectionText);
+}
+QFrame#chatUserMessage, QFrame#composer { border-color: theme(tintStrong); }
+QFrame#downloadTaskCard { background: theme(tint); border-color: theme(tintStrong); }

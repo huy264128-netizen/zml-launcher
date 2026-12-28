@@ -2,7 +2,7 @@
 #include "AppContext/ConfigManager.hpp"
 #include "Download/MirrorRanker.hpp"
 #include "ModSource/CurseForgeSource.hpp"
-#include <QApplication>
+#include "LauncherIcon_p.hpp"
 #include <QBoxLayout>
 #include <QCheckBox>
 #include <QFile>
@@ -11,7 +11,6 @@
 #include <QListWidget>
 #include <QPushButton>
 #include <QSignalBlocker>
-#include <QStyle>
 #include <QTabBar>
 
 using namespace zml::sources;
@@ -116,7 +115,7 @@ SettingsPage::Page MirrorSettingsSection::page(const QDir &profile,
                                                WriteAccess access, Bind bind) {
   return {
       "mirrors", tr("镜像源"),
-      QApplication::style()->standardIcon(QStyle::SP_FileDialogDetailedView),
+      LauncherIcon::make(LauncherIcon::Mirrors),
       45,
       [prefs = std::make_shared<Preferences>(profile),
        access = std::move(access), bind = std::move(bind)](QWidget *parent) {
@@ -144,8 +143,6 @@ MirrorSettingsSection::MirrorSettingsSection(std::shared_ptr<Preferences> prefs,
   tabs = new QTabBar(this);
   tabs->setObjectName("mirrorServices");
   tabs->setAccessibleName(tr("下载服务"));
-  tabs->setStyleSheet(
-      "QTabBar#mirrorServices::tab { padding: 8px; margin-right: 1px; }");
   tabs->setExpanding(false);
   tabs->setUsesScrollButtons(true);
   tabs->setElideMode(Qt::ElideNone);

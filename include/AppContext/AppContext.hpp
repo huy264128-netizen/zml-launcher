@@ -31,7 +31,7 @@ struct LauncherSettings {
   QString defaultAccount; // QUuid::Id128
   QString defaultLaunchMode = "process";
   QString language = "system";
-  QString theme; // themes 下的目录名，空值使用内置样式。
+  QString theme; // 空值为默认，旧主题用目录名，新包用 package:id 或 builtin:id。
   bool scanJavaOnStartup = true;
   bool checkLauncherUpdates = false; // 只检查稳定版，下载和替换均需用户操作。
   bool autoInstallJava = false;
@@ -75,6 +75,8 @@ public:
   [[nodiscard]] std::expected<void, QString> saveDefaultAccount(const QString &baseline,
       const QString &desired);
   [[nodiscard]] std::expected<void, QString> saveCheckLauncherUpdates(bool baseline, bool enabled);
+  [[nodiscard]] std::expected<void, QString> saveLauncherTheme(const QString &baseline,
+      const QString &desired);
   [[nodiscard]] QString initialGameDirectory() const;
   // 按所需最低 Java 主版本与当前架构，从 jvmList 中择优匹配兼容运行时。
   [[nodiscard]] std::optional<jvmInfo> findCompatibleJvm(int requiredMajor) const;

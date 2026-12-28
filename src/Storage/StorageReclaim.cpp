@@ -2,7 +2,9 @@
 #include "ModLibrary/InstanceMods.hpp"
 
 #include <QCoreApplication>
+#include <QDir>
 #include <QFile>
+#include <QLocale>
 #include <QLockFile>
 #include <QSysInfo>
 #include <QUuid>
@@ -245,10 +247,12 @@ public:
     if (!result) {
       auto message = result.error();
       if (removed)
-        message += QCoreApplication::translate("Storage", " 已永久删除 %1 个文件，无法恢复。").arg(removed);
+        message += QCoreApplication::translate("Storage", " 已永久删除 %1 个文件，无法恢复。")
+                       .arg(QLocale().toString(removed));
       const auto errors = restore();
       if (!errors.isEmpty())
-        message += QCoreApplication::translate("Storage", " 无法将以下文件放回原处，请保留并检查：%1").arg(errors.join(", "));
+        message += QCoreApplication::translate("Storage", " 无法将以下文件放回原处，请保留并检查：%1")
+                       .arg(QDir::toNativeSeparators(errors.join(", ")));
       else if (removed < moves.size())
         message += QCoreApplication::translate("Storage", " 其余文件已保留。");
       throw Failure{message};
@@ -259,7 +263,8 @@ public:
         errors << path;
     }
     require(errors.isEmpty(),
-            QCoreApplication::translate("Storage", "已删除 %1 个文件，但无法移除以下空目录：%2").arg(removed).arg(errors.join(", ")));
+            QCoreApplication::translate("Storage", "已删除 %1 个文件，但无法移除以下空目录：%2")
+                .arg(QLocale().toString(removed), QDir::toNativeSeparators(errors.join(", "))));
     return *result;
   }
 

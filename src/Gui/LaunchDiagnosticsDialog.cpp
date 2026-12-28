@@ -62,8 +62,9 @@ QString describeJava(const AppContext &context, const Version &version, const La
         return QObject::tr("未找到 Java %1 或更高版本（%2）。请检查路径，或在「设置 → Java 运行时」中安装。")
             .arg(required).arg(context.cpuArch);
     const auto arch = JvmScanner::readOsArch(selected->path);
-    return QObject::tr("%1 · %2 · 需要 Java %3 或更高版本\n%4").arg(selected->version, arch.isEmpty() ? QObject::tr("架构未知") : arch)
-        .arg(required).arg(selected->path.absolutePath());
+    return QObject::tr("%1 · %2 · 需要 Java %3 或更高版本\n%4")
+        .arg(selected->version, arch.isEmpty() ? QObject::tr("架构未知") : arch,
+             QString::number(required), selected->path.absolutePath());
 }
 }
 
@@ -132,7 +133,7 @@ void LaunchDiagnosticsDialog::setReport(const Instance *instance, const Input &i
             lines << tr("无法读取游戏版本。请检查下方的版本文件及其依赖的基础版本。\n%1").arg(instance->versionError->path);
         else lines << tr("尚未安装游戏版本，启动时会自动安装。");
         try {
-            lines << tr("JVM 参数    %1 个自定义参数组").arg(instance->getJvmArgs().toArgs().size());
+            lines << tr("JVM 参数    %1 个自定义参数组").arg(locale().toString(instance->getJvmArgs().toArgs().size()));
         } catch (const std::invalid_argument &) {
             lines << tr("JVM 参数缺少值，请在启动设置中修改。");
         }
@@ -164,16 +165,17 @@ void LaunchDiagnosticsDialog::inspect() {
         check->setEnabled(true);
         QStringList lines;
         if (!result) lines << tr("校验失败。%1").arg(result.error());
-        else if (!result->invalid) lines << tr("已检查 %1 个文件，未发现缺失或损坏。").arg(result->total);
+        else if (!result->invalid) lines << tr("已检查 %1 个文件，未发现缺失或损坏。").arg(locale().toString(result->total));
         else {
-            lines << tr("已检查 %1 个文件，其中 %2 个缺失或校验失败。").arg(result->total).arg(result->invalid)
+            lines << tr("已检查 %1 个文件，其中 %2 个缺失或校验失败。")
+                         .arg(locale().toString(result->total), locale().toString(result->invalid))
                   << result->examples;
             if (result->invalid > result->examples.size()) lines << tr("仅列出前 %1 项。").arg(result->examples.size());
             if (result->assetIndexMissing) lines << tr("资源索引不可用。修复时会先下载索引，再检查游戏资源。");
             if (result->localClientMismatch)
                 lines << tr("本地客户端 JAR 与清单不符，可能经过自定义修改。修复会保留该文件，请自行核对版本来源和备份。");
             if (result->unavailable)
-                lines << tr("其中 %1 个文件没有可用的下载地址，请恢复本地文件或重新安装加载器。").arg(result->unavailable);
+                lines << tr("其中 %1 个文件没有可用的下载地址，请恢复本地文件或重新安装加载器。").arg(locale().toString(result->unavailable));
             else repair->setEnabled(result->repairCandidates() > 0);
         }
         report->setPlainText(lines.join('\n') + "\n\n" + summary);

@@ -167,44 +167,49 @@ void ChatGptAuth::handleConnection() {
                   QString::fromLatin1(buffer.left(firstLineEnd));
               const auto parts = requestLine.split(' ');
               if (parts.size() < 2) {
-                writeHttpResponse(socket, "400 Bad Request",
-                                  "<html><body>Invalid request.</body></html>");
+                writeHttpResponse(
+                    socket, "400 Bad Request",
+                    "<html><body>" + tr("请求无效。").toHtmlEscaped().toUtf8() +
+                        "</body></html>");
                 return;
               }
               const QUrl target = QUrl::fromEncoded(parts[1].toLatin1());
               if (target.path() != QStringLiteral("/auth/callback")) {
-                writeHttpResponse(socket, "404 Not Found",
-                                  "<html><body>Not Found</body></html>");
+                writeHttpResponse(
+                    socket, "404 Not Found",
+                    "<html><body>" + tr("未找到页面").toHtmlEscaped().toUtf8() +
+                        "</body></html>");
                 return;
               }
               const QUrlQuery query(target);
               const auto error = query.queryItemValue(QStringLiteral("error"));
               const auto state = query.queryItemValue(QStringLiteral("state"));
               const auto code = query.queryItemValue(QStringLiteral("code"));
+              const auto page = [](const QString &title, const QString &text) {
+                return QStringLiteral("<!doctype html><html><body><h2>%1</h2>"
+                                      "<p>%2</p></body></html>")
+                    .arg(title.toHtmlEscaped(), text.toHtmlEscaped())
+                    .toUtf8();
+              };
               if (!error.isEmpty()) {
-                writeHttpResponse(
-                    socket, "200 OK",
-                    "<!doctype html><html><body><h2>Sign-in cancelled</h2>"
-                    "<p>You can close this tab and return to ZML.</p></body>"
-                    "</html>");
+                writeHttpResponse(socket, "200 OK",
+                                  page(tr("登录已取消"),
+                                       tr("可以关闭此标签页，返回 ZML 启动器。")));
                 fail(error == QStringLiteral("access_denied")
                          ? tr("ChatGPT 登录已取消或未获授权。")
                          : tr("ChatGPT 授权被拒绝。"));
                 return;
               }
               if (state != expectedState || code.isEmpty()) {
-                writeHttpResponse(
-                    socket, "400 Bad Request",
-                    "<!doctype html><html><body><h2>Invalid callback</h2>"
-                    "<p>State mismatch or missing code.</p></body></html>");
+                writeHttpResponse(socket, "400 Bad Request",
+                                  page(tr("登录回调无效"),
+                                       tr("状态不匹配或缺少授权码。")));
                 fail(tr("ChatGPT 登录回调校验失败，请重试。"));
                 return;
               }
-              writeHttpResponse(
-                  socket, "200 OK",
-                  "<!doctype html><html><body><h2>Sign-in complete</h2>"
-                  "<p>You can close this tab and return to ZML Launcher.</p>"
-                  "</body></html>");
+              writeHttpResponse(socket, "200 OK",
+                                page(tr("登录已完成"),
+                                     tr("可以关闭此标签页，返回 ZML 启动器。")));
               if (server) {
                 server->close();
                 server->deleteLater();

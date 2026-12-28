@@ -3,6 +3,7 @@
 #include "GameRunner/RunSessionManager.hpp"
 #include "Gui/GameLogWidget.hpp"
 #include "Gui/RuntimeMonitorWidget.hpp"
+#include "RuntimeMonitorScale_p.hpp"
 #include <QCoreApplication>
 #include <QComboBox>
 #include <QFile>
@@ -24,6 +25,8 @@
 
 namespace {
 using Phase = RunSession::Phase;
+using zml::runtime_monitor::formatMemory;
+using zml::runtime_monitor::formatToolTip;
 
 QString phaseName(const RunSession &entry) {
     switch (entry.phase()) {
@@ -91,8 +94,8 @@ class ProcessChart final : public QWidget {
     bool memory;
 
     QString format(double value) const {
-        return memory ? locale().formattedDataSize(qint64(value), 1)
-                      : tr("%1%").arg(value, 0, 'f', 1);
+        return memory ? formatMemory(qint64(value), locale())
+                      : tr("%1%").arg(locale().toString(value, 'f', 1));
     }
 
 public:
@@ -184,9 +187,8 @@ public:
 
     void append(qint64 ms, double percent, qint64 resident) {
         cpu->setText(tr("CPU 使用率   %1").arg(percent < 0 ? QStringLiteral("—")
-                         : tr("%1%").arg(percent, 0, 'f', 1)));
-        rss->setText(tr("内存占用   %1").arg(resident < 0 ? QStringLiteral("—")
-                         : locale().formattedDataSize(resident, 1)));
+                         : tr("%1%").arg(locale().toString(percent, 'f', 1))));
+        rss->setText(tr("内存占用   %1").arg(formatMemory(resident, locale())));
         cpuHistory->append(ms, percent);
         memoryHistory->append(ms, double(resident));
     }
@@ -326,7 +328,7 @@ void RunSessionsWidget::updateRows() {
         auto title = tr("%1  ·  %2  ·  %3").arg(entry->name(), phaseName(*entry), mode);
         if (duplicates.value(entry->name()) > 1) title += tr("  ·  %1").arg(QDir::toNativeSeparators(entry->rootPath()));
         selector->setItemText(i, title);
-        selector->setItemData(i, path.toHtmlEscaped(), Qt::ToolTipRole);
+        selector->setItemData(i, formatToolTip(title + '\n' + path), Qt::ToolTipRole);
     }
 }
 
@@ -336,8 +338,6 @@ void RunSessionsWidget::display() {
     const auto view = pages.value(entry);
     logs->setCurrentWidget(view.logs);
     monitors->setCurrentWidget(view.monitor);
-    selector->setToolTip(tr("正在查看「%1」的日志和运行数据。切换查看对象不会影响左侧选中的实例。")
-                         .arg(QDir::toNativeSeparators(entry->instancePath()).toHtmlEscaped()));
     updateDetails();
 }
 
@@ -367,6 +367,9 @@ void RunSessionsWidget::sampleProcesses() {
 void RunSessionsWidget::updateDetails() {
     auto *entry = manager.find(selector->currentData().toUuid());
     if (!entry) return;
+    const auto description = tr("正在查看「%1」的日志和运行数据。切换查看对象不会影响左侧选中的实例。")
+                                 .arg(QDir::toNativeSeparators(entry->instancePath()));
+    selector->setToolTip(formatToolTip(selector->currentText() + '\n' + description));
     const bool running = entry->phase() == Phase::Running && entry->processId();
     action->setText(!entry->active() ? tr("移除运行记录") : running ? tr("停止此游戏")
         : entry->phase() == Phase::Building ? tr("取消编译") : entry->stopped() ? tr("正在停止") : tr("取消启动"));
@@ -383,8 +386,8 @@ void RunSessionsWidget::updateDetails() {
                      .arg(seconds / 60 % 60, 2, 10, QChar('0')).arg(seconds % 60, 2, 10, QChar('0'));
         if (running) {
             const auto view = pages.value(entry);
-            if (view.resident >= 0) parts << tr("物理内存 %1").arg(locale().formattedDataSize(view.resident, 1));
-            if (view.percent >= 0) parts << tr("CPU %1%").arg(view.percent, 0, 'f', 1);
+            if (view.resident >= 0) parts << tr("物理内存 %1").arg(formatMemory(view.resident, locale()));
+            if (view.percent >= 0) parts << tr("CPU %1%").arg(locale().toString(view.percent, 'f', 1));
         }
     }
     if (const auto code = entry->exitCode()) parts << tr("退出码 %1").arg(*code);
@@ -392,7 +395,9 @@ void RunSessionsWidget::updateDetails() {
         ? tr("正在创建游戏进程…") : entry->error().isEmpty() ? entry->status() : entry->error();
     if (!running) parts << fontMetrics().elidedText(message.simplified(), Qt::ElideRight, qMax(220, width() - 210));
     details->setText(parts.join(tr("   ·   ")));
-    details->setToolTip((message + '\n' + entry->errorPath() + '\n' + entry->instancePath()).toHtmlEscaped());
+    const auto fullText = message + '\n' + entry->errorPath() + '\n' + entry->instancePath();
+    details->setToolTip(formatToolTip(fullText));
+    details->setAccessibleDescription(fullText);
 }
 
 void RunSessionsWidget::confirmStop(RunSession *entry) {

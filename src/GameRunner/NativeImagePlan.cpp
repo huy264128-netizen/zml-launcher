@@ -281,7 +281,9 @@ NativeImagePlan::prepare(LaunchPlan &launch, LaunchModes::Backend mode, const QD
     const int required = std::max(8, version.requiredJavaMajorVersion());
     const auto runtime = search.find(required);
     if (!runtime)
-        return error(image->buildReason + QCoreApplication::translate("GameRunner", "构建需要包含 native-image 和采集 Agent 的 GraalVM（Java %1+）。请在“设置 → Java 运行时”中添加，或关闭 GraalVM 启动。").arg(required));
+        return error(QCoreApplication::translate("GameRunner",
+            "%2构建需要包含 native-image 和采集 Agent 的 GraalVM（Java %1+）。请在“设置 → Java 运行时”中添加，或关闭 GraalVM 启动。")
+            .arg(QString::number(required), image->buildReason));
     launch.javaHome = runtime->path.absolutePath();
     image->compiler = JvmScanner::nativeImageBuilder(runtime->path);
     if (image->compiler.isEmpty()) return error(QCoreApplication::translate("GameRunner", "GraalVM 编译工具不可用。"), launch.javaHome);

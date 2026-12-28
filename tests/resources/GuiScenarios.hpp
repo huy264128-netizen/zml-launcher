@@ -865,12 +865,12 @@ inline void resourcePage(AppContext &context, DotMinecraft &root, const QDir &te
     QVERIFY(toggle->isEnabled());
     QTest::mouseClick(toggle, Qt::LeftButton);
     QTRY_VERIFY(reload->isEnabled());
-    QCOMPARE(list->item(0, 1)->text(), "禁用");
+    QCOMPARE(list->item(0, 1)->text(), "已禁用");
     QVERIFY(game.exists("zml/disabled-resources/resourcepacks/local.zip"));
     list->selectRow(0);
     QTest::mouseClick(toggle, Qt::LeftButton);
     QTRY_VERIFY(reload->isEnabled());
-    QCOMPARE(list->item(0, 1)->text(), "启用");
+    QCOMPARE(list->item(0, 1)->text(), "已启用");
     QVERIFY(game.exists("resourcepacks/local.zip"));
     auto answer = [](QMessageBox::StandardButton choice) {
         QTimer::singleShot(0, [choice] {

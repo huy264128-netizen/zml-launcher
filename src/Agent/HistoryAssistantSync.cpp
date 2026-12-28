@@ -5,7 +5,6 @@
 #include <QCoreApplication>
 #include <QFutureWatcher>
 #include <QJsonArray>
-#include <QLocale>
 #include <QRegularExpression>
 #include <QThread>
 #include <QTimer>
@@ -196,17 +195,22 @@ QJsonObject previewReport(const Ticket &ticket) {
   return out;
 }
 
+QString fileCount(qsizetype count, bool disabled) {
+  return disabled
+             ? QCoreApplication::translate("Agent", "%1（已禁用）").arg(count)
+             : QString::number(count);
+}
+
 QString planDetails(const Ticket &ticket) {
   using enum st::SyncAction;
   const auto &plan = ticket.plan;
   const auto estimate = plan.estimate();
-  const QLocale locale;
   QStringList lines;
   lines << directionName(ticket.direction)
         << QCoreApplication::translate(
                "Agent", "预计上传 %1，下载 %2，复用 %3 个内容块。")
-               .arg(locale.formattedDataSize(estimate.uploadBytes),
-                    locale.formattedDataSize(estimate.downloadBytes))
+               .arg(syncSizeText(estimate.uploadBytes),
+                    syncSizeText(estimate.downloadBytes))
                .arg(estimate.reusedBlocks);
   if (!plan.revision().isEmpty())
     lines << QCoreApplication::translate("Agent", "存储端版本　%1")
@@ -232,14 +236,11 @@ QString planDetails(const Ticket &ticket) {
     const auto conflict = item.conflict
                               ? QCoreApplication::translate("Agent", "冲突 · ")
                               : QString{};
-    const auto disabled = QCoreApplication::translate("Agent", "（已禁用）");
     lines << QCoreApplication::translate(
                  "Agent", "%1%2　%3　本机 %4，存储端 %5，差异 %6 项")
                  .arg(conflict, title, action,
-                      QString::number(item.localFiles) +
-                          (item.localDisabled ? disabled : QString{}),
-                      QString::number(item.remoteFiles) +
-                          (item.remoteDisabled ? disabled : QString{}),
+                      fileCount(item.localFiles, item.localDisabled),
+                      fileCount(item.remoteFiles, item.remoteDisabled),
                       QString::number(item.differences.size()));
     if (item.group == "instance") {
       auto version = [](const QJsonObject &info) {

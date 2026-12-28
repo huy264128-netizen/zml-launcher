@@ -1,4 +1,5 @@
 #include "Gui/GameLogWidget.hpp"
+#include "Gui/ThemeColors.hpp"
 
 #include <QComboBox>
 #include <QEvent>
@@ -22,6 +23,17 @@ using Line = GameLogParser::Line;
 constexpr int maxBlocks = 10000;
 
 QColor levelColor(Level level, bool dark) {
+    if (const auto *theme = ThemeColors::current()) {
+        switch (level) {
+        case Level::Trace: return theme->logTrace;
+        case Level::Debug: return theme->logDebug;
+        case Level::Info:  return theme->logInfo;
+        case Level::Warn:  return theme->logWarn;
+        case Level::Error: return theme->logError;
+        case Level::Fatal: return theme->logFatal;
+        default: return {};
+        }
+    }
     switch (level) {
     case Level::Trace: return dark ? 0xa1afbf : 0x5e6b7d;
     case Level::Debug: return dark ? 0xbba5ff : 0x6642ad;
@@ -42,7 +54,23 @@ QColor ansiColor(int index, bool dark) {
         0x98a3b2, 0xf77676, 0x73ce8c, 0xeab857, 0x78aaf2, 0xcf8de3, 0x65c9d3, 0xd3dbe5,
         0xb0bac8, 0xff9a9a, 0x98eda4, 0xffdb73, 0x96c5ff, 0xf9a4ee, 0x8debf5, 0xffffff};
     if (index < 0 || index > 255) return {};
-    if (index < 16) return dark ? darkColors[index] : lightColors[index];
+    if (index < 16) {
+        if (const auto *theme = ThemeColors::current()) {
+            static constexpr QColor ThemeColors::*ansi[] = {
+                &ThemeColors::ansiBlack, &ThemeColors::ansiRed,
+                &ThemeColors::ansiGreen, &ThemeColors::ansiYellow,
+                &ThemeColors::ansiBlue, &ThemeColors::ansiMagenta,
+                &ThemeColors::ansiCyan, &ThemeColors::ansiWhite,
+                &ThemeColors::ansiBrightBlack, &ThemeColors::ansiBrightRed,
+                &ThemeColors::ansiBrightGreen, &ThemeColors::ansiBrightYellow,
+                &ThemeColors::ansiBrightBlue, &ThemeColors::ansiBrightMagenta,
+                &ThemeColors::ansiBrightCyan, &ThemeColors::ansiBrightWhite,
+            };
+            return theme->*ansi[index];
+        }
+        return dark ? darkColors[index] : lightColors[index];
+    }
+    // 256 色扩展索引和真彩色是日志内容的一部分，保留游戏指定的 RGB。
     if (index >= 232) {
         const int gray = 8 + (index - 232) * 10;
         return QColor(gray, gray, gray);
@@ -128,8 +156,9 @@ void writeLine(QTextCursor &cursor, const Line &line, const QString &keyword, bo
     }
     if (!keyword.isEmpty()) {
         QTextCharFormat hit;
-        hit.setBackground(QColor(dark ? 0x775516 : 0xffe289));
-        hit.setForeground(QColor(dark ? 0xfff2bd : 0x472c04));
+        const auto *theme = ThemeColors::current();
+        hit.setBackground(theme ? theme->logMatch : QColor(dark ? 0x775516 : 0xffe289));
+        hit.setForeground(theme ? theme->logMatchText : QColor(dark ? 0xfff2bd : 0x472c04));
         qsizetype from = 0;
         while ((from = line.text.indexOf(keyword, from, Qt::CaseInsensitive)) >= 0) {
             style(from, keyword.size(), hit);
@@ -163,7 +192,9 @@ GameLogWidget::GameLogWidget(QWidget *parent) : QWidget(parent) {
     filter = new QLineEdit(this);
     filter->setObjectName("gameLogFilter");
     filter->setAccessibleName(tr("筛选日志"));
-    filter->setPlaceholderText(tr("按关键词、线程或来源筛选日志"));
+    filter->setPlaceholderText(filter->accessibleName());
+    filter->setToolTip(tr("按关键词、线程或来源筛选日志"));
+    filter->setAccessibleDescription(filter->toolTip());
     filter->setClearButtonEnabled(true);
     auto *find = new QShortcut(QKeySequence::Find, this);
     connect(find, &QShortcut::activated, filter, [this] {
@@ -315,6 +346,6 @@ void GameLogWidget::render(qsizetype first, int removeCount) {
 
     const auto total = history.size() + partial.has_value();
     const int shown = view->blockCount() - 1 + showPartial;
-    count->setText(tr("显示 %1 / %2 行").arg(shown).arg(total));
+    count->setText(tr("显示 %1 / %2 行").arg(locale().toString(shown), locale().toString(total)));
     view->setPlaceholderText(total ? tr("没有符合筛选条件的日志") : tr("暂无日志，游戏输出会显示在这里。"));
 }

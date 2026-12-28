@@ -2,7 +2,7 @@
 #include "AppContext/JvmScanner.hpp"
 #include "Download/DownloadManager.hpp"
 #include "JavaRuntime/JavaRuntimeInstaller.hpp"
-#include <QApplication>
+#include "LauncherIcon_p.hpp"
 #include <QCheckBox>
 #include <QComboBox>
 #include <QFileDialog>
@@ -14,7 +14,7 @@
 #include <QProgressBar>
 #include <QPushButton>
 #include <QSignalBlocker>
-#include <QStyle>
+#include <QTextDocument>
 #include <QVBoxLayout>
 #include <QtConcurrentRun>
 #include <algorithm>
@@ -61,6 +61,23 @@ QString displayName(const jvmInfo &runtime, const QFontMetrics &metrics) {
   return text;
 }
 
+QString runtimeDescription(const jvmInfo &runtime, const QString &home) {
+  QString name = runtime.name;
+  if (!name.contains(runtime.version)) {
+    if (!name.isEmpty())
+      name += " · ";
+    name += runtime.version;
+  }
+  if (!name.isEmpty())
+    name += '\n';
+  return name + QDir::toNativeSeparators(home);
+}
+
+// release 文件中的厂商名和路径均为外部文本，不作为富文本解析。
+QString plainTip(const QString &text) {
+  return Qt::mightBeRichText(text) ? Qt::convertFromPlainText(text) : text;
+}
+
 bool sameHome(const jvmInfo &entry, const QString &path) {
   return !path.isEmpty() && entry.path == QDir(path);
 }
@@ -75,7 +92,7 @@ SettingsPage::Page
 makeJavaSettingsPage(AppContext &context, DownloadManager &downloads,
                      JavaSettingsSection::Bindings bindings) {
   return {"java", JavaSettingsSection::tr("Java 运行时"),
-          QApplication::style()->standardIcon(QStyle::SP_ComputerIcon), 20,
+          LauncherIcon::make(LauncherIcon::Java), 20,
           [&context, manager = QPointer<DownloadManager>(&downloads),
            bindings = std::move(bindings)](QWidget *parent) {
             return new JavaSettingsSection(context, manager.data(), bindings,
@@ -137,7 +154,6 @@ JavaSettingsSection::JavaSettingsSection(AppContext &context,
   preferred = combo("defaultJavaSelector", tr("首选 Java"));
   title->setBuddy(preferred);
   column->addWidget(preferred);
-  preferred->setToolTip(tr("实例选择「自动按版本匹配」时，会优先使用兼容的首选 Java。手动为实例指定的 Java 优先级更高。"));
 
   auto *actions = new QHBoxLayout;
   scanButton = button("rescanRuntimes", tr("扫描本机"));
@@ -356,6 +372,13 @@ void JavaSettingsSection::render(const QString &selected) {
       updateBlock(autoUpdate);
   preferred->clear();
   preferred->addItem(tr("自动按版本匹配"), QString{});
+  const auto addPreferred = [this](const QString &text, const QString &home,
+                                   const QString &description) {
+    preferred->addItem(text, home);
+    const int index = preferred->count() - 1;
+    preferred->setItemData(index, plainTip(description), Qt::ToolTipRole);
+    preferred->setItemData(index, description, Qt::AccessibleTextRole);
+  };
   runtimes->clear();
   const QString selection = selected.isEmpty() ? draft.preferred : selected;
   const auto metrics = preferred->fontMetrics();
@@ -368,19 +391,23 @@ void JavaSettingsSection::render(const QString &selected) {
     const QString name = displayName(item, metrics);
     const QString folder = metrics.elidedText(
         item.path.dirName(), Qt::ElideMiddle, metrics.averageCharWidth() * 25);
-    preferred->addItem(name + " · " + folder, home);
+    addPreferred(name + " · " + folder, home, runtimeDescription(item, home));
     if (sameHome(item, selection))
       row = runtimes->count();
     auto *entry = new QListWidgetItem(
         name + "  ·  " + QDir::toNativeSeparators(item.path.absolutePath()),
         runtimes);
     entry->setData(Qt::UserRole, item.path.absolutePath());
+    const auto full = runtimeDescription(item, item.path.absolutePath());
+    entry->setToolTip(plainTip(full));
+    entry->setData(Qt::AccessibleTextRole, full);
   }
   // 独立保存过的首选路径可以不在候选列表里，展示它但不隐式登记。
-  if (!draft.preferred.isEmpty() && preferred->findData(draft.preferred) < 0)
-    preferred->addItem(
-        tr("不在列表中 · %1").arg(QDir::toNativeSeparators(draft.preferred)),
-        draft.preferred);
+  if (!draft.preferred.isEmpty() && preferred->findData(draft.preferred) < 0) {
+    const auto text =
+        tr("不在列表中 · %1").arg(QDir::toNativeSeparators(draft.preferred));
+    addPreferred(text, draft.preferred, text);
+  }
   preferred->setCurrentIndex(preferred->findData(draft.preferred));
   if (runtimes->count() > 0) {
     runtimes->ensurePolished();
@@ -448,6 +475,14 @@ void JavaSettingsSection::updateControls() {
                              ? tr("下载服务不可用，暂时无法安装或更新 Java。")
                          : !target ? target.error()
                                    : QString{});
+  auto hint = tr("实例选择「自动按版本匹配」时，会优先使用兼容的首选 Java。"
+                 "手动为实例指定的 Java 优先级更高。");
+  const auto selection =
+      preferred->currentData(Qt::AccessibleTextRole).toString();
+  if (!selection.isEmpty())
+    hint = selection + "\n\n" + hint;
+  preferred->setToolTip(plainTip(hint));
+  preferred->setAccessibleDescription(hint);
   preferred->setEnabled(edit);
   const bool scanning = activity == Activity::Scanning;
   scanButton->setEnabled(edit || scanning);

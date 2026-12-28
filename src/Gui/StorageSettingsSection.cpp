@@ -2,7 +2,7 @@
 #include "AppContext/AppContext.hpp"
 
 #include <QAbstractTableModel>
-#include <QApplication>
+#include "LauncherIcon_p.hpp"
 #include <QCheckBox>
 #include <QFileInfo>
 #include <QFutureWatcher>
@@ -16,7 +16,6 @@
 #include <QProgressBar>
 #include <QPushButton>
 #include <QSignalBlocker>
-#include <QStyle>
 #include <QTableView>
 #include <QVBoxLayout>
 #include <QtConcurrentRun>
@@ -27,7 +26,14 @@ namespace {
 using Section = StorageSettingsSection;
 using Kind = st::Kind;
 
-QString sizeText(qint64 bytes) { return QLocale().formattedDataSize(bytes, 1); }
+QString sizeText(qint64 bytes) {
+  const QLocale locale;
+  return bytes == 1 ? locale.toString(bytes) + QStringLiteral(" B") : locale.formattedDataSize(bytes, 1);
+}
+
+QString withCompletion(const QString &completion, const QString &message) {
+  return completion.isEmpty() ? message : completion + '\n' + message;
+}
 
 QString category(Kind kind) {
   switch (kind) {
@@ -127,9 +133,10 @@ public:
     if (row < 0 || row >= visible.size())
       return {};
     const auto &item = rows.at(visible.at(row));
+    const QLocale locale;
     return StorageSettingsSection::tr("%1\n%2\n%3 个文件 · 占用空间 %4 字节 · 文件大小 %5 字节")
-        .arg(QDir::toNativeSeparators(item.path), item.reason, QString::number(item.files),
-             QString::number(item.allocatedBytes), QString::number(item.logicalBytes));
+        .arg(QDir::toNativeSeparators(item.path), item.reason, locale.toString(item.files),
+             locale.toString(item.allocatedBytes), locale.toString(item.logicalBytes));
   }
 
 private:
@@ -539,13 +546,13 @@ struct StorageSettingsSection::Private {
       for (const auto count : std::as_const(counts))
         total += count;
       estimate->setText(total == 0 ? tr("本次扫描未发现可清理的文件。")
-                                   : tr("可清理 %1 项，尚未选择").arg(total));
+                                   : tr("可清理 %1 项，尚未选择").arg(QLocale().toString(total)));
     } else {
       const auto amount = report.estimate(selected);
+      const QLocale locale;
       estimate->setText(tr("已选 %1 项，共 %2 个文件 · 预计释放 %3")
-                            .arg(amount.items)
-                            .arg(amount.files)
-                            .arg(sizeText(amount.allocatedBytes)));
+                            .arg(locale.toString(amount.items), locale.toString(amount.files),
+                                 sizeText(amount.allocatedBytes)));
     }
     items->display(report.items, allowed, selected, filter->isChecked());
     details->setVisible(items->rowCount() > 0);
@@ -557,16 +564,14 @@ struct StorageSettingsSection::Private {
   void showReport(const QString &completion) {
     const auto &report = plan->report();
     const auto &usage = report.total;
+    const QLocale locale;
     summary->setText(tr("%1 个游戏目录 · 占用空间 %2 · 文件总大小 %3（同一文件的多个硬链接只计一次）")
-                         .arg(report.byRoot.size())
-                         .arg(sizeText(usage.allocatedBytes), sizeText(usage.logicalBytes)));
+                         .arg(locale.toString(report.byRoot.size()), sizeText(usage.allocatedBytes),
+                              sizeText(usage.logicalBytes)));
     reuse->setText(tr("按路径统计共 %1 · %2 个路径对应 %3 个文件 · 硬链接预计节省 %4\n可共享的文件共 %5 个（%6） · 快照间共享的数据共 %7")
-                       .arg(sizeText(usage.pathBytes))
-                       .arg(usage.paths)
-                       .arg(usage.uniqueFiles)
-                       .arg(sizeText(usage.hardLinkSavings))
-                       .arg(usage.reusableObjects)
-                       .arg(sizeText(usage.reusableBytes), sizeText(usage.snapshotReuseBytes)));
+                       .arg(sizeText(usage.pathBytes), locale.toString(usage.paths), locale.toString(usage.uniqueFiles),
+                            sizeText(usage.hardLinkSavings), locale.toString(usage.reusableObjects),
+                            sizeText(usage.reusableBytes), sizeText(usage.snapshotReuseBytes)));
     QStringList lines;
     for (auto it = report.byRoot.cbegin(); it != report.byRoot.cend(); ++it)
       lines << tr("%1 · 占用空间 %2 · 文件大小 %3")
@@ -578,7 +583,7 @@ struct StorageSettingsSection::Private {
     warnings->setVisible(!report.warnings.isEmpty());
     const auto reason = restriction();
     if (!reason.isEmpty())
-      status->setText(completion + tr("当前只能查看扫描结果，不能删除文件。") + reason);
+      status->setText(withCompletion(completion, tr("当前只能查看扫描结果，不能删除文件。") + '\n' + reason));
     else
       status->setText(completion);
     if (reason.isEmpty()) {
@@ -587,7 +592,7 @@ struct StorageSettingsSection::Private {
           ++counts[item.kind];
       for (auto it = choices.cbegin(); it != choices.cend(); ++it) {
         const auto count = counts.value(it.key());
-        it.value()->setText(tr("%1（%2）").arg(category(it.key())).arg(count));
+        it.value()->setText(tr("%1（%2）").arg(category(it.key()), locale.toString(count)));
       }
     }
     if (target) {
@@ -653,7 +658,7 @@ struct StorageSettingsSection::Private {
     auto next = input();
     if (!next) {
       summary->setText(tr("未能完成扫描"));
-      status->setText(completion + next.error());
+      status->setText(withCompletion(completion, next.error()));
       controls(Error::Load);
       return;
     }
@@ -671,13 +676,13 @@ struct StorageSettingsSection::Private {
         },
         [this, completion](Scan result, bool cancelled) {
           if (invalidated || !current())
-            return stale(completion + tr("扫描期间目录、实例或权限已变化，请重新扫描。"));
+            return stale(withCompletion(completion, tr("扫描期间目录、实例或权限已变化，请重新扫描。")));
           if (cancelled || !result.plan) {
             baseline.reset();
             sources.reset();
             summary->setText(tr("未能完成扫描"));
-            status->setText(completion +
-                            (cancelled ? tr("已取消扫描。") : tr("扫描失败。请查看下方原因，处理后重新扫描。")));
+            status->setText(withCompletion(completion, cancelled ? tr("已取消扫描。")
+                                                               : tr("扫描失败。请查看下方原因，处理后重新扫描。")));
             if (!cancelled) {
               warnings->setPlainText(result.plan.error());
               warnings->show();
@@ -708,11 +713,11 @@ struct StorageSettingsSection::Private {
         paths << tr("%1 · %2 · %3")
                      .arg(category(row.kind), sizeText(row.allocatedBytes),
                           QDir::toNativeSeparators(row.path));
+    const QLocale locale;
     auto *box = new QMessageBox(QMessageBox::Warning, tr("确认永久删除文件"),
                                 tr("永久删除所选 %1 项（%2 个文件），预计释放 %3？")
-                                    .arg(amount.items)
-                                    .arg(amount.files)
-                                    .arg(sizeText(amount.allocatedBytes)),
+                                    .arg(locale.toString(amount.items), locale.toString(amount.files),
+                                         sizeText(amount.allocatedBytes)),
                                 QMessageBox::Cancel, q);
     confirmation = box;
     box->setObjectName("storageConfirmation");
@@ -764,7 +769,8 @@ struct StorageSettingsSection::Private {
             return stale(tr("清理未完成。请查看详情并重新扫描。"), result.error());
           clearChoices();
           scan(
-              tr("已永久删除 %1 个文件，原占用空间 %2。").arg(result->files).arg(sizeText(result->allocatedBytes)));
+              tr("已永久删除 %1 个文件，原占用空间 %2。")
+                  .arg(QLocale().toString(result->files), sizeText(result->allocatedBytes)));
         });
   }
 
@@ -828,7 +834,7 @@ void StorageSettingsSection::invalidate() {
 SettingsPage::Page makeStorageSettingsPage(const AppContext &context,
                                            StorageSettingsSection::Services services) {
   return {"storage", StorageSettingsSection::tr("存储与备份"),
-          QApplication::style()->standardIcon(QStyle::SP_DriveHDIcon), 70,
+          LauncherIcon::make(LauncherIcon::Storage), 70,
           [&context, services = std::move(services)](QWidget *parent) {
             return new StorageSettingsSection(context, services, parent);
           }};

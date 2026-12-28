@@ -58,7 +58,8 @@ signals:
 
 ### 注册、激活与释放
 
-- `key` 使用稳定的、区分大小写的常量。空键、首尾空白、重复键、全空白标题和空工厂返回 `false`，保留原注册。标题可翻译，同名不影响寻址。空图标有 Qt 标准图标兜底。正式注册应传可在亮暗背景识别的 `QIcon`。
+- `key` 使用稳定的、区分大小写的常量。空键、首尾空白、重复键、全空白标题和空工厂返回 `false`，保留原注册。标题可翻译，同名不影响寻址。
+- 分类图标统一用 [LauncherIcon](../src/Gui/LauncherIcon_p.hpp) 创建，例如 `LauncherIcon::make(LauncherIcon::Downloads)`。未提供图标时显示内置四格图形。保留 `QIcon` 到绘制时再取色，切换主题和跨屏时不需要重新注册分类。
 - `order` 升序，同序保持注册顺序。首次显示默认选排序首项。显式选择或显示后，新增分类不会抢走当前选择。空容器的当前键为空。`selectPage` 对未知键返回 `false`，不改变当前页。返回 `true` 表示键存在，隐藏时只记选择。
 - 工厂在首次实际显示分类时于 GUI 线程调用，传入给定的 `parent` 创建新子页。返回 `nullptr` 时显示错误与重试。只在创建成功后缓存实例。切换、隐藏、最小化均保留表单。Qt 父子关系负责随容器释放，不要复用另一个父对象的页面、手动删除或设置 `WA_DeleteOnClose`。
 - 当前项切换时发 `currentPageChanged`。进入分类、重新显示容器或对可见容器调用 `refreshCurrentPage()` 时，只有当前页在 `!dirty && !busy` 下收到 `refreshRequested`。加载控件用 `QSignalBlocker` 或区分用户事件，避免程序填值触发保存。后台结果和服务通知也要检查草稿及其基线。
@@ -83,7 +84,7 @@ signals:
 
 | 顺序 | 键 | 界面与实现 | 保存范围 |
 | --- | --- | --- | --- |
-| 10 | `general` | [常规](settings-pages/general.md) | 默认目录、新目录的运行方式、界面语言、主题与首次设置 |
+| 10 | `general` | [常规](settings-pages/general.md) | 默认目录、新目录的运行方式、界面语言与首次设置。主题由[主题中心](themes/THEME-CENTER.md)独立保存 |
 | 20 | `java` | [Java 运行时](settings-pages/java.md) | Java 列表、首选运行时、扫描和自动管理选项 |
 | 30 | `accounts` | [游戏账号](settings-pages/accounts.md) | 微软登录、默认账号和皮肤 |
 | 40 | `downloads` | [下载与网络](settings-pages/downloads.md) | 本次运行的并发上限 |

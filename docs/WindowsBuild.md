@@ -39,7 +39,7 @@ python3 scripts/build-windows.py --stage package # 仅检查和打包现有程�
 ```
 
 输出为 `build/windows-x64/zml.exe` 和 `build/windows-x64/zml-windows-x64.zip`。
-构建稳定版时给 `app` 或 `all` 阶段传入 `--release-version 1.2.3`，也可以在 CMake 配置时传入 `-DZML_RELEASE_VERSION=1.2.3`。默认值 `0.0.0` 表示开发版。打包会写入程序旁的 `zml-version.txt`。[更新包约定与校验](PlayerServices.md#发行包约定)
+构建稳定版时给 `app` 或 `all` 阶段传入 `--release-version 0.3.0`，也可以在 CMake 配置时传入 `-DZML_RELEASE_VERSION=0.3.0`。默认值 `0.0.0` 表示开发版。打包会写入程序旁的 `zml-version.txt`。[更新包约定与校验](PlayerServices.md#发行包约定)
 打包使用独立临时目录，缺少链接生成的版本文件时会失败。默认通过 Git 索引筛选源码路径，读取工作树中对应文件，不收录未跟踪的文件。若本地有新增或删除的源码，可先按[本地检查](CI.md#本地检查)用 `--worktree` 生成快照，再为构建脚本传入 `--source-archive <归档路径>`。云端传入 `--source-archive zml-source.tar.gz`，使用两端共同编译的源码快照。依赖许可证从校验过的上游归档和指定系统包读取。
 ZIP 内包含启动器、隐私说明、GPLv3、第三方声明、依赖版本/哈希清单、二进制哈希和实际导入 DLL 列表。CI 提供 `--source-commit <完整 SHA>` 与 `--source-archive`，生成不含源码的二进制包，并附精确的 SOURCE.txt 和第三方许可证；不提供该参数的本地包仍包含当前源码及依赖源码。维护者应确保精确对应源码可免费获得。
 这是便携 ZIP，用户解压后运行；aria2 和游戏 JVM 仍由现有流程单独查找/安装。

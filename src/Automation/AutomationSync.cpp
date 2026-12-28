@@ -1,7 +1,6 @@
 #include "AutomationService_p.hpp"
 #include <QCoreApplication>
 #include <QFileInfo>
-
 #include <QLocale>
 
 namespace zml::automation {
@@ -32,12 +31,18 @@ QString reviewReason(const SyncPlan &plan, SyncMode mode) {
   return {};
 }
 
-QString summary(const SyncPlan &plan) {
-  const auto estimate = plan.estimate();
+QString transferSize(qint64 bytes) {
   const QLocale locale;
-  return QCoreApplication::translate("Automation", "预览 %1 组变更，预计上传 %2，下载 %3。")
-      .arg(plan.items().size())
-      .arg(locale.formattedDataSize(estimate.uploadBytes), locale.formattedDataSize(estimate.downloadBytes));
+  // Qt 对小于 1 KiB 的值使用系统语言的字节名称，可能与界面语言不同。
+  if (bytes < 1024) return locale.toString(bytes) + QStringLiteral(" B");
+  return locale.formattedDataSize(bytes);
+}
+
+QString summary(const SyncPlan &plan, const QString &detail) {
+  const auto estimate = plan.estimate();
+  return QCoreApplication::translate("Automation", "预览 %1 组变更，预计上传 %2，下载 %3。%4")
+      .arg(QLocale().toString(plan.items().size()), transferSize(estimate.uploadBytes),
+           transferSize(estimate.downloadBytes), detail);
 }
 } // namespace
 
@@ -122,15 +127,17 @@ void InstanceAutomation::Private::preview(const Job &job, S3SyncAccess access) {
 
 void InstanceAutomation::Private::planned(const Job &job, const Result<SyncPlan> &result) {
   if (!verify(job)) return;
-  if (!result) return finish(job, Outcome::Failed, QCoreApplication::translate("Automation", "同步预览失败。") + result.error());
+  if (!result)
+    return finish(job, Outcome::Failed, QCoreApplication::translate("Automation", "同步预览失败。%1").arg(result.error()));
   const auto &plan = *result;
   QPointer guard(q);
   emit q->previewReady(job->report.id, job->request.game, plan);
   if (!guard || !verify(job)) return;
   const auto mode = job->request.settings.policy.sync;
   const auto problem = reviewReason(plan, mode);
-  if (!problem.isEmpty()) return finish(job, Outcome::NeedsReview, summary(plan) + problem);
-  if (mode == SyncMode::Preview) return finish(job, Outcome::Previewed, summary(plan) + QCoreApplication::translate("Automation", "未传输。"));
+  if (!problem.isEmpty()) return finish(job, Outcome::NeedsReview, summary(plan, problem));
+  if (mode == SyncMode::Preview)
+    return finish(job, Outcome::Previewed, summary(plan, QCoreApplication::translate("Automation", "未传输。")));
   // 首次比对时内容可能恰好相同。让原同步服务记录基线，之后才能辨别用户的主动删除。
   const bool baselineOnly = plan.items().isEmpty();
   if (baselineOnly && !plan.canApply())
@@ -147,13 +154,12 @@ void InstanceAutomation::Private::planned(const Job &job, const Result<SyncPlan>
       job->report.transfer = *transfer;
       if (baselineOnly)
         return finish(job, Outcome::Unchanged, QCoreApplication::translate("Automation", "两端内容相同，已记录比对结果，未传输实例内容。"));
-      const QLocale locale;
       return finish(job, Outcome::Synced, QCoreApplication::translate("Automation", "已同步。上传 %1，下载 %2。")
-          .arg(locale.formattedDataSize(transfer->uploadBytes), locale.formattedDataSize(transfer->downloadBytes)));
+          .arg(transferSize(transfer->uploadBytes), transferSize(transfer->downloadBytes)));
     }
     if (job->stop->load()) return cancelled(job);
     if (!verify(job)) return;
-    finish(job, Outcome::Failed, QCoreApplication::translate("Automation", "同步失败，重试将重新预览。") + transfer.error());
+    finish(job, Outcome::Failed, QCoreApplication::translate("Automation", "同步失败，重试将重新预览。%1").arg(transfer.error()));
   });
 }
 } // namespace zml::automation

@@ -62,6 +62,19 @@ if(ZML_SOURCES)
   endif()
   qt_add_resources(zml launcher_icon PREFIX "/" FILES assets/zml.png)
   qt_add_resources(zml material_buttons PREFIX "/" FILES assets/material-buttons.qss)
+  # 只编译登记过的三件套，外部 ZIP 和示例截图不进入资源表。
+  set(zml_theme_ids
+      zml.cloud-white zml.apricot-paper zml.material-mint
+      zml.midnight-oled zml.arctic-frost zml.neon-cyber
+      zml.meadow-blocks zml.amber-terminal zml.sakura-notes)
+  set(theme_files)
+  foreach(id IN LISTS zml_theme_ids)
+    foreach(part theme.qss logo.png theme.json)
+      list(APPEND theme_files "${CMAKE_CURRENT_SOURCE_DIR}/assets/themes/${id}/${part}")
+    endforeach()
+  endforeach()
+  qt_add_resources(zml launcher_themes PREFIX "/themes"
+      BASE "${CMAKE_CURRENT_SOURCE_DIR}/assets/themes" FILES ${theme_files})
   set(ZML_EN_TS "${CMAKE_CURRENT_SOURCE_DIR}/translations/zml_en.ts")
   if(CMAKE_CROSSCOMPILING)
     # The static Windows SDK has Qt Base but no target LinguistTools package.

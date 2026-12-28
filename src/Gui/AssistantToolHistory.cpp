@@ -6,6 +6,7 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QLabel>
+#include <QLocale>
 #include <QScrollBar>
 #include <QSet>
 #include <QStyle>
@@ -108,10 +109,10 @@ bool populate(QTreeWidgetItem *parent, const QJsonValue &value, int &budget,
     const bool nested = item.isArray() || item.isObject();
     const auto count =
         item.isArray() ? item.toArray().size() : item.toObject().size();
-    auto *row = new QTreeWidgetItem(
-        parent,
-        {visibleText(key),
-         nested ? AssistantTranscript::tr("%1 项").arg(count) : scalar(item)});
+    const auto display =
+        nested ? AssistantTranscript::tr("%1 项").arg(QLocale().toString(count))
+               : scalar(item);
+    auto *row = new QTreeWidgetItem(parent, {visibleText(key), display});
     --budget;
     if (nested && count) {
       if (depth < 7)

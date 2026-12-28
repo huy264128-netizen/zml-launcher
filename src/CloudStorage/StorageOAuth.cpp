@@ -80,7 +80,9 @@ void StorageOAuth::start(const StorageAccount &account, bool interactive, Comple
     if (!handler->isListening()) return finish(tr("无法监听本地授权回调端口。"));
     handler->setCallbackHost(google ? "127.0.0.1" : "localhost");
     handler->setCallbackPath("/");
-    handler->setCallbackText("Authorization received. Return to ZML.");
+    handler->setCallbackText(QStringLiteral("<h1>%1</h1><p>%2</p>")
+                                 .arg(tr("已收到授权响应").toHtmlEscaped(),
+                                      tr("请返回 ZML 查看授权结果。").toHtmlEscaped()));
     flow.setReplyHandler(handler);
     flow.setState(QUuid::createUuid().toString(QUuid::Id128));
     connect(&flow, &QAbstractOAuth::authorizeWithBrowser, this, [this](const QUrl &url) {

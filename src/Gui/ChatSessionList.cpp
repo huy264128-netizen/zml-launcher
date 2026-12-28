@@ -6,6 +6,7 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QListWidget>
+#include <QLocale>
 #include <QMessageBox>
 #include <QPushButton>
 #include <QSignalBlocker>
@@ -177,6 +178,8 @@ QUuid ChatSessionList::highlighted() const {
 void ChatSessionList::refresh(QUuid preferred) {
   const QSignalBlocker blocker(list);
   list->clear();
+  list->ensurePolished();
+  const QLocale locale;
   for (auto id : sessions.search(filter->text())) {
     const auto &s = *sessions.find(id);
     QString name = s.title.isEmpty() ? tr("未命名会话") : s.title;
@@ -192,16 +195,18 @@ void ChatSessionList::refresh(QUuid preferred) {
                                                       ? tr("实例")
                                                       : s.scope.instanceName,
                                                   s.scope.instanceKey.left(6));
-    auto *row =
-        new QListWidgetItem(name + "\n" + instance + "\n" +
-                                QDateTime::fromMSecsSinceEpoch(s.updatedMs)
-                                    .toString("yyyy-MM-dd HH:mm") +
-                                "  " + s.scope.modelName,
-                            list);
-    // 给三行文字各自留出高度，窄窗口下仍能看见实例和最后更新时间。
-    row->setSizeHint(QSize(1, list->fontMetrics().lineSpacing() * 3 + 18));
+    const auto updated = QDateTime::fromMSecsSinceEpoch(s.updatedMs);
+    const auto summary = [&](QLocale::FormatType format) {
+      return name + "\n" + instance + "\n" + locale.toString(updated, format) +
+             "  " + s.scope.modelName;
+    };
+    auto *row = new QListWidgetItem(summary(QLocale::ShortFormat), list);
+    // 样式表会在三行文字外另加内边距和外边距，使用委托计算的实际行高。
+    const int height = list->sizeHintForRow(list->row(row));
+    const int textHeight = list->fontMetrics().lineSpacing() * 3 + 4;
+    row->setSizeHint(QSize(1, qMax(height, textHeight)));
     row->setData(Qt::UserRole, id);
-    row->setToolTip(Qt::convertFromPlainText(row->text()));
+    row->setToolTip(Qt::convertFromPlainText(summary(QLocale::LongFormat)));
     if (id == preferred)
       list->setCurrentItem(row);
   }

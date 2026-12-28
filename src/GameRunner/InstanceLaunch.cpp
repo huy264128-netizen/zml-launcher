@@ -17,7 +17,7 @@ bool matches(VersionSpec actual, VersionSpec required) {
 void OfflineLaunchController::startInstance(const DotMinecraft &minecraft, const Instance &source,
                                            const Profile &profile, GameInstaller &installer) {
     if (isBusy()) {
-        emit sendLog(QByteArrayLiteral("A game launch is already active.\n"));
+        emit sendLog(tr("已有游戏启动任务正在进行。\n").toUtf8());
         return;
     }
     const auto account = profile.launchAccount();

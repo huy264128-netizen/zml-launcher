@@ -81,6 +81,14 @@ QJsonObject State::status() const {
   return result;
 }
 
+QString syncSizeText(qint64 bytes) {
+  const QLocale locale;
+  // 小于 1 KiB 时 Qt 按系统语言拼出字节名称，英文单字节也会显示为 1 bytes。
+  if (bytes >= 0 && bytes < 1024)
+    return locale.toString(bytes) + QStringLiteral(" B");
+  return locale.formattedDataSize(bytes);
+}
+
 QString progressText(const Bound &state) {
   const auto report = state->status();
   if (report["status"] != "running")
@@ -107,11 +115,10 @@ QString progressText(const Bound &state) {
                                        "正在预览同步，已扫描 %1 个文件。")
         .arg(report["filesScanned"].toInteger());
   if (phase == "transferring") {
-    const QLocale locale;
     return QCoreApplication::translate("Agent",
                                        "正在同步，已传输 %1，预计共 %2。")
-        .arg(locale.formattedDataSize(report["bytes"].toInteger()),
-             locale.formattedDataSize(report["totalBytes"].toInteger()));
+        .arg(syncSizeText(report["bytes"].toInteger()),
+             syncSizeText(report["totalBytes"].toInteger()));
   }
   return QCoreApplication::translate("Agent", "正在检测已绑定的同步位置…");
 }

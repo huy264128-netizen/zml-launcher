@@ -7,7 +7,6 @@
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QLineEdit>
-#include <QLocale>
 #include <QMessageBox>
 #include <QProgressBar>
 #include <QPushButton>
@@ -20,10 +19,6 @@ using Action = DownloadTask::Action;
 using Category = DownloadTask::Category;
 using State = DownloadTask::State;
 enum Filter { All, Running, Paused, Errors, Completed, Cancelled };
-
-QString sizeText(qint64 bytes) {
-  return QLocale().formattedDataSize(bytes, 2, QLocale::DataSizeIecFormat);
-}
 } // namespace
 
 DownloadCenterWidget::DownloadCenterWidget(DownloadManager &downloads,
@@ -252,13 +247,16 @@ void DownloadCenterWidget::refresh() {
   const QString totals =
       stats.unknownSize
           ? tr("已接收 %1  ·  %2 项大小未知")
-                .arg(sizeText(stats.received))
+                .arg(DownloadTaskWidget::sizeText(stats.received))
                 .arg(stats.unknownSize)
           : tr("%1 / %2  ·  %3%")
-                .arg(sizeText(stats.knownReceived), sizeText(stats.knownTotal))
+                .arg(DownloadTaskWidget::sizeText(stats.knownReceived),
+                     DownloadTaskWidget::sizeText(stats.knownTotal))
                 .arg(progress_->value() / 10);
-  sizes_->setText(stats.active ? tr("%1  ·  %2/s").arg(totals, sizeText(stats.bytesPerSecond))
-                               : totals);
+  sizes_->setText(stats.active
+                      ? tr("%1  ·  %2/s").arg(
+                            totals, DownloadTaskWidget::sizeText(stats.bytesPerSecond))
+                      : totals);
   progress_->setAccessibleDescription(sizes_->text());
 }
 

@@ -4,10 +4,13 @@
 #include "Gui/MainWindow.hpp"
 #include "Gui/TabManager.hpp"
 #include "Gui/LauncherTheme.hpp"
+#include "Gui/ThemePage.hpp"
+#include "ThemeFixture.hpp"
 #include <archive.h>
 #include <archive_entry.h>
 #include <QSignalSpy>
 #include <QTest>
+#include <QXmlStreamReader>
 
 namespace {
 using Error = SettingsSection::Error;
@@ -91,9 +94,15 @@ private slots:
   void lazyFactoryAndDiscard();
   void firstUse();
   void themePreference();
+  void versionedThemePackage();
+  void themeRecovery();
+  void completeThemeColors();
   void themePackage();
   void languagePreference();
 #ifdef ZML_TEST_TRANSLATIONS
+  void compiledTranslations();
+  void languageRestart();
+  void translatedFileDialog();
   void translatedWidgets();
 #endif
   void firstUseRetry();
@@ -117,62 +126,409 @@ void GeneralSettingsTest::themePreference() {
   TabManager tabs;
   auto *settings = new SettingsPage;
   tabs.createTab("设置", settings);
-  QVERIFY(
-      settings->registerPage(makeGeneralSettingsPage(f.context, f.services())));
+  QVERIFY(settings->registerPage(makeGeneralSettingsPage(f.context, f.services())));
+  auto *center = new ThemePage(tabs, f.context,
+                     {.canSave = [&] { return f.allowed; },
+                      .notifyChanged = [&] { f.section->contextChanged(); }});
   MainWindow host(tabs);
+  center->attach(host);
+  host.resize(1100, 700);
   host.show();
   QVERIFY(QTest::qWaitForWindowExposed(&host));
-  auto *theme = settings->findChild<QComboBox *>("launcherTheme");
-  QVERIFY(theme);
   const auto initial = host.styleSheet();
-  QFile source(f.work.filePath("海 风.qss"));
-  QVERIFY(source.open(QIODevice::WriteOnly));
-  const QByteArray sheet = "QLabel#settingsTitle { color: #128674; }";
-  QCOMPARE(source.write(sheet), sheet.size());
-  source.close();
-  settings->findChild<QPushButton *>("importTheme")->click();
-  auto *dialog = settings->findChild<QFileDialog *>();
-  QVERIFY(dialog);
-  dialog->fileSelected(source.fileName());
-  dialog->reject();
-  QCOMPARE(theme->currentData().toString(), "海 风");
-  QCOMPARE(host.styleSheet(), initial);
-  settings->findChild<QPushButton *>("settingsDiscard")->click();
-  QCOMPARE(theme->currentIndex(), 0);
-  QCOMPARE(theme->count(), 2);
-  QVERIFY(source.remove());
-  theme->setCurrentIndex(1);
-  auto *apply = settings->findChild<QPushButton *>("settingsApply");
-  apply->click();
-  QVERIFY(host.styleSheet().endsWith(QString::fromUtf8(sheet)));
-  QCOMPARE(settings->findChild<QLabel *>("settingsTitle")
-               ->palette()
-               .windowText()
-               .color(),
-           QColor("#128674"));
-  AppContext restored(f.context.launcherProfileDir);
-  QCOMPARE(restored.settings.theme, "海 风");
-  auto loaded = LauncherTheme::style(restored.launcherProfileDir,
-                                     restored.settings.theme);
-  QVERIFY(loaded);
-  QCOMPARE(loaded->toUtf8(), sheet);
-  theme->setCurrentIndex(0);
-  apply->click();
-  QCOMPARE(host.styleSheet(), initial);
-  QVERIFY(f.context.settings.theme.isEmpty());
+  const auto json = readFile(f.context.launcherConfig);
+  const auto appIcon = QApplication::windowIcon().cacheKey();
+  auto *top = host.findChild<QToolButton *>("themeButton");
+  auto *entry = settings->findChild<QPushButton *>("openThemeCenter");
+  auto *language = settings->findChild<QComboBox *>("launcherLanguage");
+  auto *directory = settings->findChild<QComboBox *>("defaultGameDirectory");
+  QVERIFY(top && entry && language && directory);
+  QVERIFY(!settings->findChild<QComboBox *>("launcherTheme"));
+  QVERIFY(entry->isEnabled() && top->isVisible() && !top->icon().isNull());
+  QVERIFY(top->accessibleName().contains("默认主题"));
+  QCOMPARE(top->toolButtonStyle(), Qt::ToolButtonTextBesideIcon);
+  const auto draft = f.work.filePath("draft-directory");
+  directory->setEditText(draft);
+  language->setCurrentIndex(language->findData("en"));
+  QVERIFY(f.section->state().dirty);
+  const auto path = f.work.filePath("Example.zip");
+  QVERIFY(ThemeFixture::package(path));
 
-  if (qEnvironmentVariableIsSet("ZML_SETTINGS_PREVIEW")) {
-    auto example = LauncherTheme::install(f.context.launcherProfileDir,
-                                         QFINDTESTDATA("../../docs/themes/青竹.qss"));
-    QVERIFY(example);
-    settings->refreshCurrentPage();
-    theme->setCurrentIndex(theme->findData(*example));
-    apply->click();
-    QCOMPARE(f.context.settings.theme, *example);
-    host.resize(820, 520);
-    QCoreApplication::processEvents();
-    QVERIFY(host.grab().save("general-theme.png"));
+  QTest::mouseClick(top, Qt::LeftButton);
+  QTRY_VERIFY(ThemeFixture::page());
+  auto *page = ThemeFixture::page();
+  auto *list = page->findChild<QListWidget *>("themeLibrary");
+  auto *apply = page->findChild<QPushButton *>("applyTheme");
+  auto *area = page->findChild<QScrollArea *>("themePreview");
+  QVERIFY(list && apply && area);
+  QTRY_VERIFY(area->widget()->isVisible());
+  QVERIFY(!apply->isEnabled());
+  QCOMPARE(list->currentRow(), 0);
+  QCOMPARE(list->currentItem()->text(), "默认主题");
+  const auto neutral = page->styleSheet();
+  ThemeFixture::importFile(page, {});
+  QCOMPARE(list->count(), 3); // 此目标未链接配色包，仍有默认、内置分组和系统原生。
+  ThemeFixture::importFile(page, path);
+  QCOMPARE(list->currentItem()->text(), "测试主题");
+  QCOMPARE(list->currentItem()->data(Qt::AccessibleDescriptionRole).toString(),
+           "用于本地预览的示例配色。");
+  QVERIFY(!list->currentItem()->icon().isNull());
+  QVERIFY(list->currentItem()->toolTip().contains("1.0.0"));
+  QVERIFY(list->currentItem()->data(Qt::AccessibleTextRole).toString()
+              .contains("ZML Theme Collection"));
+  const QString key = "package:zml.fixture";
+  QCOMPARE(list->currentItem()->data(Qt::UserRole).toString(), key);
+  QCOMPARE(host.styleSheet(), initial);
+  QCOMPARE(page->styleSheet(), neutral);
+  QCOMPARE(area->widget()->styleSheet(), initial + '\n' + ThemeFixture::sheet);
+  QCOMPARE(readFile(f.context.launcherConfig), json);
+  auto *launcher = area->findChild<QPushButton *>("launchGame");
+  auto *progress = area->findChild<QProgressBar *>();
+  auto *navigation = area->findChild<QTabBar *>("launcherTabs");
+  QVERIFY(launcher && progress && navigation);
+  QCOMPARE(progress->value(), 65);
+  QTest::mouseClick(launcher, Qt::LeftButton);
+  QCOMPARE(progress->value(), 100);
+  navigation->setCurrentIndex(1);
+  QTRY_VERIFY(area->findChild<QFrame *>("chatAssistantMessage")->isVisible());
+  navigation->setCurrentIndex(2);
+  QTRY_VERIFY(area->findChild<QLabel *>("toolCallState")->isVisible());
+  ThemeFixture::importFile(page, path);
+  QVERIFY(page->findChild<QLabel *>("themeStatus")->text().contains("已存在"));
+  QCOMPARE(LauncherTheme::installed(f.context.launcherProfileDir), QStringList{key});
+  // 普通切页保留待预览项，明确返回才取消预览。
+  tabs.selectTab(settings);
+  QTRY_VERIFY(settings->isVisible());
+  QTest::mouseClick(entry, Qt::LeftButton);
+  QTRY_COMPARE(ThemeFixture::page(), page);
+  QCOMPARE(list->currentItem()->data(Qt::UserRole).toString(), key);
+  QTest::keyClick(list, Qt::Key_Escape);
+  QTRY_VERIFY(!ThemeFixture::page());
+  QVERIFY(settings->isVisible() && f.section->state().dirty);
+  QCOMPARE(host.styleSheet(), initial);
+  QCOMPARE(readFile(f.context.launcherConfig), json);
+
+  QTest::mouseClick(entry, Qt::LeftButton);
+  QTRY_VERIFY(ThemeFixture::page());
+  page = ThemeFixture::page();
+  list = page->findChild<QListWidget *>("themeLibrary");
+  QCOMPARE(list->currentRow(), 0);
+  QTest::keyClick(list, Qt::Key_Down);
+  QCOMPARE(list->currentItem()->data(Qt::UserRole).toString(), "builtin:zml.native");
+  QCOMPARE(list->currentItem()->text(), "系统原生");
+  QCOMPARE(host.styleSheet(), initial);
+  QTest::keyClick(list, Qt::Key_Down);
+  QTRY_COMPARE(list->currentItem()->data(Qt::UserRole).toString(), key);
+  apply = page->findChild<QPushButton *>("applyTheme");
+  QSignalSpy committed(center, &ThemePage::currentChanged);
+  f.allowed = false;
+  QTest::mouseClick(apply, Qt::LeftButton);
+  QVERIFY(!committed.count());
+  QCOMPARE(host.styleSheet(), initial);
+  QCOMPARE(readFile(f.context.launcherConfig), json);
+  QVERIFY(page->findChild<QLabel *>("themeStatus")->text().contains("暂时无法"));
+  f.allowed = true;
+  const auto file = f.context.launcherConfig;
+  f.context.launcherConfig = f.work.path(); // 配置目标被目录占用
+  QTest::mouseClick(apply, Qt::LeftButton);
+  QVERIFY(!committed.count());
+  QCOMPARE(center->current().key, QString{});
+  QCOMPARE(host.styleSheet(), initial);
+  QCOMPARE(readFile(file), json);
+  QVERIFY(page->findChild<QLabel *>("themeStatus")->text().contains("无法保存"));
+  QVERIFY(ThemeFixture::page() && apply->isEnabled());
+  f.context.launcherConfig = file;
+  QTest::mouseClick(apply, Qt::LeftButton);
+  QTRY_COMPARE(ThemeFixture::page(), page);
+  QVERIFY(!apply->isEnabled());
+  QTest::mouseClick(page->findChild<QPushButton *>("cancelTheme"), Qt::LeftButton);
+  QTRY_VERIFY(!ThemeFixture::page());
+  QCOMPARE(committed.size(), 1);
+  QCOMPARE(center->current().key, key);
+  QCOMPARE(f.context.settings.theme, key);
+  QCOMPARE(host.styleSheet(), initial + '\n' + ThemeFixture::sheet);
+  QCOMPARE(settings->findChild<QLabel *>("settingsTitle")->palette().windowText().color(),
+           QColor("#128674"));
+  QVERIFY(top->accessibleName().contains("测试主题"));
+  QVERIFY(settings->findChild<QLabel *>("currentLauncherTheme")->text().contains("测试主题"));
+  QCOMPARE(QApplication::windowIcon().cacheKey(), appIcon);
+  QCOMPARE(f.context.settings.language, "system");
+  QCOMPARE(language->currentData().toString(), "en");
+  QCOMPARE(directory->currentText(), draft);
+  QVERIFY(!QFileInfo::exists(draft));
+  QVERIFY(f.section->state().dirty);
+  QCOMPARE(f.section->state().error, Error::None);
+  QCOMPARE(f.saved, 0);
+  AppContext restored(f.context.launcherProfileDir);
+  QCOMPARE(restored.settings.theme, key);
+  QVERIFY(LauncherTheme::style(restored.launcherProfileDir, key));
+  settings->findChild<QPushButton *>("settingsApply")->click();
+  QCOMPARE(f.saved, 1);
+  QCOMPARE(f.context.settings.theme, key);
+  QCOMPARE(f.context.settings.language, "en");
+  QCOMPARE(f.context.settings.defaultDirectory, draft);
+
+  host.resize(720, 480);
+  QTRY_COMPARE(top->toolButtonStyle(), Qt::ToolButtonIconOnly);
+  QVERIFY(top->accessibleName().contains("测试主题"));
+  QTest::keyClick(top, Qt::Key_Space);
+  QTRY_VERIFY(ThemeFixture::page());
+  page = ThemeFixture::page();
+  list = page->findChild<QListWidget *>("themeLibrary");
+  area = page->findChild<QScrollArea *>("themePreview");
+  QTRY_VERIFY(list->mapTo(page, list->rect().bottomLeft()).y() <
+              area->mapTo(page, QPoint()).y());
+  QCOMPARE(list->horizontalScrollBar()->maximum(), 0);
+  QCOMPARE(area->horizontalScrollBar()->maximum(), 0);
+  QCOMPARE(page->styleSheet(), neutral);
+  QTest::mouseClick(page->findChild<QPushButton *>("restoreDefaultTheme"), Qt::LeftButton);
+  QTRY_COMPARE(host.styleSheet(), initial);
+  QCOMPARE(committed.size(), 2);
+  QVERIFY(f.context.settings.theme.isEmpty());
+  QVERIFY(AppContext(f.context.launcherProfileDir).settings.theme.isEmpty());
+
+  page->findChild<QPushButton *>("cancelTheme")->click();
+  QVERIFY(settings->isVisible());
+  // 单独 QSS 仍用文件名。导入后删除源文件，主题库中的副本应可独立工作。
+  const auto legacy = f.work.filePath("海 风.qss");
+  QVERIFY(ThemeFixture::write(legacy, ThemeFixture::sheet));
+  top->click();
+  QTRY_VERIFY(ThemeFixture::page());
+  page = ThemeFixture::page();
+  ThemeFixture::importFile(page, legacy);
+  QVERIFY(QFile::remove(legacy));
+  page->findChild<QPushButton *>("applyTheme")->click();
+  QCOMPARE(f.context.settings.theme, "海 风");
+  QCOMPARE(AppContext(f.context.launcherProfileDir).settings.theme, "海 风");
+  QCOMPARE(host.styleSheet(), initial + '\n' + ThemeFixture::sheet);
+  ThemeFixture::select(list, "builtin:zml.native");
+  QCOMPARE(host.styleSheet(), initial + '\n' + ThemeFixture::sheet);
+  apply->click();
+  QCOMPARE(AppContext(f.context.launcherProfileDir).settings.theme, "builtin:zml.native");
+  QVERIFY(host.styleSheet().isEmpty());
+  QVERIFY(page->styleSheet().isEmpty());
+  QVERIFY(area->widget()->styleSheet().isEmpty());
+  ThemeFixture::select(list, "海 风");
+  QCOMPARE(area->widget()->styleSheet(), initial + '\n' + ThemeFixture::sheet);
+  QVERIFY(host.styleSheet().isEmpty());
+  page->findChild<QPushButton *>("cancelTheme")->click();
+  QVERIFY(area->widget()->styleSheet().isEmpty());
+}
+
+void GeneralSettingsTest::versionedThemePackage() {
+  QTemporaryDir work;
+  QVERIFY(work.isValid());
+  const QDir profile(work.filePath("profile"));
+  const auto source = work.filePath("different-filename.zip");
+  auto manifest = ThemeFixture::manifest();
+  QVERIFY(ThemeFixture::package(source, ThemeFixture::files(manifest, 256)));
+  const auto installed = LauncherTheme::install(profile, source);
+  QVERIFY(installed);
+  QCOMPARE(*installed, "package:zml.fixture");
+  const auto theme = LauncherTheme::load(profile, *installed);
+  QVERIFY(theme);
+  QCOMPARE(theme->name, "测试主题");
+  QCOMPARE(theme->id, "zml.fixture");
+  QCOMPARE(theme->version, "1.0.0");
+  QCOMPARE(theme->logo.size(), QSize(256, 256));
+  QCOMPARE(theme->logo.pixelColor(128, 128), QColor("#126957"));
+  QCOMPARE(theme->source, LauncherTheme::Source::Imported);
+  const QDir folder(profile.filePath("themes/.packages/zml.fixture"));
+  QCOMPARE(folder.entryList(QDir::Files, QDir::Name),
+           QStringList({"logo.png", "theme.json", "theme.qss"}));
+  QVERIFY(!LauncherTheme::install(profile, source));
+#ifdef ZML_TEST_TRANSLATIONS
+  {
+    LauncherTranslations translations;
+    translations.install("en");
+    auto english = LauncherTheme::load(profile, *installed);
+    QVERIFY(english);
+    QCOMPARE(english->name, "Test theme");
+    QCOMPARE(english->description, "Sample colors for the local preview.");
   }
+#endif
+  manifest.remove("author");
+  manifest.remove("nameZh");
+  manifest.remove("descriptionZh");
+  manifest["id"] = "studio.example-1";
+  manifest["notes"] = "optional extension";
+  auto files = ThemeFixture::files(manifest);
+  files["theme.qss"] = "QLabel { image: url('logo.png'); }";
+  QVERIFY(ThemeFixture::package(source, files));
+  const auto other = LauncherTheme::install(profile, source);
+  QVERIFY(other);
+  auto localized = LauncherTheme::load(profile, *other);
+  QVERIFY(localized);
+  QCOMPARE(localized->name, "Test theme");
+  QCOMPARE(localized->logo.size(), QSize(128, 128));
+  QVERIFY(localized->sheet.contains("themes/.packages/studio.example-1/logo.png"));
+
+  manifest["id"] = "studio.invalid";
+  auto rejected = [&](ThemeFixture::Files records) {
+    QVERIFY(ThemeFixture::package(source, records));
+    QVERIFY(!LauncherTheme::install(profile, source));
+    QCOMPARE(LauncherTheme::installed(profile).size(), 2);
+  };
+  for (const auto *field : {"formatVersion", "id", "name", "description", "version"}) {
+    auto incomplete = manifest;
+    incomplete.remove(field);
+    rejected(ThemeFixture::files(incomplete));
+  }
+  auto extras = ThemeFixture::files(manifest);
+  extras["extra.png"] = ThemeFixture::logo();
+  rejected(extras);
+  extras.remove("extra.png");
+  extras["notes/"] = QByteArray{};
+  rejected(extras);
+  auto wrong = manifest;
+  wrong["formatVersion"] = 2;
+  rejected(ThemeFixture::files(wrong));
+  wrong = manifest;
+  wrong["id"] = "Mixed Case";
+  rejected(ThemeFixture::files(wrong));
+  rejected(ThemeFixture::files(manifest, 64));
+  auto missing = ThemeFixture::files(manifest);
+  missing.remove("logo.png");
+  rejected(missing);
+  auto oversized = ThemeFixture::files(manifest);
+  oversized["theme.json"].append(QByteArray(16384, ' '));
+  rejected(oversized);
+  auto encoding = ThemeFixture::files(manifest);
+  encoding["theme.json"] = QByteArray(1, char(0xff));
+  rejected(encoding);
+  QVERIFY(QFile::remove(folder.filePath("theme.json")));
+  QVERIFY(!LauncherTheme::style(profile, *installed));
+  QVERIFY(ThemeFixture::package(source, {{"theme.qss", "QLabel { image: url('icons/a.png'); }"},
+                                       {"icons/a.png", ThemeFixture::logo()}}));
+  const auto old = LauncherTheme::install(profile, source);
+  QVERIFY(old);
+  QCOMPARE(*old, "different-filename");
+  const auto oldSheet = LauncherTheme::style(profile, *old);
+  QVERIFY(oldSheet && oldSheet->contains("themes/different-filename/icons/a.png"));
+  QCOMPARE(*LauncherTheme::install(profile, source), "different-filename (2)");
+}
+
+void GeneralSettingsTest::completeThemeColors() {
+  QTemporaryDir work;
+  QVERIFY(work.isValid());
+  const auto source = work.filePath("complete.zip");
+  const QDir profile(work.filePath("profile"));
+  auto manifest = ThemeFixture::manifest();
+  manifest["formatVersion"] = 2;
+  manifest["iconStyle"] = "angular";
+  QJsonObject colors{{"version", 1}};
+  for (const auto &[name, field] : ThemeColors::fields())
+    colors.insert(QLatin1String(name), QStringLiteral("#213948"));
+  colors["dangerText"] = "#B21F3A";
+  colors["accent"] = "#126957";
+  colors["input"] = "#FAFDFB";
+  colors["ink"] = "#122321";
+  const auto prepare = [&](const QJsonObject &palette, const QByteArray &sheet) {
+    manifest["colors"] = palette;
+    auto files = ThemeFixture::files(manifest);
+    files["theme.qss"] = sheet;
+    return ThemeFixture::package(source, files);
+  };
+  constexpr auto sample = "QLabel { color: theme(dangerText); }";
+  for (const auto &[name, field] : ThemeColors::fields()) {
+    auto partial = colors;
+    partial.remove(QLatin1String(name));
+    QVERIFY(prepare(partial, sample));
+    const auto result = LauncherTheme::install(profile, source);
+    QVERIFY(!result && result.error().contains(QLatin1String(name)));
+  }
+  auto wrong = colors;
+  wrong["version"] = 8;
+  QVERIFY(prepare(wrong, sample));
+  QVERIFY(!LauncherTheme::install(profile, source));
+  wrong = colors;
+  wrong["dangerText"] = "red";
+  QVERIFY(prepare(wrong, sample));
+  QVERIFY(!LauncherTheme::install(profile, source));
+  QVERIFY(prepare(colors, "QLabel { color: theme(unknown); }"));
+  QVERIFY(!LauncherTheme::install(profile, source));
+  QVERIFY(LauncherTheme::installed(profile).isEmpty());
+  QVERIFY(prepare(colors, sample));
+  const auto key = LauncherTheme::install(profile, source);
+  QVERIFY(key);
+  const auto theme = LauncherTheme::load(profile, *key);
+  QVERIFY(theme && theme->colors);
+  QCOMPARE(theme->sheet, "QLabel { color: #b21f3a; }");
+  const auto &values = *theme->colors;
+  QCOMPARE(values.iconStyle, ThemeColors::IconStyle::Angular);
+  for (const auto &[name, field] : ThemeColors::fields())
+    QCOMPARE((values.*field).name(), colors.value(QLatin1String(name)).toString().toLower());
+  const auto palette = values.palette();
+  for (const auto group : {QPalette::Active, QPalette::Inactive, QPalette::Disabled})
+    for (int role = 0; role < QPalette::NColorRoles; ++role)
+      if (role != QPalette::NoRole)
+        QVERIFY(palette.isBrushSet(group, QPalette::ColorRole(role)));
+}
+
+void GeneralSettingsTest::themeRecovery() {
+  Fixture f;
+  QVERIFY(f.context.requireInit);
+  const auto source = f.work.filePath("fixture.zip");
+  QVERIFY(ThemeFixture::package(source));
+  const auto key = LauncherTheme::install(f.context.launcherProfileDir, source);
+  QVERIFY(key);
+  const auto original = MainWindow::composedStyle();
+  const auto createPage = [&](TabManager &tabs) {
+    tabs.createTab("首页", new QWidget);
+    return new ThemePage(tabs, f.context, {.canSave = [] { return true; }});
+  };
+  {
+    TabManager tabs;
+    auto *page = createPage(tabs);
+    MainWindow host(tabs);
+    page->attach(host);
+    host.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&host));
+    page->open();
+    QTRY_COMPARE(ThemeFixture::page(), page);
+    ThemeFixture::select(page->findChild<QListWidget *>("themeLibrary"), *key);
+    page->findChild<QPushButton *>("applyTheme")->click();
+    QCOMPARE(f.context.settings.theme, *key);
+    QVERIFY(f.context.requireInit && !f.context.settings.initialized);
+    QVERIFY(AppContext(f.context.launcherProfileDir).requireInit);
+  }
+  const auto persisted = readFile(f.context.launcherConfig);
+  {
+    TabManager tabs;
+    auto *page = createPage(tabs);
+    MainWindow host(tabs);
+    page->attach(host, true);
+    host.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&host));
+    QVERIFY(!page->notice().isEmpty());
+    QCOMPARE(host.styleSheet(), original);
+    QCOMPARE(readFile(f.context.launcherConfig), persisted);
+    page->open();
+    QTRY_COMPARE(ThemeFixture::page(), page);
+    QVERIFY(page->findChild<QPushButton *>("restoreDefaultTheme")->isEnabled());
+    ThemeFixture::select(page->findChild<QListWidget *>("themeLibrary"), *key);
+    QVERIFY(QFile::remove(f.context.launcherProfileDir.filePath("themes/.packages/zml.fixture/logo.png")));
+    page->findChild<QPushButton *>("applyTheme")->click();
+    QVERIFY(page->isVisible());
+    QCOMPARE(readFile(f.context.launcherConfig), persisted);
+    QCOMPARE(host.styleSheet(), original);
+    page->findChild<QPushButton *>("cancelTheme")->click();
+  }
+  TabManager tabs;
+  auto *page = createPage(tabs);
+  MainWindow host(tabs);
+  page->attach(host);
+  host.show();
+  QVERIFY(QTest::qWaitForWindowExposed(&host));
+  QVERIFY(!page->notice().isEmpty());
+  QCOMPARE(host.styleSheet(), original);
+  QCOMPARE(readFile(f.context.launcherConfig), persisted);
+  page->open();
+  QTRY_COMPARE(ThemeFixture::page(), page);
+  page->findChild<QPushButton *>("restoreDefaultTheme")->click();
+  QVERIFY(f.context.settings.theme.isEmpty());
+  QVERIFY(f.context.requireInit);
+  QCOMPARE(host.styleSheet(), original);
 }
 
 void GeneralSettingsTest::themePackage() {
@@ -250,6 +606,137 @@ void GeneralSettingsTest::languagePreference() {
 }
 
 #ifdef ZML_TEST_TRANSLATIONS
+void GeneralSettingsTest::compiledTranslations() {
+  // 直接查 QM，避免应用回退到源文时把品牌名、格式串等同文键误判为命中。
+  QTranslator qm;
+  QVERIFY(qm.load(":/i18n/zml_en.qm"));
+  QFile catalog(QFINDTESTDATA("../../translations/zml_en.ts"));
+  QVERIFY(catalog.open(QIODevice::ReadOnly));
+  QXmlStreamReader xml(&catalog);
+  QByteArray context;
+  int checked = 0;
+  while (!xml.atEnd()) {
+    xml.readNext();
+    if (!xml.isStartElement())
+      continue;
+    if (xml.name() == u"name") {
+      context = xml.readElementText().toUtf8();
+    } else if (xml.name() == u"message") {
+      const bool plural = xml.attributes().value("numerus") == u"yes";
+      QByteArray source, comment;
+      QStringList forms;
+      while (xml.readNextStartElement()) {
+        if (xml.name() == u"source")
+          source = xml.readElementText().toUtf8();
+        else if (xml.name() == u"comment")
+          comment = xml.readElementText().toUtf8();
+        else if (xml.name() == u"translation") {
+          QVERIFY(!xml.attributes().hasAttribute("type"));
+          if (plural) {
+            while (xml.readNextStartElement())
+              forms.append(xml.readElementText());
+          } else {
+            forms.append(xml.readElementText());
+          }
+        } else {
+          xml.skipCurrentElement();
+        }
+      }
+      QVERIFY(!context.isEmpty() && !source.isEmpty());
+      QCOMPARE(forms.size(), plural ? 2 : 1);
+      for (int i = 0; i < forms.size(); ++i) {
+        const auto value = qm.translate(context.constData(), source.constData(),
+                                        comment.isEmpty() ? nullptr : comment.constData(),
+                                        plural ? i + 1 : -1);
+        QVERIFY2(!value.trimmed().isEmpty(), (context + " / " + source).constData());
+        QCOMPARE(value, forms.at(i));
+      }
+      ++checked;
+    }
+  }
+  QVERIFY2(!xml.hasError(), qPrintable(xml.errorString()));
+  QVERIFY(checked > 0);
+}
+
+void GeneralSettingsTest::languageRestart() {
+  Fixture profile;
+  QVERIFY(initialize(profile));
+
+  // 每次从同一临时目录重新创建上下文、翻译器和页面，保持与 main() 相同的顺序。
+  const auto reopen = [&](const char *saved, const char *system, bool english,
+                          const char *next = nullptr) {
+    LauncherTranslations translations;
+    AppContext context(profile.context.launcherProfileDir);
+    QCOMPARE(context.settings.language, saved);
+    translations.install(context.settings.language, QLocale(system));
+    SettingsPage page;
+    QVERIFY(page.registerPage(makeGeneralSettingsPage(context, profile.services())));
+    page.resize(850, 560);
+    page.show();
+    auto *language = page.findChild<QComboBox *>("launcherLanguage");
+    QVERIFY(language && language->isVisible());
+    QCOMPARE(language->currentData().toString(), saved);
+    QCOMPARE(language->accessibleName(),
+             english ? "Language (restart required)" : "界面语言（重启生效）");
+    const auto home = QObject::tr("首页");
+    QCOMPARE(home, english ? "Home" : "首页");
+    if (!next)
+      return;
+
+    language->setCurrentIndex(language->findData(next));
+    auto *apply = page.findChild<QPushButton *>("settingsApply");
+    QVERIFY(apply && apply->isEnabled());
+    QTest::mouseClick(apply, Qt::LeftButton);
+    QCOMPARE(context.settings.language, next);
+    QCOMPARE(QObject::tr("首页"), home);
+  };
+
+  reopen("system", "zh_CN", false, "en");
+  reopen("en", "zh_CN", true, "zh_CN");
+  reopen("zh_CN", "en_US", false, "system");
+  reopen("system", "en_GB", true);
+  reopen("system", "zh_CN", false);
+}
+
+void GeneralSettingsTest::translatedFileDialog() {
+  QTranslator base;
+  if (!base.load("qtbase_zh_CN", QLibraryInfo::path(QLibraryInfo::TranslationsPath)))
+    QSKIP("The optional Qt Base Chinese translation is not installed.");
+
+  for (const auto *language : {"zh_CN", "en"}) {
+    LauncherTranslations translations;
+    translations.install(language);
+    QFileDialog picker(nullptr, {}, QDir::homePath());
+    picker.setOption(QFileDialog::DontUseNativeDialog);
+    const auto check = [&](QFileDialog::DialogLabel role, const char *source,
+                           const char *legacy, const char *mnemonic) {
+      const auto label = picker.labelText(role);
+      if (qstrcmp(language, "en") == 0) {
+        QCOMPARE(QString(label).remove(u'&'), QString::fromLatin1(legacy));
+        return;
+      }
+      const auto current = QCoreApplication::translate("QFileDialog", source);
+      const auto direct = base.translate("QFileDialog", source);
+      const auto old = base.translate("QFileDialog", legacy);
+      if (!direct.isEmpty()) {
+        QCOMPARE(current, direct);
+      } else {
+        QVERIFY(!old.isEmpty());
+        if (old.contains(u'&')) {
+          QCOMPARE(current, old);
+        } else {
+          QVERIFY(current.contains(QLatin1StringView(mnemonic)));
+          QCOMPARE(QString(current).remove(QLatin1StringView(mnemonic)), old);
+        }
+      }
+      // 旧版控件自身也可能仍请求不带助记键的文本。
+      QVERIFY(!label.isEmpty() && (label == current || label == old));
+    };
+    check(QFileDialog::LookIn, "&Look in:", "Look in:", "(&L)");
+    check(QFileDialog::FileType, "Files of &type:", "Files of type:", "(&T)");
+  }
+}
+
 void GeneralSettingsTest::translatedWidgets() {
   for (const auto &language : {"system", "zh_CN", "en"}) {
     const bool english = QString(language) != "zh_CN";

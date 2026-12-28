@@ -59,19 +59,19 @@ void JvmGameRunner::launch() {
     }
     const QFileInfo executable(program);
     if (program.isEmpty() || !executable.isFile() || !executable.isExecutable()) {
-        emit sendLog(QByteArrayLiteral("JVM executable is missing or not executable.\n"));
+        emit sendLog(tr("找不到 JVM 可执行文件，或没有执行权限。\n").toUtf8());
         finish(-1);
         return;
     }
     if (!plan.workingDirectory.exists()) {
-        emit sendLog(QByteArrayLiteral("Game instance directory does not exist.\n"));
+        emit sendLog(tr("游戏实例目录不存在。\n").toUtf8());
         finish(-1);
         return;
     }
     const auto arguments = plan.commandArguments();
     for (const auto &argument : arguments) {
         if (argument.contains(QChar::Null)) {
-            emit sendLog(QByteArrayLiteral("A process argument contains an embedded NUL character.\n"));
+            emit sendLog(tr("进程参数中含有 NUL 字符。\n").toUtf8());
             finish(-1);
             return;
         }

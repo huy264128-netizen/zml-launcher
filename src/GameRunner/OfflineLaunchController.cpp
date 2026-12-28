@@ -117,7 +117,7 @@ void OfflineLaunchController::setPhase(Phase phase) {
 void OfflineLaunchController::start(const DotMinecraft &minecraft, const Instance &instance,
                                      const Profile &profile, Backend backend) {
     if (isBusy()) {
-        emit sendLog(QByteArrayLiteral("A game launch is already active.\n"));
+        emit sendLog(tr("已有游戏启动任务正在进行。\n").toUtf8());
         return;
     }
     const auto account = profile.launchAccount();

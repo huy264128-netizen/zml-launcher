@@ -101,6 +101,7 @@ private:
   Navigation navigation;
   void configure();
   void updateModel();
+  void updateModelLabel();
   void send();
   void reset();
   void updateControls();

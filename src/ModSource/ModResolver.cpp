@@ -613,8 +613,9 @@ resolveBranch(const ModRef &root, const ModFilter &filter, const QDir &target,
     }
     auto response = fetch(item.ref);
     if (!response)
-      plan.unresolved.append(item.path.join(" → ") + QCoreApplication::translate("ModSource", " · 无法验证不兼容项，") +
-                             response.error().message);
+      plan.unresolved.append(
+          QCoreApplication::translate("ModSource", "%1 · 无法验证不兼容项，%2")
+              .arg(item.path.join(" → "), response.error().message));
     else if (std::ranges::any_of(response->releases, [&](const auto &version) {
                return installed(version, target, index, removalFileNames);
              }))

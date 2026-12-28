@@ -3,6 +3,7 @@
 #include "Gui/MainWindow.hpp"
 #include "Gui/TabManager.hpp"
 #include "Gui/TopBar.hpp"
+#include "../../src/Gui/LauncherIcon_p.hpp"
 #include <QAccessible>
 #include <QComboBox>
 #include <QDialogButtonBox>
@@ -154,7 +155,51 @@ private slots:
   void hostNavigationAndClose();
   void comboPopupRows();
   void layoutAndPalette();
+  void launcherIcons();
 };
+
+void SettingsPageTest::launcherIcons() {
+  const auto palette = QApplication::palette();
+  const auto platform = QIcon::themeName();
+  const auto restore = qScopeGuard([&] {
+    QIcon::setThemeName(platform);
+    QApplication::setPalette(palette);
+  });
+  const auto icon = LauncherIcon::make(LauncherIcon::Accounts);
+  const auto clear =
+      QApplication::style()->standardIcon(QStyle::SP_LineEditClearButton);
+  const auto original = icon.pixmap(32).toImage();
+  const auto button = clear.pixmap(32).toImage();
+  for (const auto &name : {"breeze", "Adwaita", "zml-missing-theme"}) {
+    QIcon::setThemeName(name);
+    QCOMPARE(LauncherIcon::make(LauncherIcon::Accounts).pixmap(32).toImage(),
+             original);
+    QCOMPARE(QApplication::style()
+                 ->standardIcon(QStyle::SP_LineEditClearButton)
+                 .pixmap(32)
+                 .toImage(),
+             button);
+  }
+
+  // 已创建的图标随系统换色。预览持有独立快照，不能随主窗一起变色。
+  const auto preview = LauncherIcon::preview(LauncherIcon::Accounts, nullptr);
+  auto dark = palette;
+  dark.setColor(QPalette::Base, QColor("#101020"));
+  dark.setColor(QPalette::WindowText, QColor("#fefefe"));
+  dark.setColor(QPalette::Highlight, QColor("#78dcea"));
+  QApplication::setPalette(dark);
+  QVERIFY(icon.pixmap(32).toImage() != original);
+  QVERIFY(clear.pixmap(32).toImage() != button);
+  QVERIFY(icon.pixmap(32, QIcon::Disabled).toImage() !=
+          icon.pixmap(32).toImage());
+  QCOMPARE(preview.pixmap(32).toImage(), original);
+  ThemeColors theme;
+  theme.icon = Qt::black;
+  const auto rounded = LauncherIcon::preview(LauncherIcon::Accounts, &theme);
+  theme.iconStyle = ThemeColors::IconStyle::Angular;
+  const auto angular = LauncherIcon::preview(LauncherIcon::Accounts, &theme);
+  QVERIFY(rounded.pixmap(32).toImage() != angular.pixmap(32).toImage());
+}
 
 void SettingsPageTest::registrationAndLifetime() {
   Pages pages;

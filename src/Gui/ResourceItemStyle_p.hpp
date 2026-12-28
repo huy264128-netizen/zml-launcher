@@ -1,4 +1,5 @@
 #pragma once
+#include "Gui/ThemeColors.hpp"
 
 #include <QPainter>
 #include <QPalette>
@@ -34,13 +35,16 @@ inline void drawInitial(QPainter &painter, const QRect &rect,
   painter.save();
   painter.setRenderHint(QPainter::Antialiasing);
   painter.setPen(Qt::NoPen);
-  painter.setBrush(QColor::fromHsl(hue, dark ? 95 : 110, dark ? 72 : 215));
+  const auto *theme = ThemeColors::current();
+  painter.setBrush(theme ? theme->badge
+                          : QColor::fromHsl(hue, dark ? 95 : 110, dark ? 72 : 215));
   const qreal radius = rect.width() * 0.1875;
   painter.drawRoundedRect(QRectF(rect), radius, radius);
   font.setPixelSize(qRound(rect.height() * 0.4375));
   font.setWeight(QFont::Bold);
   painter.setFont(font);
-  painter.setPen(QColor::fromHsl(hue, dark ? 140 : 150, dark ? 225 : 70));
+  painter.setPen(theme ? theme->badgeText
+                        : QColor::fromHsl(hue, dark ? 140 : 150, dark ? 225 : 70));
   painter.drawText(rect, Qt::AlignCenter, glyph);
   painter.restore();
 }

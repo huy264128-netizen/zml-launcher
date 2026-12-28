@@ -124,6 +124,7 @@ target_sources(offline_test PRIVATE ${integration_sources}
     ../../src/Gui/LauncherPages.cpp ../../src/Gui/InstanceManagementTools.cpp
     ../../src/Gui/SettingsPage.cpp ../../include/Gui/SettingsPage.hpp
     ../../src/Gui/LauncherTheme.cpp
+    ../../src/Gui/ThemePage.cpp ../../include/Gui/ThemePage.hpp
     ../../src/Gui/GeneralSettingsSection.cpp ../../include/Gui/GeneralSettingsSection.hpp
     ../../src/Gui/JavaSettingsSection.cpp ../../include/Gui/JavaSettingsSection.hpp
     ../../src/Gui/AccountsSettingsSection.cpp ../../include/Gui/AccountsSettingsSection.hpp

@@ -3,22 +3,21 @@
 #include "Agent/AssistantSettings.hpp"
 #include "Agent/ModelFetcher.hpp"
 #include "AppContext/AppContext.hpp"
-#include <QApplication>
+#include "LauncherIcon_p.hpp"
+#include <QAbstractItemView>
 #include <QCheckBox>
 #include <QComboBox>
 #include <QCompleter>
 #include <QCryptographicHash>
 #include <QFormLayout>
-#include <QIconEngine>
 #include <QLabel>
 #include <QLineEdit>
 #include <QMessageBox>
-#include <QPainter>
-#include <QPainterPath>
 #include <QPushButton>
 #include <QScrollArea>
 #include <QSignalBlocker>
 #include <QSpinBox>
+#include <QTextDocument>
 #include <QTimer>
 #include <QVBoxLayout>
 #include <utility>
@@ -26,51 +25,6 @@
 using namespace zml::agent;
 namespace {
 using Phase = AssistantSettings::State;
-
-// 与启动器顶栏图标一样，绘制时取当前主题及选中态的前景色。
-class ChatIcon final : public QIconEngine {
-public:
-  QIconEngine *clone() const override { return new ChatIcon; }
-
-  void paint(QPainter *p, const QRect &rect, QIcon::Mode mode,
-             QIcon::State) override {
-    const auto palette = QApplication::palette();
-    const bool dark = palette.base().color().lightness() <
-                      palette.text().color().lightness();
-    const auto accent = palette.highlight().color();
-    const auto target = dark ? QColor(Qt::white) : palette.text().color();
-    const float ratio = dark ? 0.36f : 0.20f;
-    const QColor selectedColor = QColor::fromRgbF(
-        accent.redF() + (target.redF() - accent.redF()) * ratio,
-        accent.greenF() + (target.greenF() - accent.greenF()) * ratio,
-        accent.blueF() + (target.blueF() - accent.blueF()) * ratio);
-    const auto color = mode == QIcon::Selected
-                           ? selectedColor
-                           : palette.windowText().color();
-    p->save();
-    p->setRenderHint(QPainter::Antialiasing);
-    p->setBrush(Qt::NoBrush);
-    p->translate(rect.topLeft());
-    p->scale(rect.width() / 20., rect.height() / 20.);
-    p->setPen(QPen(color, 1.5, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
-    QPainterPath outline;
-    outline.moveTo(5, 2.5);
-    outline.lineTo(15, 2.5);
-    outline.quadTo(18, 2.5, 18, 5.5);
-    outline.lineTo(18, 12);
-    outline.quadTo(18, 15, 15, 15);
-    outline.lineTo(9, 15);
-    outline.lineTo(4.5, 18);
-    outline.lineTo(4.5, 15);
-    outline.quadTo(2, 15, 2, 12);
-    outline.lineTo(2, 5.5);
-    outline.quadTo(2, 2.5, 5, 2.5);
-    p->drawPath(outline);
-    for (int x : {6, 10, 14})
-      p->drawPoint(x, 9);
-    p->restore();
-  }
-};
 
 QLabel *hint(const QString &text, QWidget *parent) {
   auto *label = new QLabel(text, parent);
@@ -85,6 +39,17 @@ QPushButton *button(const QString &text, const QString &id, QWidget *parent) {
   result->setObjectName(id);
   result->setAutoDefault(false);
   return result;
+}
+
+// 配置和模型 ID 可能很长，列表省略时仍可读取完整的原始文本。
+void describeChoices(QComboBox *box) {
+  for (int i = 0; i < box->count(); ++i) {
+    const auto text = box->itemText(i);
+    const auto tip =
+        Qt::mightBeRichText(text) ? Qt::convertFromPlainText(text) : text;
+    box->setItemData(i, tip, Qt::ToolTipRole);
+    box->setItemData(i, text, Qt::AccessibleTextRole);
+  }
 }
 
 bool sameService(const Model &first, const Model &second) {
@@ -109,7 +74,7 @@ makeAssistantSettingsPage(AppContext &context,
                           AssistantSettingsSection::CanConfigure canConfigure,
                           AssistantSettingsSection::Bind bind) {
   return {"assistant", AssistantSettingsSection::tr("AI 助手"),
-          QIcon(new ChatIcon), 50,
+          LauncherIcon::make(LauncherIcon::Assistant), 50,
           [&context, canConfigure = std::move(canConfigure),
            bind = std::move(bind)](QWidget *parent) {
             auto *section =
@@ -158,7 +123,7 @@ AssistantSettingsSection::AssistantSettingsSection(AppContext &context,
   recovery->addStretch();
   column->addLayout(recovery);
 
-  fields = new QWidget(this);
+  auto *fields = new QWidget(this);
   form = new QFormLayout(fields);
   form->setContentsMargins(0, 0, 0, 0);
   form->setSpacing(10);
@@ -170,6 +135,8 @@ AssistantSettingsSection::AssistantSettingsSection(AppContext &context,
   profiles->setSizeAdjustPolicy(
       QComboBox::AdjustToMinimumContentsLengthWithIcon);
   profiles->setMinimumContentsLength(16);
+  profiles->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);
+  profiles->view()->setTextElideMode(Qt::ElideMiddle);
   profiles->setPlaceholderText(tr("仅本次使用"));
   form->addRow(tr("已保存的配置"), profiles);
   protocol = new QComboBox(fields);
@@ -194,14 +161,17 @@ AssistantSettingsSection::AssistantSettingsSection(AppContext &context,
   modelBox->setSizeAdjustPolicy(
       QComboBox::AdjustToMinimumContentsLengthWithIcon);
   modelBox->setMinimumContentsLength(24);
+  modelBox->view()->setTextElideMode(Qt::ElideMiddle);
   if (auto *completer = modelBox->completer()) {
     completer->setCompletionMode(QCompleter::PopupCompletion);
     completer->setFilterMode(Qt::MatchContains);
     completer->setCaseSensitivity(Qt::CaseInsensitive);
+    completer->popup()->setTextElideMode(Qt::ElideMiddle);
   }
   name = modelBox->lineEdit();
   name->setObjectName("assistantModelId");
   name->setAccessibleName(tr("模型 ID"));
+  modelBox->setAccessibleName(name->accessibleName());
   name->setPlaceholderText(tr("选择或输入模型 ID"));
   form->addRow(tr("模型 ID"), modelBox);
   modelFetchHint = hint({}, fields);
@@ -254,10 +224,10 @@ AssistantSettingsSection::AssistantSettingsSection(AppContext &context,
   options->addStretch();
   form->addRow(tr("请求超时"), options);
   timeout->setToolTip(tr("开启边接收边显示后，连续这么长时间未收到新内容才会超时。"));
-  advanced = new AssistantProviderFields(fields, [this] { edited(); });
-  form->addRow(advanced);
-  updateHintColors();
   column->addWidget(fields);
+  // 独立按可用宽度计算高度，避免外层表单换行时裁掉展开后的说明。
+  advanced = new AssistantProviderFields(body, [this] { edited(); });
+  column->addWidget(advanced);
 
   auto *testRow = new QHBoxLayout;
   check = button(tr("测试连接…"), "testAssistantConnection", this);
@@ -276,8 +246,12 @@ AssistantSettingsSection::AssistantSettingsSection(AppContext &context,
   actions->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
   auto *persist = new QWidget(this);
   auto *savedActions = new QHBoxLayout(persist);
-  savedActions->setContentsMargins(0, 0, 0, 0);
+  // 组间距随保存组计入换行宽度，避免临界宽度下截断「仅本次使用」。
+  const int gap = savedActions->spacing();
+  savedActions->setContentsMargins(0, 0, gap, 0);
+  actions->setHorizontalSpacing(0);
   auto *draftActions = new QHBoxLayout;
+  draftActions->setSpacing(gap);
   save = button(tr("保存…"), "saveAssistantSettings", this);
   save->setProperty("primary", true);
   useOnce = button(tr("仅本次使用…"), "useAssistantOnce", this);
@@ -341,7 +315,7 @@ AssistantSettingsSection::AssistantSettingsSection(AppContext &context,
   connect(modelFetcher, &ModelFetcher::failed, this,
           [this](const QString &reason) {
             modelFetchHint->setText(
-                tr("模型列表不可用（%1）。仍可手动输入模型 ID。").arg(reason));
+                tr("模型列表不可用，仍可手动输入模型 ID。%1").arg(reason));
             modelFetchHint->setVisible(true);
             form->setRowVisible(modelFetchHint, true);
           });
@@ -475,26 +449,6 @@ AssistantSettingsSection::AssistantSettingsSection(AppContext &context,
   updateControls();
 }
 
-void AssistantSettingsSection::changeEvent(QEvent *event) {
-  SettingsSection::changeEvent(event);
-  if (fields && (event->type() == QEvent::PaletteChange ||
-                 event->type() == QEvent::StyleChange))
-    updateHintColors();
-}
-
-void AssistantSettingsSection::updateHintColors() {
-  // 某些主题只改了 Text 和 Base，保留的浅色主题占位符在深色背景上不可读。
-  const auto ink = palette().color(QPalette::Text);
-  const auto sheet =
-      QStringLiteral(
-          "QLineEdit { placeholder-text-color: rgba(%1, %2, %3, 174); }")
-          .arg(ink.red())
-          .arg(ink.green())
-          .arg(ink.blue());
-  if (sheet != fields->styleSheet())
-    fields->setStyleSheet(sheet);
-}
-
 bool AssistantSettingsSection::allowed() const {
   return canConfigure && canConfigure();
 }
@@ -532,7 +486,14 @@ void AssistantSettingsSection::populate() {
                           .arg(entry.modelId, entry.protocol, entry.baseUrl,
                                entry.id.toString(QUuid::WithoutBraces).left(8)),
                       entry.id);
+  describeChoices(profiles);
   profiles->setCurrentIndex(profiles->findData(settings.activeProfileId()));
+  // 有选中项时复用列表的中间省略。无选中项时保留组合框的占位提示。
+  profiles->setLabelDrawingMode(profiles->currentIndex() >= 0
+                                    ? QComboBox::LabelDrawingMode::UseDelegate
+                                    : QComboBox::LabelDrawingMode::UseStyle);
+  profiles->setToolTip(profiles->currentData(Qt::ToolTipRole).toString());
+  profiles->setAccessibleDescription(profiles->currentText());
   advanced->populate(current.limits, current.model.toolMode);
   protocol->setCurrentIndex(protocol->findData(int(current.model.protocol)));
   url->setText(current.model.baseUrl.toString(QUrl::FullyEncoded));
@@ -1087,8 +1048,10 @@ void AssistantSettingsSection::setModelSuggestions(const QStringList &models) {
   const int cursor = name->cursorPosition();
   const QSignalBlocker blockCombo(modelBox), blockEdit(name);
   modelBox->clear();
-  if (!models.isEmpty())
+  if (!models.isEmpty()) {
     modelBox->addItems(models);
+    describeChoices(modelBox);
+  }
   name->setText(currentText);
   name->setCursorPosition(qMin(cursor, currentText.size()));
 }

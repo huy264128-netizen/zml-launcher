@@ -13,6 +13,7 @@
 #include <QPushButton>
 #include <QSortFilterProxyModel>
 #include <QTableView>
+#include <QTextDocument>
 #include <QVBoxLayout>
 
 namespace lc = zml::lifecycle;
@@ -53,7 +54,9 @@ QString describe(const QJsonValue &value, bool detail = false) {
                    QDateTime::fromMSecsSinceEpoch(ref["modified"].toInteger()).toString(Qt::ISODateWithMs));
   }
   const auto sha = ref["sha256"].toString();
-  parts << QLocale().formattedDataSize(ref["bytes"].toInteger());
+  const auto bytes = ref["bytes"].toInteger();
+  const QLocale locale;
+  parts << (bytes < 1024 ? locale.toString(bytes) + QStringLiteral(" B") : locale.formattedDataSize(bytes));
   parts << (detail ? "SHA-256 " + sha : sha.left(12));
   return parts.join(" · ");
 }
@@ -137,12 +140,21 @@ void InstanceLifecycleDialog::showDifference(const lc::SnapshotDiff &diff, bool 
   dialog->setWindowTitle(configuration ? tr("配置修订版差异") : tr("快照与当前文件的差异"));
   dialog->resize(810, 515);
   auto *layout = new QVBoxLayout(dialog);
-  auto *title = new QLabel(tr("从「%1」到「%2」的变化").arg(diff.from, diff.to));
+  auto *title = new QLabel;
   title->setTextFormat(Qt::PlainText);
   title->setWordWrap(true);
   auto font = title->font();
   font.setBold(true);
   title->setFont(font);
+  const auto metrics = title->fontMetrics();
+  const auto shorten = [&](const QString &name) {
+    return metrics.elidedText(name, Qt::ElideMiddle, 40 * metrics.averageCharWidth());
+  };
+  const auto pattern = tr("从「%1」到「%2」的变化");
+  const auto full = pattern.arg(diff.from, diff.to);
+  title->setText(pattern.arg(shorten(diff.from), shorten(diff.to)));
+  title->setAccessibleName(full);
+  title->setToolTip(Qt::convertFromPlainText(full));
   layout->addWidget(title);
   const auto &counts = diff.counts;
   layout->addWidget(new QLabel(diff.entries.isEmpty() ? tr("内容一致，未发现变化。")
@@ -169,8 +181,9 @@ void InstanceLifecycleDialog::showDifference(const lc::SnapshotDiff &diff, bool 
   view->setAlternatingRowColors(true);
   view->setWordWrap(false);
   view->verticalHeader()->hide();
-  view->setColumnWidth(0, 60);
-  view->setColumnWidth(1, 60);
+  view->horizontalHeader()->setResizeContentsPrecision(0);
+  view->horizontalHeader()->setSectionResizeMode(0, QHeaderView::ResizeToContents);
+  view->horizontalHeader()->setSectionResizeMode(1, QHeaderView::ResizeToContents);
   view->horizontalHeader()->setSectionResizeMode(2, QHeaderView::Stretch);
   view->setColumnWidth(3, 175);
   view->setColumnWidth(4, 175);

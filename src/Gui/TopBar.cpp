@@ -4,6 +4,7 @@
 #include <QBoxLayout>
 #include <QEvent>
 #include <QMouseEvent>
+#include <QTextDocument>
 #include <QToolButton>
 #include <QWidget>
 #include <QWindow>
@@ -15,16 +16,26 @@ TopBar::TopBar(TabManager &tabManager, QWidget *parent) : QWidget(parent) {
   setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
   tabManager.setupTopBar(layout, this);
   // 弹性空白将窗口控制按钮推到标题栏右侧。
-  layout->addSpacing(36);
+  layout->addSpacing(8);
   layout->addStretch();
+  themeButton = new QToolButton(this);
+  themeButton->setObjectName("themeButton");
+  themeButton->setAutoRaise(true);
+  themeButton->setFocusPolicy(Qt::StrongFocus);
+  themeButton->setCursor(Qt::PointingHandCursor);
+  themeButton->setIconSize({20, 20});
+  themeButton->setFixedHeight(36);
+  themeButton->hide();
+  layout->addWidget(themeButton);
+  connect(themeButton, &QToolButton::clicked, this, &TopBar::themeRequested);
   auto *minButton = new QToolButton(this);
   maxButton = new QToolButton(this);
   auto *closeButton = new QToolButton(this);
   minButton->setObjectName(QStringLiteral("windowMinimizeButton"));
   maxButton->setObjectName(QStringLiteral("windowMaximizeButton"));
   closeButton->setObjectName(QStringLiteral("windowCloseButton"));
-  minButton->setIcon(QIcon(new LauncherIcon(LauncherIcon::Minimize)));
-  closeButton->setIcon(QIcon(new LauncherIcon(LauncherIcon::Close)));
+  minButton->setIcon(LauncherIcon::make(LauncherIcon::Minimize, minButton));
+  closeButton->setIcon(LauncherIcon::make(LauncherIcon::Close, closeButton));
   minButton->setFocusPolicy(Qt::StrongFocus);
   maxButton->setFocusPolicy(Qt::StrongFocus);
   closeButton->setFocusPolicy(Qt::StrongFocus);
@@ -51,6 +62,36 @@ TopBar::TopBar(TabManager &tabManager, QWidget *parent) : QWidget(parent) {
   syncMaximizeButton();
 }
 
+void TopBar::setCurrentTheme(const QString &name, const QIcon &logo) {
+  themeName = name;
+  themeLogo = logo;
+  const auto hint = tr("切换主题，当前为「%1」").arg(name);
+  themeButton->setAccessibleName(hint);
+  themeButton->setToolTip(Qt::convertFromPlainText(hint));
+  themeButton->show();
+  syncThemeButton();
+}
+
+void TopBar::syncThemeButton() {
+  if (themeName.isEmpty())
+    return;
+  const bool compact = width() < qMax(860, fontMetrics().height() * 46);
+  themeButton->setToolButtonStyle(compact ? Qt::ToolButtonIconOnly
+                                          : Qt::ToolButtonTextBesideIcon);
+  themeButton->setIcon(compact || themeLogo.isNull()
+                           ? LauncherIcon::make(LauncherIcon::Theme, themeButton)
+                           : themeLogo);
+  const auto text = themeButton->fontMetrics().elidedText(
+      themeName, Qt::ElideRight, qBound(90, width() / 9, 150));
+  themeButton->setText(QString(text).replace('&', "&&"));
+  themeButton->setFixedWidth(compact ? 36 : themeButton->sizeHint().width());
+}
+
+void TopBar::resizeEvent(QResizeEvent *event) {
+  QWidget::resizeEvent(event);
+  syncThemeButton();
+}
+
 void TopBar::toggleMaximize() {
   auto *target = window();
   if (!target)
@@ -66,8 +107,8 @@ void TopBar::syncMaximizeButton() {
   auto *target = window();
   const bool maximized =
       target && (target->isMaximized() || target->isFullScreen());
-  maxButton->setIcon(QIcon(new LauncherIcon(
-      maximized ? LauncherIcon::Restore : LauncherIcon::Maximize)));
+  maxButton->setIcon(LauncherIcon::make(
+      maximized ? LauncherIcon::Restore : LauncherIcon::Maximize, maxButton));
   maxButton->setToolTip(maximized ? tr("还原") : tr("最大化"));
   maxButton->setAccessibleName(maxButton->toolTip());
 }

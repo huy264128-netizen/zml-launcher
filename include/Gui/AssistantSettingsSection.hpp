@@ -34,9 +34,6 @@ public:
   void refreshAccess();
   void setChatGptAuthEndpoints(zml::agent::ChatGptAuthEndpoints endpoints);
 
-protected:
-  void changeEvent(QEvent *event) override;
-
 private:
   enum class Action {
     None,
@@ -62,7 +59,6 @@ private:
   [[nodiscard]] bool allowed() const;
   [[nodiscard]] Baseline snapshot() const;
   [[nodiscard]] zml::agent::AssistantConfig candidate() const;
-  void updateHintColors();
   void populate();
   void edited();
   void serviceChanged();
@@ -96,7 +92,6 @@ private:
   QByteArray lastFetchSignature;
   std::optional<zml::agent::ChatGptTokens> draftChatGpt;
 
-  QWidget *fields = nullptr;
   QFormLayout *form = nullptr;
   QComboBox *protocol = nullptr, *modelBox = nullptr;
   QComboBox *profiles = nullptr, *presets = nullptr;

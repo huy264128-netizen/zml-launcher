@@ -42,6 +42,9 @@ signals:
   void resourcesChanged(const QString &gameDirectory);
   void busyChanged();
 
+protected:
+  void changeEvent(QEvent *event) override;
+
 private:
   struct InstanceTarget {
     DotMinecraft root;

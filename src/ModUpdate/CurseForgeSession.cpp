@@ -13,7 +13,10 @@
 namespace ModUpdate {
 namespace {
 using Code = ModSourceError::Code;
-const QString stopped = QCoreApplication::translate("ModUpdate", "已取消，未更改实例。");
+
+QString cancellationMessage() {
+  return QCoreApplication::translate("ModUpdate", "已取消，未更改实例。");
+}
 
 template <typename T> T await(QFuture<T> future, const Cancellation &cancel) {
   QFutureWatcher<T> watcher;
@@ -32,7 +35,8 @@ template <typename T> T await(QFuture<T> future, const Cancellation &cancel) {
   if (!watcher.isFinished() && !cancelled(cancel))
     loop.exec();
   if (cancelled(cancel) || !watcher.isFinished() || watcher.isCanceled())
-    return std::unexpected(ModSourceError{Code::InvalidQuery, stopped});
+    return std::unexpected(
+        ModSourceError{Code::InvalidQuery, cancellationMessage()});
   return watcher.result();
 }
 
@@ -62,7 +66,8 @@ Source curseForge(Cancellation cancel) {
       [session,
        cancel](ModInfoQuery query) -> std::expected<ModInfo, ModSourceError> {
         if (cancelled(cancel))
-          return std::unexpected(ModSourceError{Code::InvalidQuery, stopped});
+          return std::unexpected(
+              ModSourceError{Code::InvalidQuery, cancellationMessage()});
         if (query.ref.sourceId != cf::id || !cf::validId(query.ref.projectId))
           return std::unexpected(ModSourceError{
               Code::InvalidQuery, QCoreApplication::translate("ModUpdate", "缺少已记录的 CurseForge 项目 ID。")});
@@ -184,7 +189,7 @@ Result<Pins> resolve(const Target &target, const QList<ModRef> &refs,
   CurseForgeSource api;
   for (qsizetype i = 0; i < refs.size(); i += 50) {
     if (cancelled(cancel))
-      return std::unexpected(stopped);
+      return std::unexpected(cancellationMessage());
     const auto batch = refs.mid(i, 50);
     for (const auto &ref : batch)
       if (ref.sourceId != id || !validId(ref.projectId) ||
@@ -301,7 +306,7 @@ void SourcePlan::apply(DownloadManager &downloads, TaskAdded added,
     return finished(
         std::unexpected(QCoreApplication::translate("ModUpdate", "更新计划为空或仍有冲突。")));
   if (cancelled(cancel))
-    return finished(std::unexpected(stopped));
+    return finished(std::unexpected(cancellationMessage()));
   if (data->pins.isEmpty())
     return ModUpdate::apply(downloads, data->plan, std::move(added),
                             std::move(finished), std::move(cancel), std::move(beforeWrite));
@@ -314,7 +319,7 @@ void SourcePlan::apply(DownloadManager &downloads, TaskAdded added,
               if (!ready)
                 return finished(std::unexpected(ready.error()));
               if (cancelled(cancel))
-                return finished(std::unexpected(stopped));
+                return finished(std::unexpected(cancellationMessage()));
               ModUpdate::apply(downloads, std::move(*ready), std::move(added),
                                std::move(finished), cancel, std::move(beforeWrite));
             });
