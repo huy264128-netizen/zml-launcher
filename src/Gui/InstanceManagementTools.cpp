@@ -17,6 +17,7 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QPushButton>
+#include <QScrollArea>
 #include <QSignalBlocker>
 #include <QTabWidget>
 #include <QTextDocument>
@@ -249,22 +250,26 @@ void InstanceManagementPage::rescanRoots(const QString &onlyRoot, const QString 
     emit rootsRefreshed();
 }
 
-void InstanceManagementPage::openPackMigration() {
-    if (busy || creating || !minecraft) return;
+void InstanceManagementPage::setupMigrationPage() {
     for (const auto &item : std::as_const(minecraft->instances)) {
         if (item.name() != instanceName->text() || item.versionAsInstance) continue;
-        auto *dialog = new PackMigrationDialog(installer.downloads(), *minecraft, item, this);
-        dialog->setAttribute(Qt::WA_DeleteOnClose);
-        setBusy(true);
-        connect(dialog, &PackMigrationDialog::taskAdded, this, &InstanceManagementPage::taskAdded);
-        connect(dialog, &QDialog::finished, this, [this, dialog, root = minecraft->dotMinecraftDirectory.absolutePath()](int result) {
-            setBusy(false);
-            if (result != QDialog::Accepted) return;
-            rescanRoots(root, dialog->publishedInstance(), dialog->verifiedReleases());
-            tabs->setCurrentWidget(settings);
-            status->setText(dialog->completionMessage());
+        auto *panel = new PackMigrationDialog(installer.downloads(), *minecraft, item, migrationPage);
+        panel->embedIn(migrationPage);
+        connect(panel, &PackMigrationDialog::taskAdded, this, &InstanceManagementPage::taskAdded);
+        connect(panel, &PackMigrationDialog::busyChanged, this, [this](bool value) {
+            setBusy(value, value ? migrationPage : nullptr);
         });
-        dialog->open();
+        // 嵌入页可以随时离开，发布和撤销都要立即刷新目录，不能等用户点「完成」。
+        connect(panel, &PackMigrationDialog::instancesChanged, this, [this, panel] {
+            rescanRoots(minecraft->dotMinecraftDirectory.absolutePath(), panel->publishedInstance(),
+                        panel->verifiedReleases());
+            emit storageContextChanged();
+        });
+        connect(panel, &QDialog::accepted, this, [this, panel] {
+            tabs->setCurrentWidget(settings);
+            status->setText(panel->completionMessage());
+            migrationPage->takeWidget()->deleteLater();
+        });
         return;
     }
 }

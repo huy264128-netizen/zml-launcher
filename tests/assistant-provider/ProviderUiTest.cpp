@@ -101,6 +101,7 @@ void ProviderUiTest::presetAndProbe() {
   ProviderServer server;
   auto *protocol = control<QComboBox>(&page, "assistantProtocol");
   auto *preset = control<QComboBox>(&page, "assistantChatPreset");
+  auto *effort = control<QComboBox>(&page, "assistantReasoningEffort");
   auto *key = control<QLineEdit>(&page, "assistantApiKey");
   auto *url = control<QLineEdit>(&page, "assistantBaseUrl");
   auto *name = control<QLineEdit>(&page, "assistantModelId");
@@ -116,8 +117,10 @@ void ProviderUiTest::presetAndProbe() {
   preset->setCurrentIndex(preset->findText("DeepSeek"));
   QCOMPARE(url->text(), "https://api.deepseek.com");
   QCOMPARE(name->text(), Model::chatPresets().last().suggestedModel);
+  QVERIFY(effort->findData("max") >= 0 && effort->findData("medium") < 0);
   QVERIFY(key->text().isEmpty() && !probe->isEnabled());
   fill(&page, server.model());
+  effort->setCurrentIndex(effort->findData("medium"));
   QCOMPARE(preset->currentIndex(), -1);
   QVERIFY(probe->isEnabled());
   control<QToolButton>(&page, "assistantAdvanced")->click();
@@ -139,6 +142,7 @@ void ProviderUiTest::presetAndProbe() {
   QTRY_VERIFY(status->text().contains("成功"));
   QCOMPARE(server.requests.size(), 1);
   const auto request = server.requests.first();
+  QCOMPARE(request["reasoning_effort"].toString(), "medium");
   QVERIFY(!request.contains("tools"));
   QCOMPARE(request["messages"].toArray().size(), 1);
   QCOMPARE(
@@ -225,24 +229,29 @@ void ProviderUiTest::switchThroughSettingsAndChat() {
   window.resize(960, 720);
   window.show();
   auto *choose = control<QPushButton>(chat, "chooseModel");
+  auto *effort = control<QComboBox>(chat, "chatReasoningEffort");
   auto *input = control<QPlainTextEdit>(chat);
   auto *send = control<QPushButton>(chat, "send");
   QTRY_VERIFY(chat->isVisible());
+  QVERIFY(!effort->isEnabled());
   choose->click();
   QTRY_VERIFY(page->isVisible());
   ProviderServer first, second;
   auto a = first.model(), b = second.model();
-  a.name = "model-A";
+  a.name = "long-model-identifier-for-narrow-windows";
   b.name = "model-B";
   a.apiKey = "mock-key-a";
   b.apiKey = "mock-key-b";
   fill(page, a);
+  auto *defaultEffort = control<QComboBox>(page, "assistantReasoningEffort");
+  defaultEffort->setCurrentIndex(defaultEffort->findData("medium"));
   control<QSpinBox>(page, "assistantContextWindow")->setValue(8096);
   control<QSpinBox>(page, "assistantOutputReserve")->setValue(256);
   control<QSpinBox>(page, "assistantMaxToolRounds")->setValue(2);
   QVERIFY(click(page, "saveAssistantSettings"));
   QTRY_VERIFY(!settings.busy());
   QCOMPARE(settings.current().model, a);
+  QCOMPARE(settings.current().reasoningEffort, "medium");
   const auto firstId = settings.activeProfileId();
   QVERIFY(!firstId.isNull());
   auto *profiles = control<QComboBox>(page, "assistantProfiles");
@@ -252,20 +261,41 @@ void ProviderUiTest::switchThroughSettingsAndChat() {
                 ->text()
                 .contains("Save as", Qt::CaseInsensitive));
   tabs.selectTab(chat);
+  QTRY_VERIFY(effort->isVisible() && effort->isEnabled());
+  QCOMPARE(effort->currentData().toString(), "medium");
+  if (translated)
+    QCOMPARE(effort->accessibleName(), "Reasoning effort");
+  window.resize(720, 480);
+  QCoreApplication::processEvents();
+  for (auto *control : QList<QWidget *>{choose, effort, send})
+    QVERIFY(window.rect().contains(
+        QRect(control->mapTo(&window, QPoint{}), control->size())));
+  if (qEnvironmentVariableIsSet("ZML_ASSISTANT_PREVIEW"))
+    QVERIFY(window.grab().save(translated ? "reasoning-en.png"
+                                          : "reasoning-zh.png"));
+  window.resize(960, 720);
   first.replies = {{reply}};
   input->setPlainText("first-only");
   QTest::keyClick(input, Qt::Key_Return);
   QTRY_COMPARE(first.requests.size(), 1);
   QTRY_VERIFY(choose->isEnabled());
+  QCOMPARE(first.requests.first()["reasoning_effort"].toString(), "medium");
   QVERIFY(first.headers.first().contains("authorization: bearer mock-key-a"));
   input->setPlainText("unfinished");
+  effort->setCurrentIndex(effort->findData("high"));
+  QCOMPARE(input->toPlainText(), "unfinished");
+  QCOMPARE(settings.current().reasoningEffort, "medium");
   send->click();
   QTRY_COMPARE(first.requests.size(), 2);
   QVERIFY(!choose->isEnabled());
+  QVERIFY(!effort->isEnabled());
+  QCOMPARE(first.requests.last()["reasoning_effort"].toString(), "high");
   QCOMPARE(first.requests.last()["messages"].toArray().size(), 3);
   input->setPlainText("draft-B");
   tabs.selectTab(page);
   fill(page, b);
+  QCOMPARE(defaultEffort->currentData().toString(), "medium");
+  defaultEffort->setCurrentIndex(0);
   control<QSpinBox>(page, "assistantContextWindow")->setValue(12288);
   control<QSpinBox>(page, "assistantMaxToolRounds")->setValue(7);
   auto *mode = control<QComboBox>(page, "assistantToolMode");
@@ -289,6 +319,8 @@ void ProviderUiTest::switchThroughSettingsAndChat() {
   send->click();
   QTRY_COMPARE(second.requests.size(), 1);
   QTRY_VERIFY(choose->isEnabled());
+  QVERIFY(effort->currentData().toString().isEmpty());
+  QVERIFY(!second.requests.first().contains("reasoning_effort"));
   const auto sent = second.requests.first()["messages"].toArray();
   QCOMPARE(sent.size(), 1);
   QCOMPARE(sent.first().toObject()["content"].toString(), "draft-B");
@@ -314,6 +346,12 @@ void ProviderUiTest::switchThroughSettingsAndChat() {
   QCOMPARE(settings.current().options().context.window, 8096u);
   QCOMPARE(settings.current().options().context.reserve, 256u);
   QCOMPARE(settings.current().options().maxToolRounds, 2);
+  QCOMPARE(defaultEffort->currentData().toString(), "medium");
+  QCOMPARE(effort->currentData().toString(), "medium");
+  defaultEffort->setCurrentIndex(defaultEffort->findData("low"));
+  QVERIFY(control<QPushButton>(page, "saveAssistantSettings")->isEnabled());
+  control<QPushButton>(page, "discardAssistantSettings")->click();
+  QCOMPARE(defaultEffort->currentData().toString(), "medium");
   QCOMPARE(fixture.writes, 2);
   QCOMPARE(first.requests.size(), 2);
   QCOMPARE(second.requests.size(), 1);
@@ -371,6 +409,7 @@ void ProviderUiTest::instanceBudgetAndTools() {
   auto *input = control<QPlainTextEdit>(&chat);
   auto *send = control<QPushButton>(&chat, "send");
   auto *choose = control<QPushButton>(&chat, "chooseModel");
+  auto *effort = control<QComboBox>(&chat, "chatReasoningEffort");
   QCOMPARE(picker->currentIndex(), 1);
   input->setPlainText("inspect");
   send->click();
@@ -404,6 +443,29 @@ void ProviderUiTest::instanceBudgetAndTools() {
   QVERIFY(!QJsonDocument(server.requests.last())
                .toJson()
                .contains(temp.path().toUtf8()));
+
+  // Changing only the default must not interrupt the conversation.
+  QSignalSpy changed(&settings, &AssistantSettings::modelChanged);
+  config.reasoningEffort = "medium";
+  QVERIFY(settings.apply(config, true));
+  QVERIFY(changed.isEmpty());
+  QCOMPARE(effort->currentData().toString(), "medium");
+  effort->setCurrentIndex(effort->findData("low"));
+  auto *fresh = control<QPushButton>(&chat, "newConversation");
+  QVERIFY(fresh->isEnabled());
+  fresh->click();
+  QCOMPARE(effort->currentData().toString(), "medium");
+
+  const auto preset = Model::chatPresets().last();
+  config.model.baseUrl = preset.baseUrl;
+  config.model.name = preset.suggestedModel;
+  config.reasoningEffort = "high";
+  QVERIFY(settings.apply(config, true));
+  QVERIFY(!effort->isEnabled());
+  QCOMPARE(effort->currentData().toString(), "none");
+  picker->setCurrentIndex(0);
+  QVERIFY(effort->isEnabled());
+  QCOMPARE(effort->currentData().toString(), "high");
 }
 
 void ProviderUiTest::credentialsAndRollback() {
@@ -416,6 +478,7 @@ void ProviderUiTest::credentialsAndRollback() {
   AssistantConfig a{first.model(), true, 31, {8192, 768, 4}};
   AssistantConfig b{second.model(), false, 19, {16384, 2048, 12}};
   b.model.toolMode = ToolMode::Automatic;
+  b.reasoningEffort = "high";
   b.model.apiKey = "mock-key-B";
   QSignalSpy saved(&settings, &AssistantSettings::saveFinished);
   QVERIFY(settings.apply(a));
@@ -440,6 +503,7 @@ void ProviderUiTest::credentialsAndRollback() {
   QCOMPARE(metadata.size(), 2);
   auto secondRecord = metadata.first().toObject();
   QCOMPARE(secondRecord["protocol"].toString(), "chat-completions");
+  QCOMPARE(secondRecord["reasoningEffort"].toString(), "high");
   QVERIFY(secondRecord["keyRef"] != metadata.last().toObject()["keyRef"]);
   QVERIFY(secondRecord["uuid"] != metadata.last().toObject()["uuid"]);
   AssistantSettings restored(dir);
@@ -448,11 +512,13 @@ void ProviderUiTest::credentialsAndRollback() {
   QVERIFY(restored.configured());
   QCOMPARE(restored.current().model, b.model);
   QCOMPARE(restored.current().limits, b.limits);
+  QCOMPARE(restored.current().reasoningEffort, "high");
   QCOMPARE(restored.activeProfileId(), secondId);
   QVERIFY(restored.selectProfile(firstId));
   QTRY_VERIFY(!restored.busy());
   QCOMPARE(restored.current().model, a.model);
   QCOMPARE(restored.current().limits, a.limits);
+  QVERIFY(restored.current().reasoningEffort.isEmpty());
   const auto ordered = bytes(path);
   const auto writes = fixture.writes;
   QVERIFY(restored.apply(b, true));
@@ -551,12 +617,14 @@ void ProviderUiTest::legacyAndMalformedRecords() {
   QVERIFY(settings.configured());
   QCOMPARE(settings.current().limits, ProviderOptions{});
   QCOMPARE(settings.current().model.toolMode, ToolMode::Named);
+  QVERIFY(settings.current().reasoningEffort.isEmpty());
   QCOMPARE(settings.current().timeoutSeconds, 45);
   for (const auto &field : {"protocol", "contextWindow", "outputReserve",
-                            "maxToolRounds", "toolMode"}) {
+                            "maxToolRounds", "toolMode", "reasoningEffort"}) {
     auto broken = legacy;
     broken["uuid"] = QUuid::createUuid().toString(QUuid::WithoutBraces);
-    broken[field] = -1;
+    broken[field] = QString(field) == "reasoningEffort" ? QJsonValue("invalid")
+                                                        : QJsonValue(-1);
     QVERIFY(write(path, {legacy, broken}));
     const auto before = bytes(path);
     settings.reload();

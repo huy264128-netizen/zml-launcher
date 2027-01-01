@@ -1,10 +1,9 @@
 #include "Gui/InstalledModsWidget.hpp"
+#include "Gui/Clipboard.hpp"
 #include "GameInstance/LoaderDisplayName.hpp"
 #include "Gui/InstalledModsModel.hpp"
 #include "InstalledCards_p.hpp"
 #include "ModDependencyPreview_p.hpp"
-#include <QApplication>
-#include <QClipboard>
 #include <QComboBox>
 #include <QDesktopServices>
 #include <QDialogButtonBox>
@@ -681,11 +680,11 @@ void InstalledModsWidget::contextMenu(const QPoint &position) {
     });
     auto *copyIds =
         menu.addAction(tr("复制模组 ID"), this, [ids = item.record.modIds] {
-          QApplication::clipboard()->setText(ids.join('\n'));
+          zml::copyTextToClipboard(ids.join('\n'));
         });
     copyIds->setEnabled(!item.record.modIds.isEmpty());
     menu.addAction(tr("复制文件路径"), this, [path = item.absolutePath] {
-      QApplication::clipboard()->setText(QDir::toNativeSeparators(path));
+      zml::copyTextToClipboard(QDir::toNativeSeparators(path));
     });
     static const QRegularExpression projectId(
         QStringLiteral("\\A[a-zA-Z0-9_-]+\\z"));

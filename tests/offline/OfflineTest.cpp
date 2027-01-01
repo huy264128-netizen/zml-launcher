@@ -348,6 +348,115 @@ private slots:
     void integrationPacks() { launcher_test::Scenario(*context, *minecraft, metadata, javaHome()).packs(); }
     void integrationSources() { launcher_test::Scenario(*context, *minecraft, metadata, javaHome()).sources(); }
     void integrationSettings() { launcher_test::Scenario(*context, *minecraft, metadata, javaHome()).settings(); }
+    void integrationSettingsDrafts_data() {
+        QTest::addColumn<bool>("initialized");
+        QTest::newRow("configured") << true;
+        QTest::newRow("first-setup") << false;
+    }
+    void integrationSettingsDrafts() {
+        QFETCH(bool, initialized);
+        const QDir oldJava(root->filePath("jdk17")), keptJava(root->filePath("jdk21"));
+        createGraalVM(oldJava, 17);
+        createGraalVM(keptJava, 21);
+        const auto runtimes = JvmScanner::scan({oldJava.path(), keptJava.path()});
+        QCOMPARE(runtimes.size(), 2);
+        auto initial = context->settings;
+        initial.defaultDirectory = minecraft->dotMinecraftDirectory.absolutePath();
+        initial.scanJavaOnStartup = false;
+        initial.preferredJava = oldJava.canonicalPath();
+        if (initialized)
+            QVERIFY(context->saveLauncherSetup(initial, runtimes, *minecraft));
+        else
+            QVERIFY(context->saveJavaSettings(initial, runtimes));
+        QCOMPARE(context->settings.initialized, initialized);
+        {
+            launcher_test::Scenario app(*context, *minecraft, metadata, keptJava.path());
+            QVERIFY(app.open() && app.visit(app.settingsPage));
+            auto *page = app.settingsPage;
+            auto *nav = page->findChild<QListWidget *>("settingsNavigation");
+            auto *language = page->findChild<QComboBox *>("launcherLanguage");
+            auto *apply = app.button(page, "settingsApply");
+            QVERIFY(nav && language);
+            if (!initialized) {
+                auto *options = page->findChild<QToolButton *>("setupOptions");
+                QVERIFY(options && options->isVisible());
+                options->click();
+            }
+            QVERIFY(language->isVisible() && language->isEnabled());
+            language->setCurrentIndex(language->findData("zh_CN"));
+            QCOMPARE(page->pendingPageKeys(), QStringList{"general"});
+            QTest::keyClick(nav, Qt::Key_Down);
+            QCOMPARE(page->currentPageKey(), "java");
+            auto *list = page->findChild<QListWidget *>("javaCandidates");
+            auto *preferred = page->findChild<QComboBox *>("defaultJavaSelector");
+            QVERIFY(list && preferred && list->currentItem());
+            QCOMPARE(list->count(), 2);
+            QCOMPARE(list->currentItem()->data(Qt::UserRole).toString(), oldJava.canonicalPath());
+            auto *remove = app.button(page, "removeRuntime");
+            QVERIFY(remove->isVisible() && remove->isEnabled() && preferred->isEnabled());
+            QTest::mouseClick(remove, Qt::LeftButton);
+            preferred->setCurrentIndex(preferred->findData(keptJava.canonicalPath()));
+            QCOMPARE(page->pendingPageKeys(), (QStringList{"general", "java"}));
+            QCOMPARE(context->jvmList.size(), 2);
+            QVERIFY(apply->isVisible() && apply->isEnabled());
+            QTest::mouseClick(apply, Qt::LeftButton);
+            QCOMPARE(page->pendingPageKeys(), QStringList{"general"});
+            // Java 单独落盘，不提交常规草稿，也不替用户完成首次设置。
+            AppContext afterJava(context->launcherProfileDir);
+            QCOMPARE(afterJava.settings.initialized, initialized);
+            QCOMPARE(afterJava.requireInit, !initialized);
+            QCOMPARE(afterJava.settings.language, "system");
+            QCOMPARE(afterJava.settings.preferredJava, keptJava.canonicalPath());
+            QCOMPARE(afterJava.jvmList.size(), 1);
+            QCOMPARE(afterJava.jvmList.front().path.absolutePath(), keptJava.canonicalPath());
+            QTest::keyClick(nav, Qt::Key_Up);
+            QCOMPARE(page->currentPageKey(), "general");
+            QCOMPARE(language->currentData().toString(), "zh_CN");
+            auto *save = initialized ? apply : app.button(page, "saveLauncherSettings");
+            QVERIFY(save->isVisible() && save->isEnabled());
+            QTest::mouseClick(save, Qt::LeftButton);
+            QVERIFY(page->pendingPageKeys().isEmpty());
+            QVERIFY(app.downloads.attempts.isEmpty());
+            QVERIFY(app.window->close());
+        }
+
+        AppContext restored(context->launcherProfileDir);
+        QVERIFY(restored.settings.initialized && !restored.requireInit);
+        QCOMPARE(restored.settings.language, "zh_CN");
+        QCOMPARE(restored.settings.preferredJava, keptJava.canonicalPath());
+        QCOMPARE(restored.jvmList.size(), 1);
+        QCOMPARE(restored.jvmList.front().path.absolutePath(), keptJava.canonicalPath());
+        QVERIFY(!restored.minecraftDirs.isEmpty());
+        launcher_test::Scenario reopened(restored, restored.minecraftDirs.front(), metadata, keptJava.path());
+        QVERIFY(reopened.open() && reopened.visit(reopened.settingsPage));
+        auto *page = reopened.settingsPage;
+        auto *language = page->findChild<QComboBox *>("launcherLanguage");
+        QVERIFY(language && language->isVisible());
+        QCOMPARE(language->currentData().toString(), "zh_CN");
+        QVERIFY(page->selectPage("java"));
+        auto *list = page->findChild<QListWidget *>("javaCandidates");
+        QVERIFY(list && list->isVisible());
+        QCOMPARE(list->count(), 1);
+        QCOMPARE(list->item(0)->data(Qt::UserRole).toString(), keptJava.canonicalPath());
+
+        // 同一字段在编辑期间由共享服务写入，提交旧草稿时必须提示冲突。
+        QVERIFY(page->selectPage("general"));
+        language->setCurrentIndex(language->findData("system"));
+        auto *apply = reopened.button(page, "settingsApply");
+        QVERIFY(apply->isVisible() && apply->isEnabled());
+        auto latest = restored.settings;
+        latest.language = "en";
+        QVERIFY(restored.saveLauncherSettings(latest));
+        QTest::mouseClick(apply, Qt::LeftButton);
+        auto *status = page->findChild<QLabel *>("generalSettingsStatus");
+        QVERIFY(status && status->isVisible() && status->text().contains("常规设置已在其他位置更改"));
+        QVERIFY(!apply->isEnabled());
+        QCOMPARE(page->pendingPageKeys(), QStringList{"general"});
+        QCOMPARE(language->currentData().toString(), "system");
+        QCOMPARE(restored.settings.language, "en");
+        QCOMPARE(AppContext(restored.launcherProfileDir).settings.language, "en");
+        QVERIFY(reopened.downloads.attempts.isEmpty());
+    }
     void assistantSessions() {
         launcher_test::Scenario scenario(*context, *minecraft, metadata, javaHome());
         launcher_test::chatSessions(scenario);
@@ -837,12 +946,13 @@ private slots:
         MainWindow window(tabs);
         window.show();
         tabs.selectTab(page);
-        auto *button = page->findChild<QPushButton *>("manageInstanceLifecycle");
-        QVERIFY(button && button->isEnabled());
+        auto *sections = page->findChild<QTabWidget *>("managementTabs");
+        auto *tools = page->findChild<QScrollArea *>("manageInstanceLifecycle");
+        QVERIFY(sections && tools && sections->isTabEnabled(sections->indexOf(tools)));
         QSignalSpy changes(page, &InstanceManagementPage::instancesChanged);
-        QTest::mouseClick(button, Qt::LeftButton);
-        QPointer<QDialog> dialog = page->findChild<QDialog *>("instanceLifecycleDialog");
-        QVERIFY(dialog && dialog->isVisible());
+        sections->setCurrentWidget(tools);
+        QPointer<QDialog> dialog = tools->findChild<InstanceLifecycleDialog *>();
+        QVERIFY(dialog && dialog->isVisible() && !dialog->isWindow());
         auto *copy = dialog->findChild<QPushButton *>("lifecycleCopy");
         auto *status = dialog->findChild<QLabel *>("lifecycleStatus");
         QVERIFY(copy && copy->isEnabled() && status);
@@ -872,13 +982,13 @@ private slots:
         QCOMPARE(DotMinecraft::open(game, *context)->selectedInstance, "NewCopy");
         QVERIFY(!game.exists("instances/NewCopy/child.json"));
         QVERIFY(downloads.requests.isEmpty());
-        QVERIFY(button->isEnabled());
+        QVERIFY(sections->isTabEnabled(sections->indexOf(tools)));
 
         // 通过正式入口重开副本，回滚配置后保留外部写入的世界进度和当前实例选择。
         QTRY_VERIFY(dialog.isNull());
-        QTest::mouseClick(button, Qt::LeftButton);
-        dialog = page->findChild<QDialog *>("instanceLifecycleDialog");
-        QVERIFY(dialog && dialog->isVisible());
+        sections->setCurrentWidget(tools);
+        dialog = tools->findChild<InstanceLifecycleDialog *>();
+        QVERIFY(dialog && dialog->isVisible() && !dialog->isWindow());
         auto *saveVersion = dialog->findChild<QPushButton *>("lifecycleCaptureVersion");
         auto *versions = dialog->findChild<QTreeWidget *>("lifecycleVersions");
         auto *rollback = dialog->findChild<QPushButton *>("lifecycleRollbackVersion");
@@ -901,7 +1011,7 @@ private slots:
         QCOMPARE(DotMinecraft::open(game, *context)->selectedInstance, "NewCopy");
         QCOMPARE(page->findChild<QLineEdit *>("managementInstanceName")->text(), "NewCopy");
         QVERIFY(downloads.requests.isEmpty());
-        QVERIFY(button->isEnabled());
+        QVERIFY(sections->isTabEnabled(sections->indexOf(tools)));
     }
 
     void instanceSyncUi() {
@@ -1750,11 +1860,13 @@ private slots:
         QVERIFY(QTest::qWaitForWindowExposed(&window));
         auto *settings = window.findChild<SettingsPage *>();
         auto *progress = home->findChild<QLabel *>("guideProgress");
+        auto *previous = home->findChild<QToolButton *>("guidePrevious");
+        auto *next = home->findChild<QToolButton *>("guideNext");
         auto *action = home->findChild<QPushButton *>("guideAction");
         auto *open = home->findChild<QToolButton *>("showGettingStarted");
         auto *hide = home->findChild<QToolButton *>("hideGettingStarted");
         auto *sections = home->findChild<QTabWidget *>("managementTabs");
-        QVERIFY(settings && progress && action && open && hide && sections);
+        QVERIFY(settings && progress && previous && next && action && open && hide && sections);
         home->openLauncherSettings();
         settings->findChild<QPushButton *>("deferLauncherSettings")->click();
         QVERIFY(context->requireInit && home->isVisible() && open->isVisible() && !progress->isVisible());
@@ -1774,15 +1886,39 @@ private slots:
             return widget->isVisible() &&
                    window.rect().contains(QRect(widget->mapTo(&window, QPoint{}), widget->size()));
         };
+        QTRY_VERIFY(inWindow(previous) && inWindow(next) && inWindow(action) && inWindow(hide));
+        QCOMPARE(previous->accessibleName(), english ? "Previous step" : "上一步");
+        QCOMPARE(next->accessibleName(), english ? "Next step" : "下一步");
+        QTest::mouseClick(previous, Qt::LeftButton);
+        QCOMPARE(progress->text(), "1 / 4");
+        QVERIFY(!previous->isEnabled() && next->isEnabled());
+        QCOMPARE(action->text(), english ? "Set folder" : "设置目录");
+        QTest::keyClick(next, Qt::Key_Space);
+        QCOMPARE(progress->text(), "2 / 4");
+        QCOMPARE(action->text(), english ? "New instance" : "新建实例");
+        next->click();
+        home->refreshLaunchOptions();
+        QCOMPARE(progress->text(), "3 / 4");
+        QCOMPARE(action->text(), english ? "Game accounts" : "游戏账号");
         QTRY_VERIFY(inWindow(action) && inWindow(hide));
+        next->click();
+        QCOMPARE(progress->text(), "4 / 4");
+        QVERIFY(previous->isEnabled() && !next->isEnabled() && !action->isVisible());
+        QCOMPARE(sections->currentIndex(), 0);
+        QVERIFY(!home->findChild<QPushButton *>("launchGame")->isEnabled());
         hide->click();
         QTRY_VERIFY(inWindow(open));
         open->click();
+        QCOMPARE(progress->text(), "2 / 4");
         window.resize(1200, 800);
         action->click();
         auto *name = home->findChild<QLineEdit *>("managementInstanceName");
         QVERIFY(name && name->isVisible() && !action->isVisible());
         name->setText("First");
+        next->click();
+        previous->click();
+        QVERIFY(name->isVisible() && !action->isVisible());
+        QCOMPARE(name->text(), "First");
         sections->setCurrentIndex(0);
         action->click();
         QVERIFY(name->isVisible());
@@ -1797,6 +1933,8 @@ private slots:
         auto *versions = home->findChild<QComboBox *>("versionSelector");
         QVERIFY(versions && versions->isVisible());
         QCOMPARE(versions->currentIndex(), -1);
+        previous->click();
+        QCOMPARE(progress->text(), "1 / 4");
         versions->setCurrentIndex(versions->findData("child"));
         QTRY_COMPARE(progress->text(), "3 / 4");
         QTRY_VERIFY(action->isVisible());
@@ -1807,6 +1945,10 @@ private slots:
         QVERIFY(!home->findChild<QPushButton *>("launchGame")->isEnabled());
         home->findChild<QLineEdit *>("gameDirectory")->setText(root->filePath("unloaded"));
         QCOMPARE(progress->text(), "1 / 4");
+        next->click();
+        QCOMPARE(progress->text(), "2 / 4");
+        QVERIFY(!action->isVisible());
+        previous->click();
         action->click();
         QCOMPARE(settings->currentPageKey(), "general");
         QVERIFY(!settings->findChild<QLabel *>("firstSetupWelcome")->isVisible());
@@ -2037,6 +2179,63 @@ private slots:
         QCOMPARE(java->currentText(), javaHome());
     }
 
+
+    void instancePrimeRun() {
+        QVERIFY(context->saveGameDirectories());
+        HomePage page(*context, pageDownloads);
+        page.resize(1100, 700);
+        page.show();
+        auto *option = page.findChild<QCheckBox *>("usePrimeRun");
+#ifndef Q_OS_LINUX
+        QVERIFY(!option);
+#else
+        auto *save = page.findChild<QPushButton *>("saveLaunchSettings");
+        auto *graal = page.findChild<QCheckBox *>("useGraalVM");
+        auto *tabs = page.findChild<QTabBar *>("homeTabs");
+        auto *versions = page.findChild<QComboBox *>("versionSelector");
+        QVERIFY(option && graal && save && tabs && versions);
+        QCOMPARE(option->parentWidget(), graal->parentWidget());
+        QCOMPARE(tabs->tabText(2), QStringLiteral("启动设置"));
+        tabs->setCurrentIndex(2);
+        QVERIFY(!option->isEnabled());
+        configurePage(page);
+        QTRY_VERIFY(save->isEnabled());
+        QVERIFY(option->isVisible() && !option->isChecked());
+        option->click();
+        save->click();
+        if (const auto path = qEnvironmentVariable("ZML_PRIME_RUN_SCREENSHOT"); !path.isEmpty()) {
+            QCoreApplication::processEvents();
+            QVERIFY(page.grab().save(path));
+        }
+        versions->setCurrentIndex(versions->findData("base"));
+        QVERIFY(!option->isChecked());
+        versions->setCurrentIndex(versions->findData("child"));
+        QVERIFY(option->isChecked());
+        auto instance = chosen();
+        instance.readConfig();
+        QVERIFY(instance.usePrimeRun);
+        const auto inherited = qgetenv("__NV_PRIME_RENDER_OFFLOAD");
+        LaunchDownloads downloads;
+        GameInstaller installer(downloads, nullptr, false);
+        for (const auto *mode : {"process", "jni"}) {
+            minecraft->launchMode = mode;
+            OfflineLaunchController controller(*context);
+            QSignalSpy done(&controller, &OfflineLaunchController::finished);
+            QByteArray output;
+            connect(&controller, &OfflineLaunchController::sendLog, this,
+                    [&](const QByteArray &bytes) { output += bytes; });
+            minecraft->launchInstance(instance, profile, controller, installer);
+            QTRY_COMPARE_WITH_TIMEOUT(done.count(), 1, 10000);
+            QCOMPARE(done.first().first().toInt(), 0);
+            QVERIFY2(output.contains("prime=1,NVIDIA_only,nvidia"), output.constData());
+            QCOMPARE(qgetenv("__NV_PRIME_RENDER_OFFLOAD"), inherited);
+        }
+        option->click();
+        save->click();
+        instance.readConfig();
+        QVERIFY(!instance.usePrimeRun);
+#endif
+    }
 
     void instanceGraalVM() {
         const auto game = minecraft->dotMinecraftDirectory;
@@ -3149,13 +3348,24 @@ private slots:
         const QStringList titles{"首页", "下载中心", "资源下载", "助手", "设置"};
         QCOMPARE(top->count(), titles.size());
         for (int i = 0; i < top->count(); ++i) QCOMPARE(top->tabText(i), titles[i]);
-        const QStringList names{"启动与运行", "基本设置", "模组管理", "资源包", "光影包", "数据包", "地图"};
+        const QStringList names{"启动与运行", "基本设置", "模组管理", "资源包", "光影包", "数据包", "地图",
+                                "复制、备份与存档", "跨版本迁移"};
+        auto *lifecycle = content->findChild<QScrollArea *>("manageInstanceLifecycle");
+        auto *migration = content->findChild<QScrollArea *>("packMigration");
+        QVERIFY(lifecycle && migration);
+        QVERIFY(!sidebar->findChild<QPushButton *>("manageInstanceLifecycle"));
+        QVERIFY(!sidebar->findChild<QPushButton *>("packMigration"));
         QCOMPARE(sections->count(), names.size());
         QCOMPARE(sections->currentIndex(), 0);
         for (int i = 0; i < sections->count(); ++i) {
             QCOMPARE(sections->tabText(i), names[i]);
-            QCOMPARE(sections->isTabEnabled(i), i < 2);
+            QCOMPARE(sections->isTabEnabled(i), i < 2 || sections->widget(i) == lifecycle);
         }
+        sections->setCurrentWidget(lifecycle);
+        auto *imports = lifecycle->findChild<QPushButton *>("lifecycleImport");
+        QVERIFY(imports && imports->isVisible() && imports->isEnabled());
+        QVERIFY(!lifecycle->findChild<QPushButton *>("lifecycleCopy")->isEnabled());
+        sections->setCurrentIndex(0);
         QVERIFY(sidebar->geometry().right() < content->geometry().left());
         QVERIFY(tabs->geometry().top() > stack->geometry().bottom());
         QVERIFY(button->mapTo(sidebar, QPoint()).y() > panel->mapTo(sidebar, panel->rect().bottomLeft()).y());
@@ -3201,7 +3411,13 @@ private slots:
         graal->setChecked(false);
         QVERIFY(!note->text().contains("GraalVM"));
         QVERIFY(javaHint->isHidden());
-        for (int i = 1; i < sections->count(); ++i) {
+        // 版本绑定实例允许复制和备份，不能直接跨版本迁移。
+        QVERIFY(!sections->isTabEnabled(sections->indexOf(migration)));
+        sections->setCurrentWidget(lifecycle);
+        auto *copy = lifecycle->findChild<QPushButton *>("lifecycleCopy");
+        QVERIFY(copy && copy->isVisible() && copy->isEnabled());
+        QVERIFY(lifecycle->findChild<QPushButton *>("lifecycleClose")->isHidden());
+        for (int i = 1; i < sections->indexOf(lifecycle); ++i) {
             QVERIFY(sections->isTabEnabled(i));
             QTest::mouseClick(sections->tabBar(), Qt::LeftButton, {}, sections->tabBar()->tabRect(i).center());
             QCOMPARE(sections->currentIndex(), i);
@@ -3259,7 +3475,8 @@ private slots:
         }
         page.findChild<QPushButton *>("newManagedInstance")->click();
         QCOMPARE(sections->currentIndex(), 1);
-        for (int i = 2; i < sections->count(); ++i) QVERIFY(!sections->isTabEnabled(i));
+        for (int i = 2; i < sections->count(); ++i)
+            QCOMPARE(sections->isTabEnabled(i), sections->widget(i) == lifecycle);
         QVERIFY(page.instancePanel()->addMinecraftDirectory(QDir(root->filePath("empty-minecraft"))));
         QVERIFY(page.selectedInstanceDirectory().isEmpty());
         QVERIFY(instancePath->isHidden());
@@ -3270,7 +3487,8 @@ private slots:
         directories->setCurrentIndex(original);
         QCOMPARE(versions->currentData().toString(), "child");
         QCOMPARE(name->text(), "child");
-        for (int i = 2; i < sections->count(); ++i) QVERIFY(sections->isTabEnabled(i));
+        for (int i = 2; i < sections->count(); ++i)
+            QCOMPARE(sections->isTabEnabled(i), sections->widget(i) != migration);
     }
 
     void serverBookmarks() {
@@ -3715,9 +3933,6 @@ private slots:
         if (!screenshot.isEmpty()) QVERIFY(window.grab().save(screenshot));
         auto *top = window.findChild<TopBar *>();
         QVERIFY(top);
-        QCOMPARE(top->findChildren<QToolButton *>(QString{}, Qt::FindDirectChildrenOnly).size(), 4);
-        auto *themeButton = top->findChild<QToolButton *>("themeButton");
-        QVERIFY(themeButton && themeButton->isHidden());
         const QList<QToolButton *> buttons{top->findChild<QToolButton *>("windowMinimizeButton"),
                                            top->findChild<QToolButton *>("windowMaximizeButton"),
                                            top->findChild<QToolButton *>("windowCloseButton")};

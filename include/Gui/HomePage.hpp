@@ -99,6 +99,7 @@ private:
     void openJavaRuntime(QWidget *parent, int major, JavaRuntimeDialog::Mode mode, const QUuid &runId = {});
     void nextJavaRequest();
     void editJvmArguments();
+    void copyLaunchCommand();
     bool saveLaunchSettings(RunSessionManager::Reservation held = {});
     void updateJavaHint();
     [[nodiscard]] QString effectiveJavaSelection() const;
@@ -122,6 +123,7 @@ private:
     void refreshServersPage(bool reloadBookmarks);
     void joinServer(const QString &address);
     void launchGame(const QString &server = {});
+    void setLaunchStatus(const QString &message);
     void showError(const QString &message, const QString &path = {});
     AppContext &context;
     DownloadManager &downloads;
@@ -173,6 +175,7 @@ private:
     QString serverAccountId;
     LaunchDiagnosticsDialog *diagnosticsPage = nullptr;
     QPushButton *editArguments;
+    QPushButton *exportCommand;
     QPushButton *saveSettings;
     QLabel *settingsStatus;
     QWidget *settings;
@@ -183,6 +186,9 @@ private:
     QComboBox *java;
     QLabel *javaAutoHint;
     QCheckBox *graalVM;
+#ifdef Q_OS_LINUX
+    QCheckBox *primeRun;
+#endif
     QComboBox *backend;
     QLabel *uuid;
     QLabel *workingDirectory;

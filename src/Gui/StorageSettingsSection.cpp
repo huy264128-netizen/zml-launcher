@@ -300,6 +300,9 @@ struct StorageSettingsSection::Private {
     heading->addWidget(refresh);
     heading->addWidget(cancel);
     layout->addLayout(heading);
+    layout->addWidget(label("storageHardLinkHint",
+                            tr("Windows 文件资源管理器可能重复计算通过硬链接共享的文件，导致显示的占用偏大。"
+                               "ZML 统计占用空间时，同一文件只算一次。")));
     byRoot->setObjectName("storageByRoot");
     layout->addWidget(byRoot);
     reuse->hide();
@@ -565,7 +568,7 @@ struct StorageSettingsSection::Private {
     const auto &report = plan->report();
     const auto &usage = report.total;
     const QLocale locale;
-    summary->setText(tr("%1 个游戏目录 · 占用空间 %2 · 文件总大小 %3（同一文件的多个硬链接只计一次）")
+    summary->setText(tr("%1 个游戏目录 · 占用空间 %2 · 文件总大小 %3")
                          .arg(locale.toString(report.byRoot.size()), sizeText(usage.allocatedBytes),
                               sizeText(usage.logicalBytes)));
     reuse->setText(tr("按路径统计共 %1 · %2 个路径对应 %3 个文件 · 硬链接预计节省 %4\n可共享的文件共 %5 个（%6） · 快照间共享的数据共 %7")

@@ -14,6 +14,7 @@ struct AssistantConfig {
   bool stream = true;
   int timeoutSeconds = 60;
   ProviderOptions limits;
+  QString reasoningEffort;
 
   [[nodiscard]] bool requiresKey() const;
   [[nodiscard]] RunOptions options() const;

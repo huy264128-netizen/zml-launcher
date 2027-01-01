@@ -1,3 +1,4 @@
+#include "AppContext/AppCredentials.hpp"
 #include "StorageOAuth_p.hpp"
 
 #include <QDesktopServices>
@@ -27,8 +28,11 @@ void StorageOAuth::start(const StorageAccount &account, bool interactive, Comple
         flow.setRequestedScopeTokens({"files.metadata.read", "files.content.read", "files.content.write",
                                       "account_info.read"});
     } else {
-        flow.setAuthorizationUrl(QUrl("https://login.microsoftonline.com/common/oauth2/v2.0/authorize"));
-        flow.setTokenUrl(QUrl("https://login.microsoftonline.com/common/oauth2/v2.0/token"));
+        const auto tenant = account.clientId == AppCredentials::Microsoft::clientId
+                                ? QStringLiteral("consumers") : QStringLiteral("common");
+        const auto base = QStringLiteral("https://login.microsoftonline.com/%1/oauth2/v2.0/").arg(tenant);
+        flow.setAuthorizationUrl(QUrl(base + "authorize"));
+        flow.setTokenUrl(QUrl(base + "token"));
         flow.setRequestedScopeTokens({"Files.ReadWrite.AppFolder", "offline_access"});
     }
     if (!interactive) {

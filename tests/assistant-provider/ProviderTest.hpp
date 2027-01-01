@@ -5,6 +5,7 @@ class ProviderTest final : public QObject {
   Q_OBJECT
 private slots:
   void protocolProfiles();
+  void reasoningEffort();
   void budget();
   void trimmedLoop();
   void mixedToolAndText();

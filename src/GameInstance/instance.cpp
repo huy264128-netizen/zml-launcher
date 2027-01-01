@@ -16,6 +16,7 @@ void Instance::readConfig() {
   KVConfigManager manager(config);
   manager.bind("selectedJvm", selectedJvm, QString{});
   manager.bind("useGraalVM", useGraalVM, false);
+  manager.bind("usePrimeRun", usePrimeRun, false);
   manager.bind("selectedOfflineAccount", selectedOfflineAccount, QString{});
   manager.bind("selectedOnlineAccount", selectedOnlineAccount, QString{});
   manager.bind("selectedAccountType", selectedAccountType, QString{});
@@ -40,6 +41,7 @@ std::expected<void, QString> Instance::saveConfig(ConfigWriteBatch *batch) {
   KVConfigManager manager(config);
   manager.bind("selectedJvm", selectedJvm);
   manager.bind("useGraalVM", useGraalVM);
+  manager.bind("usePrimeRun", usePrimeRun);
   manager.bind("selectedOfflineAccount", selectedOfflineAccount);
   manager.bind("selectedOnlineAccount", selectedOnlineAccount);
   manager.bind("selectedAccountType", selectedAccountType);

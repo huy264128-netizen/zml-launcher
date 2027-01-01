@@ -2,6 +2,7 @@
 #include "AppContext/AppContext.hpp"
 #include "AppContext/JvmScanner.hpp"
 #include "JavaRuntime/JavaRuntimeInstaller.hpp"
+#include "GameRunner/JniGameRunner.hpp"
 #include "GameRunner/JniProcessGameRunner.hpp"
 #include "GameRunner/JvmGameRunner.hpp"
 #include "GameRunner/NativeImageGameRunner.hpp"
@@ -287,6 +288,8 @@ void OfflineLaunchController::completePreparation(const std::shared_ptr<OfflineP
             emit sendLog(tr("\n[ZML] 正在构建 GraalVM Native Image…\n").toUtf8());
         });
         game = native;
+    } else if (job->backend == Backend::Jni && hostJniHere) {
+        game = new JniGameRunner(context, *job->minecraft, *job->instance, plan, this);
     } else if (job->backend == Backend::Jni) {
         auto *jni = new JniProcessGameRunner(context, *job->minecraft, *job->instance, plan, this);
         connect(jni, &JniProcessGameRunner::metricsUpdated, this, &OfflineLaunchController::metricsUpdated);

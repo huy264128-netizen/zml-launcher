@@ -1,8 +1,7 @@
 #include "Gui/PackExportDialog.hpp"
+#include "Gui/Clipboard.hpp"
 #include "LauncherSpacing_p.hpp"
-#include <QApplication>
 #include <QCheckBox>
-#include <QClipboard>
 #include <QComboBox>
 #include <QFileDialog>
 #include <QFileInfo>
@@ -178,7 +177,7 @@ PackExportDialog::PackExportDialog(QDir directory, QWidget *parent)
   row->addWidget(button(tr("复制待处理清单"), "packExportCopy",
                         [this] {
                           if (plan && !plan->unresolved().isEmpty()) {
-                            QApplication::clipboard()->setText(plan->manualChecklist());
+                            zml::copyTextToClipboard(plan->manualChecklist());
                             status->setText(tr("已复制相对路径和处理说明。请检查后再分享。"));
                           }
                         }),

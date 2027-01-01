@@ -187,7 +187,7 @@ void validateSettings(const QJsonObject &runtime) {
       QStringLiteral(R"((?:password|passwd|secret|token|api[_-]?key|authorization|credentials?)\z)"),
       QRegularExpression::CaseInsensitiveOption);
   for (auto it = runtime.begin(); it != runtime.end(); ++it) {
-    if (it.key() == "useGraalVM") {
+    if (it.key() == "useGraalVM" || it.key() == "usePrimeRun") {
       require(it.value().isBool(), invalid);
       continue;
     }
@@ -217,7 +217,7 @@ void captureSettings(const Location &loc, Tree &tree) {
     tree.runtimeHash = QCryptographicHash::hash(bytes, QCryptographicHash::Sha256);
     require(loc.version || tree.configHash == tree.runtimeHash, QCoreApplication::translate("GameInstance", "读取时实例配置已变化。"));
     const auto config = parseObject(bytes);
-    for (const auto *key : {"selectedJvm", "useGraalVM"})
+    for (const auto *key : {"selectedJvm", "useGraalVM", "usePrimeRun"})
       if (config.contains(key))
         tree.runtime.insert(key, config[key]);
   }

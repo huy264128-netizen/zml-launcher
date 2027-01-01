@@ -76,7 +76,7 @@ QObject::connect(tree, &InstanceTreeWidget::operationFailed, owner, [](const QSt
 拖放不直接修改 Qt 模型。完成数据校验和保存后才重建树，保存失败保留原关系。
 右键选择「移至分组…」也能选择目标。选择框会显示完整层级，例如「所有实例 / 收藏 / 原版」。
 右键实例时新建的是同级分组。「所有实例」不能重命名或移动。
-重命名分组只更新分组关系中的父、子字段。[重命名实例或移入回收站](next-wave/01-instance-operations.md)会更新实际目录及其关联记录。
+重命名分组只更新分组关系中的父、子字段。[重命名或删除实例](next-wave/01-instance-operations.md)会更新实际目录及其关联记录。删除分组内最后一个实例后，空分组会保留。
 
 也可以调用组件的 `createFolder(name, parent)`、`renameFolder(name, newName)`、
 `moveNode(name, parent)`、`removeEmptyFolder(name)`；返回 bool 表示成功与否。每次操作先在候选副本上调用

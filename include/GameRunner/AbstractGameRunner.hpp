@@ -8,6 +8,7 @@
 #include <qobject.h>
 #include <qtmetamacros.h>
 #include <qvariant.h>
+class QProcess;
 class AbstractGameRunner:public QObject{
     Q_OBJECT
     public:
@@ -19,8 +20,10 @@ class AbstractGameRunner:public QObject{
     virtual void launch()=0;
     virtual void terminate()=0;
     virtual ~AbstractGameRunner()=default;
+protected:
+    void configureGameProcess(QProcess &process, const QDir &workingDirectory) const;
 signals:
-// 仅在操作系统确认子进程已启动时发送，构建编译器不算游戏进程。
+// 报告游戏宿主 PID。同进程 JNI 在启动工作线程后报告自身 PID，构建编译器不算游戏进程。
 void processStarted(qint64 pid);
 void sendLog(const QByteArray);
 void streamFinished(int exitCode);

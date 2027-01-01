@@ -68,7 +68,7 @@ function(java_fixture target source)
     target_link_libraries(${target} PRIVATE session_core Qt6::Test)
 endfunction()
 
-add_executable(run_sessions_test RunSessionTest.cpp)
+add_executable(run_sessions_test RunSessionTest.cpp ../../src/Main/JniHostCli.cpp)
 java_fixture(run_sessions_test RunFixture.java)
 add_test(NAME run_sessions COMMAND run_sessions_test)
 set_tests_properties(run_sessions PROPERTIES TIMEOUT 180

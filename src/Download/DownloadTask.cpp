@@ -4,7 +4,6 @@
 #include <QDir>
 #include <QFileInfo>
 #include <QPointer>
-#include <QScopeGuard>
 #include <QUrl>
 #include <algorithm>
 #include <limits>
@@ -94,6 +93,22 @@ DownloadManager::~DownloadManager() {
   }
 }
 
+DownloadManager::SubmissionGuard::SubmissionGuard(const DownloadManager &manager) {
+  const auto &gate = manager.storageGate_;
+  std::scoped_lock lock(gate->mutex);
+  if (gate->alive && gate->lease.expired()) {
+    gate_ = gate;
+    ++gate_->starting;
+  }
+}
+
+DownloadManager::SubmissionGuard::~SubmissionGuard() {
+  if (gate_) {
+    std::scoped_lock lock(gate_->mutex);
+    --gate_->starting;
+  }
+}
+
 bool DownloadManager::storageReserved() const {
   if (!storageGate_)
     return false;
@@ -135,18 +150,9 @@ DownloadTaskPtr DownloadManager::downloadFor(Category category,
                                              QString directory,
                                              QString fileName,
                                              QString displayName) {
-  if (storageGate_) {
-    std::scoped_lock lock(storageGate_->mutex);
-    if (!storageGate_->lease.expired())
-      return {};
-    ++storageGate_->starting;
-  }
-  const auto finishStart = qScopeGuard([gate = storageGate_] {
-    if (!gate)
-      return;
-    std::scoped_lock lock(gate->mutex);
-    --gate->starting;
-  });
+  const SubmissionGuard submission(*this);
+  if (!submission)
+    return {};
   const QPointer<DownloadManager> guard(this);
   auto task =
       download(routeFiles(category, std::move(urls)), std::move(directory), std::move(fileName));
@@ -313,18 +319,9 @@ DownloadTaskPtr DownloadManager::retryTask(const DownloadTaskPtr &task) {
     if (!other->isTerminal() && other->fileName_ == task->fileName_ &&
         QDir(other->directory_) == directory)
       return {};
-  if (storageGate_) {
-    std::scoped_lock lock(storageGate_->mutex);
-    if (!storageGate_->lease.expired())
-      return {};
-    ++storageGate_->starting;
-  }
-  const auto finishStart = qScopeGuard([gate = storageGate_] {
-    if (!gate)
-      return;
-    std::scoped_lock lock(gate->mutex);
-    --gate->starting;
-  });
+  const SubmissionGuard submission(*this);
+  if (!submission)
+    return {};
   const auto previousId = nextId_;
   task->retryAllowed_ = false;
   const QPointer<DownloadManager> guard(this);

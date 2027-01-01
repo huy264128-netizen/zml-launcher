@@ -1,10 +1,10 @@
 # Google Drive 与 OneDrive 接入调研
 
-目标是让官方版用户在「设置 → 云存储」选择服务后直接用浏览器授权，同时保留自建应用入口。建议先发布 OneDrive，再发布 Google Drive。两者都可以沿用桌面端直连，存档和令牌无需经过 ZML 服务器。
+目标是让官方版用户在「设置 → 云存储」选择服务后直接用浏览器授权，同时保留自建应用入口。两者都可以沿用桌面端直连，存档和令牌无需经过 ZML 服务器。
 
 ## 已有能力
 
-[云存储设置](CloudStorage.md)支持在[构建时注入](CI.md) Google 桌面应用凭据，其他服务仍需用户提供应用凭据。[授权实现](../src/CloudStorage/StorageOAuth.cpp)已使用系统浏览器、PKCE S256、随机 state 和动态回环端口。[账号管理器](../src/CloudStorage/StorageManager.cpp)负责刷新与保存，刷新令牌进入系统钥匙串。云盘授权与 Minecraft 游戏登录分开。
+[云存储设置](CloudStorage.md)默认使用 ZML 的微软应用连接个人 OneDrive，并在[构建时注入](CI.md)桌面应用凭据后提供 Google Drive 默认授权。两者均可勾选「使用自定义应用」。[授权实现](../src/CloudStorage/StorageOAuth.cpp)已使用系统浏览器、PKCE S256、随机 state 和动态回环端口。[账号管理器](../src/CloudStorage/StorageManager.cpp)负责刷新与保存，刷新令牌进入系统钥匙串。云盘授权与 Minecraft 游戏登录分开。
 
 [网盘实现](../src/CloudStorage/SyncDrives.cpp)已支持分页、建目录、上传和下载。[实例同步](InstanceSync.md)把文件拆成 4 MiB 内容块，最后发布清单。单块符合 [Google 多部分上传建议的 5 MB 范围](https://developers.google.com/workspace/drive/api/guides/manage-uploads)和 [Graph 单次上传的 250 MB 上限](https://learn.microsoft.com/en-us/graph/api/driveitem-put-content?view=graph-rest-1.0)。首版保留现有格式，网络中断后重新预览并复用已上传且通过校验的块。
 

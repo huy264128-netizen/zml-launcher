@@ -107,6 +107,8 @@ struct Plan {
     void prepareVersions();
     void prepareTree();
     void preparePurge();
+    void relocateRemovals();
+    void removeFiles(bool *started = nullptr) const;
     void executePurge() const;
     void publish();
     void addAffected(const QDir &path);
@@ -128,6 +130,7 @@ public:
     void createDirectory(const QString &path);
     void replace(const QString &path, const QByteArray &bytes);
     void retire(const QString &path);
+    void commit();
     QString finish();
     [[noreturn]] void rollback(const QString &message);
     QString stagePath(const QString &name) const { return stage.filePath(name); }

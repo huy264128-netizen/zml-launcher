@@ -198,12 +198,12 @@ foreach(case integrationInstances integrationStorage integrationDownloads integr
     assistantVersionRepair assistantVersionInstall assistantVersionSafety assistantVersionChat
     assistantVersionBound assistantVersionCustomClient assistantVersionClientRace
     assistantVersionInterrupt assistantVersionDrift assistantVersionAssets assistantVersionLoaders
-    integrationPinnedMigration integrationPacks integrationSources integrationSettings modpackSearch
+    integrationPinnedMigration integrationPacks integrationSources integrationSettings integrationSettingsDrafts modpackSearch
     resourceStorage resourcePage resourceCards modDependencyCards curseModPage quiltInstall cursePackImport modpackImport installedMods modHashIndex microsoftAuthChain autoJavaSelection instanceManagement managementInstallation managedVersions homeLayout runtimeMonitor nestedTabs instanceTreeDragDrop instanceTreeSelection instanceTreeWidget instanceTreeDialogs instanceNodeEdits instanceFolders invalidInstanceFolders launchInstance accountsAndInstances settingsPersistence controllerLifecycle cancelPreparation preparationErrors
     instanceLifecycleUi instanceLifecycleCopyUi instanceSyncUi uiLaunch uiMissingFiles uiInstanceDirectory windowControls jniLaunch serverBookmarks quickPlay launchDiagnostics
     launcherSettings gettingStarted assistantSettings assistantDiagnostics assistantInstances assistantRuntime assistantMods
     assistantSessions assistantWorkflow assistantNavigation assistantTaskResults assistantModrinth assistantResources assistantDownloads
-    editJvmArguments settingsFailures instanceGraalVM nativeImageModes nativeImageDependencies nativeImageNetty nativeImageNeoForge nativeImageErrors
+    editJvmArguments settingsFailures instancePrimeRun instanceGraalVM nativeImageModes nativeImageDependencies nativeImageNetty nativeImageNeoForge nativeImageErrors
     playerServices
     javaRuntimeSettings javaRuntimeConsent javaRuntimeLaunch refreshDuringPreparation cancelOnlineLaunch)
     add_test(NAME offline_${case} COMMAND offline_test ${case})
@@ -215,7 +215,7 @@ set_tests_properties(offline_integrationInstances offline_integrationStorage off
     offline_assistantVersionChat
     offline_integrationRecovery offline_integrationModProtection
     offline_integrationPinnedMigration offline_integrationPacks offline_integrationSources
-    offline_integrationSettings offline_assistantMods offline_assistantSessions
+    offline_integrationSettings offline_integrationSettingsDrafts offline_assistantMods offline_assistantSessions
     offline_assistantWorkflow offline_assistantNavigation offline_assistantTaskResults offline_assistantModrinth offline_assistantResources offline_assistantDownloads
     PROPERTIES TIMEOUT 90 LABELS "integration")
 set_property(TEST offline_nativeImageErrors offline_instanceGraalVM APPEND PROPERTY ENVIRONMENT "GRAALVM_HOME=" "JAVA_HOME=")

@@ -8,6 +8,7 @@ class QLabel;
 class QComboBox;
 class QProgressBar;
 class QPushButton;
+class QScrollArea;
 class QTabWidget;
 class QTreeWidget;
 
@@ -16,10 +17,17 @@ class InstanceLifecycleDialog final : public QDialog {
   Q_OBJECT
 public:
   InstanceLifecycleDialog(QDir root, std::optional<QDir> game, QWidget *parent = nullptr);
+  int heightForWidth(int width) const override;
+  void embedIn(QScrollArea *page);
+  void refreshCurrentTab();
   QString publishedInstance() const { return published; }
   QString completionMessage() const { return completion; }
   void reject() override;
   void showSnapshots();
+
+signals:
+  void busyChanged(bool busy);
+  void contentsChanged();
 
 private:
   using Preview = zml::lifecycle::RestorePreview;

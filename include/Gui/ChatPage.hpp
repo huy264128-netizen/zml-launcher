@@ -13,6 +13,7 @@ class QLabel;
 class QPlainTextEdit;
 class QPushButton;
 class AssistantApprovalMenu;
+class AssistantReasoningPicker;
 class QVBoxLayout;
 
 class ChatPage final : public QWidget {
@@ -90,6 +91,8 @@ private:
   QList<zml::agent::InstanceTarget> targets;
   QList<zml::agent::ToolSpec> tools;
   QComboBox *picker, *approvalPicker;
+  AssistantReasoningPicker *reasoning;
+  QString defaultEffort;
   AssistantApprovalMenu *approvalMenu;
   QPushButton *undoEdit;
   QLabel *scope, *receipt;
@@ -102,6 +105,7 @@ private:
   void configure();
   void updateModel();
   void updateModelLabel();
+  void resetReasoning();
   void send();
   void reset();
   void updateControls();

@@ -16,6 +16,7 @@ public:
     void launch();
     void terminate();
 signals:
+    void workerStarted();
     void metricsReady(const QByteArray &data);
     void snapshotReady(const QByteArray &data);
     void sendLog(QByteArray bytes);

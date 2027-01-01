@@ -54,7 +54,7 @@ void verifyClient(const QDir &game, const QString &name, bool version, Plan *pla
 // 活跃和回收站内的同名项可以独立存在，但同一实例身份不能同时指向两个目录。
 void checkNamespace(Plan &plan) {
     const auto &change = plan.change;
-    const auto live = change.operation == Operation::Rename || change.operation == Operation::Trash;
+    const auto live = change.operation != Operation::Restore && change.operation != Operation::Purge;
     const auto target = folded(change.newName);
     for (const auto *part : {"instances", "versions"}) {
         const QDir dir(plan.root.filePath(part));
@@ -94,6 +94,10 @@ void prepareLive(Plan &plan) {
     verifyClient(plan.game, change.name, change.versionAsInstance, &plan);
     change.sourceIdentity = directoryId(plan.game);
     const auto id = readId(plan.game, &plan);
+    if (change.operation == Operation::Delete) {
+        change.instanceId = id;
+        return;
+    }
     if (change.instanceId.isEmpty()) change.instanceId = id.isEmpty() ? freshId() : id;
     require(id.isEmpty() || id == change.instanceId, QCoreApplication::translate("GameInstance", "实例身份已改变，请重新选择。"));
     if (id.isEmpty()) plan.replace(plan.game.filePath(identityPath), identity(change.instanceId));
@@ -170,12 +174,11 @@ Plan prepare(Change request, Cancel cancel) {
     } else if (occupied(QFileInfo(plan.game.path()))) {
         plan.addAffected(plan.game);
     }
-    if (purge) {
-        plan.preparePurge();
-    } else {
+    if (!purge) {
         plan.prepareHistory();
         plan.prepareTree();
     }
+    if (purge || change.operation == Operation::Delete) plan.preparePurge();
     plan.affected.sort();
     checkpoint(plan.cancel);
     return plan;
@@ -333,6 +336,10 @@ Result<Preview> previewRename(const QDir &game, const QString &name, Cancel canc
     return run([&] { return livePreview(game, Operation::Rename, name, std::move(cancel)); });
 }
 
+Result<Preview> previewDelete(const QDir &game, Cancel cancel) {
+    return run([&] { return livePreview(game, Operation::Delete, {}, std::move(cancel)); });
+}
+
 Result<Preview> previewTrash(const QDir &game, Cancel cancel) {
     return run([&] { return livePreview(game, Operation::Trash, {}, std::move(cancel)); });
 }
@@ -377,8 +384,9 @@ Result<Change> apply(const Preview &preview, Confirmation confirmation, const QS
         require(bool(preview.plan), QCoreApplication::translate("GameInstance", "操作预览已失效。"));
         const auto &old = *preview.plan;
         const bool purge = old.change.operation == Operation::Purge;
-        require(purge ? confirmation == Confirmation::DeletePermanently && typedName == old.change.name
-                      : confirmation == Confirmation::Proceed,
+        const bool permanent = purge || old.change.operation == Operation::Delete;
+        require(confirmation == (permanent ? Confirmation::DeletePermanently : Confirmation::Proceed) &&
+                    (!purge || typedName == old.change.name),
                 QCoreApplication::translate("GameInstance", "操作未确认，或永久删除时输入的名称不匹配。"));
         const Locks locks(old);
         auto plan = prepare(old.change, std::move(cancel));

@@ -615,12 +615,16 @@ inline void modpackSearch(AppContext &context, const QDir &game, const QJsonObje
     QVERIFY(write(base.filePath("[Managed]base.json"), QJsonDocument(metadata).toJson()));
     QVERIFY(write(base.filePath("[Managed]base.jar"), read(game.filePath("versions/base/base.jar"))));
     QVERIFY(write(base.filePath("zml/version.json"), R"({"managed":true,"minecraftVersion":"base"})"));
+    // 归档文件名可以合法，清单中的包名仍可能包含不能用于实例目录的字符。
     const auto pack = archiveFiles({
-        {"modrinth.index.json", R"({"formatVersion":1,"game":"minecraft","name":"Sky Islands","versionId":"1.0","dependencies":{"minecraft":"base"},"files":[]})"},
+        {"modrinth.index.json", R"({"formatVersion":1,"game":"minecraft","name":"ATM : All Tech Mods 3.0.2","versionId":"3.0.2","dependencies":{"minecraft":"base"},"files":[]})"},
         {"overrides/config/sky.txt", "clouds"}});
+    const QString suggested = "ATM - All Tech Mods 3.0.2";
+    QVERIFY(write(game.filePath("zml/instanceNodes.json"), R"([{"parent":"","child":"_NUL.txt"}])"));
     const QString url = "https://cdn.modrinth.com/data/sky/versions/r1/sky.mrpack";
     auto curseProject = MockApi::project(4471);
     auto curseManifest = manifest();
+    curseManifest["name"] = "NUL.txt";
     curseManifest["files"] = QJsonArray{};
     const auto zip = archiveFiles({{"manifest.json", QJsonDocument(curseManifest).toJson()}});
     auto curseFile = MockApi::file("sky.zip", zip, "1.21.1");
@@ -703,7 +707,7 @@ inline void modpackSearch(AppContext &context, const QDir &game, const QJsonObje
     versions->setCurrentRow(0);
     QSignalSpy changed(manager, &InstanceManagementPage::instancesChanged);
     auto *progress = manager->findChild<QLabel *>("instanceManagementStatus");
-    const QDir target(game.filePath("instances/Sky Islands"));
+    const QDir target(game.filePath("instances/" + suggested));
     downloads.responses[url] = QByteArray(pack.size(), 'x');
     install->click();
     QTRY_VERIFY(home->isVisible() && !manager->hasActiveWork());
@@ -719,21 +723,50 @@ inline void modpackSearch(AppContext &context, const QDir &game, const QJsonObje
         if (!dialog) return;
         auto *input = dialog->findChild<QLineEdit *>("importPackInstanceName");
         if (!input) return dialog->reject();
+        const auto close = qScopeGuard([dialog] { if (dialog->isVisible()) dialog->reject(); });
         confirmations << input->text();
-        if (input->text() == "Sky Islands")
-            dialog->accept();
-        else
-            dialog->reject();
+        auto *buttons = dialog->findChild<QDialogButtonBox *>();
+        auto *error = dialog->findChild<QLabel *>("importPackNameError");
+        QVERIFY(buttons && error);
+        QVERIFY(!dialog->findChild<QCheckBox *>());
+        auto *confirm = buttons->button(QDialogButtonBox::Ok);
+        QVERIFY(confirm);
+        if (confirmations.size() == 2) {
+            // CurseForge 建议名称与已有分组冲突，首次显示时就要提示。
+            QCOMPARE(input->text(), "_NUL.txt");
+            QVERIFY(!confirm->isEnabled() && error->isVisible() && error->text().contains("分组"));
+            return;
+        }
+        QCOMPARE(input->text(), suggested);
+        QVERIFY(confirm->isEnabled() && !error->isVisible());
+        for (const auto &invalid : QStringList{"   ", ".", "..", ".hidden", "end.", "CON.txt",
+                                              "a/b", "a\\b", "x:y", "a*?", "a\"<>|", QString(86, u'界'),
+                                              "child", "[Managed]base", "_NUL.txt"}) {
+            input->setText(invalid);
+            QVERIFY2(!confirm->isEnabled() && error->isVisible() && !error->text().isEmpty(), qPrintable(invalid));
+        }
+        QTest::keyClick(input, Qt::Key_Return);
+        QVERIFY(dialog->isVisible());
+        input->setText("新实例");
+        QVERIFY(confirm->isEnabled() && !error->isVisible());
+        QVERIFY(game.mkpath("instances/新实例"));
+        confirm->click();
+        QVERIFY(dialog->isVisible() && !confirm->isEnabled() && error->isVisible());
+        input->setText(suggested);
+        QVERIFY(confirm->isEnabled() && error->text().isEmpty());
+        confirm->click();
     });
     answer.start(10);
     downloads.responses[url] = pack;
     tabs.selectTab(store);
     install->click();
     QTRY_VERIFY(!manager->hasActiveWork());
-    QCOMPARE(confirmations, QStringList{"Sky Islands"});
+    QCOMPARE(confirmations, QStringList{suggested});
     QVERIFY2(changed.size() == 1, qPrintable(progress->text()));
     QCOMPARE(read(target.filePath("config/sky.txt")), "clouds");
-    QVERIFY(target.exists("zml/modpack.json"));
+    const auto saved = QJsonDocument::fromJson(read(target.filePath("zml/modpack.json"))).object();
+    QCOMPARE(saved["name"].toString(), "ATM : All Tech Mods 3.0.2");
+    QCOMPARE(DotMinecraft::open(game, context)->selectedInstance, suggested);
     QVERIFY(!game.exists("versions/child/config/sky.txt"));
     tabs.selectTab(store);
     QCOMPARE(versions->count(), 2);
@@ -759,10 +792,10 @@ inline void modpackSearch(AppContext &context, const QDir &game, const QJsonObje
     downloads.responses[curseFile["downloadUrl"].toString()] = zip;
     install->click();
     QTRY_COMPARE(confirmations.size(), 2);
-    QCOMPARE(confirmations.last(), "Test pack");
+    QCOMPARE(confirmations.last(), "_NUL.txt");
     QTRY_VERIFY(!manager->hasActiveWork());
     QCOMPARE(changed.size(), 1);
-    QVERIFY(!game.exists("instances/Test pack"));
+    QVERIFY(!game.exists("instances/_NUL.txt"));
     tabs.selectTab(store);
     kind->setCurrentIndex(kind->findData(int(ResourceKind::Mod)));
     QVERIFY(picker->isVisible() && !version->isVisible() && !loader->isVisible());

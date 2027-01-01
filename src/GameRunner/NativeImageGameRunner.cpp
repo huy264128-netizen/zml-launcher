@@ -165,7 +165,7 @@ void NativeImageGameRunner::runImage() {
     QStringList args = plan.jvmArguments + plan.gameArguments;
     for (const auto &arg : args)
         if (arg.contains(QChar::Null)) return finish(-1, tr("原生启动参数中含有空字符。"));
-    process.setWorkingDirectory(plan.workingDirectory.absolutePath());
+    configureGameProcess(process, plan.workingDirectory);
     if (!image->embedded) {
         process.start(image->program, args);
         return;

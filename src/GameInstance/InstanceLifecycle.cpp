@@ -66,7 +66,7 @@ QByteArray configBytes(const Tree &source, const Tree &before, const Location &l
       config.insert(it.key(), it.value());
   }
   if (source.localSnapshot())
-    for (const auto *key : {"selectedJvm", "useGraalVM"})
+    for (const auto *key : {"selectedJvm", "useGraalVM", "usePrimeRun"})
       config.insert(key, source.runtime.value(key));
   return QJsonDocument(config).toJson();
 }
@@ -280,6 +280,7 @@ struct PreparedChange {
     if (world.isEmpty()) {
       const bool javaChanged = source.localSnapshot() &&
                                (source.runtime.value("selectedJvm") != before.runtime.value("selectedJvm") ||
+                                source.runtime.value("usePrimeRun") != before.runtime.value("usePrimeRun") ||
                                 source.runtime.value("useGraalVM") != before.runtime.value("useGraalVM"));
       if (source.versions != before.versions || javaChanged)
         (create || (target.version && before.runtimeHash.isEmpty()) ? added : changed).append(configName);

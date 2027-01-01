@@ -259,11 +259,12 @@ InstanceTreeWidget::InstanceTreeWidget(DotMinecraft &minecraft, QWidget *parent)
         if (rename->isEnabled()) menu.addAction(removeEmpty);
         if (renameInstance && renameInstance->isEnabled()) {
             menu.addSeparator();
-            menu.addActions({renameInstance, trashInstance});
+            menu.addActions({renameInstance, deleteInstance});
         }
-        if (openTrash && (currentNode().isEmpty() || renameInstance->isEnabled())) {
+        if (legacyInstances && currentNode().isEmpty() &&
+            !QDir(this->minecraft.dotMinecraftDirectory.filePath("zml/instance-trash")).isEmpty()) {
             menu.addSeparator();
-            menu.addAction(openTrash);
+            menu.addAction(legacyInstances);
         }
         menu.exec(tree->viewport()->mapToGlobal(pos));
     });
@@ -368,8 +369,8 @@ void InstanceTreeWidget::updateActions() {
     if (renameInstance) {
         const bool instance = selected && !folder && !currentNode().isEmpty();
         renameInstance->setEnabled(instance);
-        trashInstance->setEnabled(instance);
-        openTrash->setEnabled(validTree);
+        deleteInstance->setEnabled(instance);
+        legacyInstances->setEnabled(validTree);
     }
 }
 

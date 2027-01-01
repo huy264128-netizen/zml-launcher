@@ -154,6 +154,35 @@ ModelCapabilities Model::capabilities() const {
           .supportsNamedTool = toolMode == ToolMode::Named};
 }
 
+QStringList Model::reasoningEfforts(bool withTools) const {
+  if (deepSeek(*this))
+    return withTools ? QStringList{"none"}
+                     : QStringList{"none", "low", "high", "max"};
+  if (protocol == Protocol::Gemini) {
+    const auto id = name.startsWith("models/") ? name.mid(7) : name;
+    // 早期 Gemini 使用 token 预算，不能传 thinkingLevel。
+    if (id.startsWith("gemini-1") || id.startsWith("gemini-2"))
+      return {};
+    if (id.startsWith("gemini-3-pro"))
+      return {"low", "high"};
+    if (id.startsWith("gemini-3-flash") || id.startsWith("gemini-3.1-flash") ||
+        id.startsWith("gemini-3.5-flash") || id.startsWith("gemini-3.6-flash"))
+      return {"minimal", "low", "medium", "high"};
+    return {"low", "medium", "high"};
+  }
+  if (protocol == Protocol::ChatGpt)
+    return {"low", "medium", "high", "xhigh"};
+  return {"none", "minimal", "low", "medium", "high", "xhigh", "max"};
+}
+
+std::expected<void, QString>
+Model::validateReasoningEffort(const QString &effort) const {
+  if (!effort.isEmpty() && !reasoningEfforts().contains(effort))
+    return std::unexpected(QCoreApplication::translate(
+        "Agent", "此连接方式不支持所选思考强度，请改用默认值。"));
+  return {};
+}
+
 QUrl Model::defaultBaseUrl(Protocol protocol) {
   switch (protocol) {
   case Protocol::Gemini:
@@ -263,7 +292,10 @@ QUrl Model::modelsEndpoint() const {
   return url;
 }
 
-std::expected<Object, QString> Model::encode(const Request &request) const {
+std::expected<Object, QString>
+Model::encode(const Request &request, const QString &reasoningEffort) const {
+  if (auto valid = validateReasoningEffort(reasoningEffort); !valid)
+    return std::unexpected(valid.error());
   const bool gemini = protocol == Protocol::Gemini;
   const bool chatgpt = protocol == Protocol::ChatGpt;
   const bool chat = protocol == Protocol::ChatCompletions;
@@ -420,6 +452,10 @@ std::expected<Object, QString> Model::encode(const Request &request) const {
     return std::unexpected(QCoreApplication::translate("Agent", "工具调用尚未完成"));
   if (gemini) {
     body["contents"] = input;
+    if (!reasoningEffort.isEmpty())
+      body["generationConfig"] =
+          Object{{"thinkingConfig",
+                  Object{{"thinkingLevel", reasoningEffort.toUpper()}}}};
     if (!instructions.isEmpty())
       body["systemInstruction"] = Object{{"parts", instructions}};
   } else if (chat) {
@@ -427,13 +463,21 @@ std::expected<Object, QString> Model::encode(const Request &request) const {
     body["messages"] = input;
     body["stream"] = false; // Agent 在请求 SSE 时覆写。
     // DeepSeek 思考模式不支持指定工具，且要求重放推理。工具会话不发送推理。
-    if (deepSeek(*this) && !request.tools.isEmpty())
+    if (deepSeek(*this) &&
+        (!request.tools.isEmpty() || reasoningEffort == "none")) {
       body["thinking"] = Object{{"type", "disabled"}};
+    } else if (!reasoningEffort.isEmpty()) {
+      if (deepSeek(*this))
+        body["thinking"] = Object{{"type", "enabled"}};
+      body["reasoning_effort"] = reasoningEffort;
+    }
   } else {
     body["model"] = name;
     body["input"] = input;
     body["store"] = false;
     body["include"] = Array{"reasoning.encrypted_content"};
+    if (!reasoningEffort.isEmpty())
+      body["reasoning"] = Object{{"effort", reasoningEffort}};
     if (chatgpt) {
       body["instructions"] =
           chatgptInstructions.isEmpty()

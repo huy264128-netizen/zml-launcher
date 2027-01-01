@@ -40,13 +40,17 @@ struct Model {
 
   bool operator==(const Model &) const = default;
   [[nodiscard]] ModelCapabilities capabilities() const;
+  // 可显式请求的档位。空字符串表示沿用服务默认值，不发送强度参数。
+  [[nodiscard]] QStringList reasoningEfforts(bool withTools = false) const;
+  [[nodiscard]] std::expected<void, QString>
+  validateReasoningEffort(const QString &effort) const;
   [[nodiscard]] std::expected<void, QString> validateService() const;
   [[nodiscard]] std::expected<void, QString> validate() const;
   [[nodiscard]] QUrl normalizedBaseUrl() const;
   [[nodiscard]] QUrl endpoint(bool stream = false) const;
   [[nodiscard]] QUrl modelsEndpoint() const;
   [[nodiscard]] std::expected<QJsonObject, QString>
-  encode(const Request &request) const;
+  encode(const Request &request, const QString &reasoningEffort = {}) const;
   [[nodiscard]] std::expected<Message, QString>
   decode(const QJsonObject &response) const;
 };

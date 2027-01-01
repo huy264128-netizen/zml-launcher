@@ -927,6 +927,46 @@ private slots:
     verifyPrivate(f.page, "gm-secret-key");
   }
 
+  void automaticChatGptRefreshDoesNotBlockClose() {
+    Server server;
+    QVERIFY(server.listen(QHostAddress::LocalHost));
+    auto model = server.model(Protocol::ChatGpt);
+    model.refreshToken = "mock-refresh";
+    server.replies = {R"({"models":[{"slug":"other"},{"slug":"test"}]})"};
+    Fixture f;
+    f.service.ensureLoaded();
+    QVERIFY(f.service.apply({model}));
+    QTRY_VERIFY(!f.service.busy());
+    const auto ui = f.open();
+    auto *models = control<QComboBox>(ui.section, "assistantModelCombo");
+    QTRY_COMPARE(models->count(), 2);
+    QCOMPARE(ui.name->text(), model.name);
+    QVERIFY(f.page.pendingPageKeys().isEmpty());
+
+    // 直接模拟拉取模型时的续期回调，不访问真实登录服务。
+    auto *fetcher = control<ModelFetcher>(ui.section);
+    model.apiKey = "mock-renewed";
+    fetcher->tokenRefreshed(model);
+    QVERIFY(f.page.pendingPageKeys().isEmpty());
+    QVERIFY(!ui.save->isEnabled() && !ui.discard->isEnabled());
+
+    ui.name->clear();
+    fetcher->fetched({"other", model.name});
+    QVERIFY(ui.name->text().isEmpty());
+    ui.name->setText(model.name);
+    QVERIFY(f.page.pendingPageKeys().isEmpty());
+
+    const int timeout = ui.timeout->value();
+    ui.timeout->setValue(timeout + 1);
+    fetcher->tokenRefreshed(model);
+    QCOMPARE(ui.timeout->value(), timeout + 1);
+    QCOMPARE(f.page.pendingPageKeys(), QStringList{"assistant"});
+    ui.timeout->setValue(timeout);
+    QVERIFY(f.page.pendingPageKeys().isEmpty());
+    QCOMPARE(fixture.writes, 1);
+    QVERIFY(f.page.close());
+  }
+
   void chatGptCatalogVisibility() {
     const auto models = ModelFetcher::parseModels(Protocol::ChatGpt, R"({"models":[
       {"slug":"hidden","visibility":"hide","supported_in_api":true},
@@ -1115,6 +1155,16 @@ private slots:
     QCOMPARE(lastResponsesBody["stream"].toBool(), true);
     QCOMPARE(lastResponsesBody["store"].toBool(), false);
     QVERIFY(!lastResponsesBody["instructions"].toString().isEmpty());
+
+    // 主动重新登录即使没有改动其他字段，也需要用户确认保存或放弃。
+    loginBtn->click();
+    QTRY_VERIFY(!ui.section->state().busy && ui.section->state().dirty);
+    control<ModelFetcher>(ui.section)->tokenRefreshed(reloaded.current().model);
+    ui.stream->toggle();
+    ui.stream->toggle();
+    QVERIFY(ui.save->isEnabled() && ui.discard->isEnabled());
+    ui.discard->click();
+    QVERIFY(f.page.pendingPageKeys().isEmpty());
   }
 };
 

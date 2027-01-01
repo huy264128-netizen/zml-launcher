@@ -1,10 +1,9 @@
 #include "Gui/InstanceSyncDialog.hpp"
+#include "Gui/Clipboard.hpp"
 #include "LauncherSpacing_p.hpp"
 #include "CloudStorage/StorageManager.hpp"
 
-#include <QApplication>
 #include <QCheckBox>
-#include <QClipboard>
 #include <QComboBox>
 #include <QDesktopServices>
 #include <QDir>
@@ -227,7 +226,7 @@ InstanceSyncDialog::InstanceSyncDialog(StorageManager &manager, SyncTarget targe
     reloadAccounts();
     if (!prior) status->setText(prior.error());
     connect(copy, &QPushButton::clicked, this, [this] {
-        QApplication::clipboard()->setText(channel->text());
+        zml::copyTextToClipboard(channel->text());
         status->setText(tr("已复制同步编号。"));
     });
     connect(generate, &QPushButton::clicked, this, [this] {

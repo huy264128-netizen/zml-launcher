@@ -480,6 +480,14 @@ Model: %2.</translation>
 <context>
     <name>Agent</name>
     <message>
+        <source>服务拒绝了请求参数 (HTTP %1)。请检查模型设置，或将思考强度改为默认后重试。</source>
+        <translation>The service rejected the request parameters (HTTP %1). Check the model settings or set reasoning effort to Default and try again.</translation>
+    </message>
+    <message>
+        <source>此连接方式不支持所选思考强度，请改用默认值。</source>
+        <translation>This connection doesn’t support the selected reasoning effort. Choose Default.</translation>
+    </message>
+    <message>
         <source>服务拒绝访问 (HTTP %1)，请核对密钥和模型权限。</source>
         <translation>Access denied by the service (HTTP %1). Check the key and model permissions.</translation>
     </message>
@@ -2962,6 +2970,65 @@ Could not restore the original configuration. Check </translation>
     </message>
 </context>
 <context>
+    <name>AssistantReasoningPicker</name>
+    <message>
+        <source>思考强度</source>
+        <translation>Reasoning effort</translation>
+    </message>
+    <message>
+        <source>思考强度 · %1</source>
+        <translation>Reasoning · %1</translation>
+    </message>
+    <message>
+        <source>默认</source>
+        <translation>Default</translation>
+    </message>
+    <message>
+        <source>此模型不支持按档位设置思考强度。</source>
+        <translation>This model doesn’t support reasoning levels.</translation>
+    </message>
+    <message>
+        <source>关闭</source>
+        <translation>Off</translation>
+    </message>
+    <message>
+        <source>DeepSeek 调用实例工具时会关闭思考。切换到普通聊天即可调整。</source>
+        <translation>Reasoning is off when DeepSeek uses instance tools. Switch to “Plain chat” to adjust it.</translation>
+    </message>
+    <message>
+        <source>极低</source>
+        <translation>Minimal</translation>
+    </message>
+    <message>
+        <source>低</source>
+        <translation>Low</translation>
+    </message>
+    <message>
+        <source>中</source>
+        <translation>Medium</translation>
+    </message>
+    <message>
+        <source>高</source>
+        <translation>High</translation>
+    </message>
+    <message>
+        <source>极高</source>
+        <translation>Extra high</translation>
+    </message>
+    <message>
+        <source>最高</source>
+        <translation>Max</translation>
+    </message>
+    <message>
+        <source>从下一条消息起生效，仅用于当前对话。新对话使用模型配置中的思考强度。</source>
+        <translation>Applies from the next message in this conversation. New chats use the model profile’s reasoning effort.</translation>
+    </message>
+    <message>
+        <source>默认由模型决定。较高的强度可能增加等待时间和费用。若模型不支持所选档位，请改用默认值。</source>
+        <translation>Default lets the model decide. Higher effort may take longer and cost more. If the model rejects a level, choose Default.</translation>
+    </message>
+</context>
+<context>
     <name>AssistantSettingsSection</name>
     <message>
         <source>AI 助手</source>
@@ -4635,6 +4702,22 @@ Unsent draft
 <context>
     <name>CloudSettingsSection</name>
     <message>
+        <source>使用自定义应用</source>
+        <translation>Use a custom app</translation>
+    </message>
+    <message>
+        <source>使用 ZML 授权个人 OneDrive。云盘授权与游戏登录相互独立。</source>
+        <translation>Authorize personal OneDrive with ZML. Cloud storage authorization is separate from game sign-in.</translation>
+    </message>
+    <message>
+        <source>ZML Launcher 隐私政策</source>
+        <translation>ZML Launcher Privacy Policy</translation>
+    </message>
+    <message>
+        <source>使用 ZML 授权。仅请求访问本应用创建或你选定的文件。</source>
+        <translation>Authorize with ZML. Access is limited to files created by this app or selected by you.</translation>
+    </message>
+    <message>
         <source>S3 兼容存储</source>
         <translation>S3-compatible storage</translation>
     </message>
@@ -4919,10 +5002,6 @@ Overwrite protection hasn’t been verified. Avoid uploading from multiple devic
     <message>
         <source>HTTPS 地址需包含存储桶名称。更改地址或区域后，请重新填写 Access Key ID 和 Secret Access Key。</source>
         <translation>Include the bucket name in the HTTPS URL. If you change the URL or region, enter the Access Key ID and Secret Access Key again.</translation>
-    </message>
-    <message>
-        <source>两项留空即可使用 ZML 授权，也可填写自己的桌面应用凭据。仅请求访问本应用创建或你选定的文件。</source>
-        <translation>Leave both fields blank to authorize with ZML, or enter your own desktop app credentials. Access is limited to files created by this app or selected by you.</translation>
     </message>
     <message>
         <source>请填写已启用 Drive API 的桌面应用凭据。仅请求访问本应用创建或你选定的文件。</source>
@@ -7122,40 +7201,36 @@ Configuration line changes (− old line number, + new line number)</translation
         <translation>Deletion failed or file was replaced: %1</translation>
     </message>
     <message>
+        <source>待删除路径无效。</source>
+        <translation>The path to delete is invalid.</translation>
+    </message>
+    <message>
         <source>无法保存永久删除状态。</source>
         <translation>Cannot save permanent deletion state.</translation>
+    </message>
+    <message>
+        <source>目录不可写：%1</source>
+        <translation>Cannot write to this folder: %1</translation>
+    </message>
+    <message>
+        <source>待删除目录内有挂载点，禁止永久删除。</source>
+        <translation>Cannot permanently delete a directory containing a mount point.</translation>
+    </message>
+    <message>
+        <source>待删除目录中存在链接或不可用的名称：%1</source>
+        <translation>Deletion stopped because of a link or an invalid name: %1</translation>
     </message>
     <message>
         <source>存在特殊文件或文件大小异常：%1</source>
         <translation>Special files or abnormal file sizes found: %1</translation>
     </message>
     <message>
-        <source>回收站父目录已更换。</source>
-        <translation>Trash parent directory was replaced.</translation>
+        <source>待删除文件只读：%1</source>
+        <translation>Cannot delete this read-only file: %1</translation>
     </message>
     <message>
-        <source>回收站路径无效。</source>
-        <translation>Invalid trash path.</translation>
-    </message>
-    <message>
-        <source>回收站目录不可写：%1</source>
-        <translation>Trash directory is unwritable: %1</translation>
-    </message>
-    <message>
-        <source>回收站内有挂载点，禁止永久删除。</source>
-        <translation>Trash contains mount points. Permanent deletion is prohibited.</translation>
-    </message>
-    <message>
-        <source>回收站中存在链接或不可用的名称：%1</source>
-        <translation>Trash contains links or unusable names: %1</translation>
-    </message>
-    <message>
-        <source>回收站文件只读：%1</source>
-        <translation>Trash file is read-only: %1</translation>
-    </message>
-    <message>
-        <source>无法完整读取回收站，永久删除已停止：%1</source>
-        <translation>Cannot fully read trash. Permanent deletion stopped: %1</translation>
+        <source>无法完整读取目录，永久删除已停止：%1</source>
+        <translation>Permanent deletion stopped because this folder could not be read in full: %1</translation>
     </message>
     <message>
         <source>缺少实例身份记录，不能继续永久删除。</source>
@@ -7250,6 +7325,12 @@ Permanent deletion is incomplete. Check the Instance Recycle Bin and try again. 
     <message>
         <source>无法写入新配置的临时文件，请检查磁盘空间和写入权限：%1</source>
         <translation>Couldn’t save a temporary copy of the new settings. Check free space and write permissions: %1</translation>
+    </message>
+    <message>
+        <source>
+实例已移除，部分文件未能删除，请检查：%1</source>
+        <translation>
+The instance was removed, but some files could not be deleted. Check this folder: %1</translation>
     </message>
     <message>
         <source>操作已完成，但仍有临时文件未清理，请检查：%1</source>
@@ -8280,6 +8361,17 @@ Some files couldn’t be restored or cleaned up. Keep the original files and the
     </message>
 </context>
 <context>
+    <name>GettingStartedStep</name>
+    <message>
+        <source>上一步</source>
+        <translation>Previous step</translation>
+    </message>
+    <message>
+        <source>下一步</source>
+        <translation>Next step</translation>
+    </message>
+</context>
+<context>
     <name>HeapHistory</name>
     <message>
         <source>最近 60 秒的堆内存使用量</source>
@@ -8313,6 +8405,14 @@ Some files couldn’t be restored or cleaned up. Keep the original files and the
 <context>
     <name>HomePage</name>
     <message>
+        <source>适用于配有 NVIDIA 独立显卡的双显卡电脑。下次启动此实例时，游戏将请求使用独显渲染，可能增加耗电量。需要支持 PRIME 的 NVIDIA 驱动。</source>
+        <translation>On dual-GPU systems, the game will request the dedicated NVIDIA GPU the next time you launch this instance. This may increase power consumption. Requires an NVIDIA driver with PRIME support.</translation>
+    </message>
+    <message>
+        <source>使用 prime-run 启动游戏</source>
+        <translation>Launch the game with prime-run</translation>
+    </message>
+    <message>
         <source>入门引导</source>
         <translation>Getting started</translation>
     </message>
@@ -8339,6 +8439,10 @@ Some files couldn’t be restored or cleaned up. Keep the original files and the
     <message>
         <source>设置目录</source>
         <translation>Set folder</translation>
+    </message>
+    <message>
+        <source>加载游戏目录后，可以新建实例、导入整合包或选择已有实例。</source>
+        <translation>After loading a game folder, create an instance, import a modpack or choose an existing instance.</translation>
     </message>
     <message>
         <source>创建游戏实例</source>
@@ -8403,6 +8507,10 @@ Some files couldn’t be restored or cleaned up. Keep the original files and the
     <message>
         <source>选择账号</source>
         <translation>Choose account</translation>
+    </message>
+    <message>
+        <source>选择游戏实例和微软账号后，点击左下角「启动游戏」。Java 默认按游戏版本自动匹配。</source>
+        <translation>Choose an instance and a Microsoft account, then click Launch game at the bottom left. ZML matches Java to your game version by default.</translation>
     </message>
     <message>
         <source>查看运行状态</source>
@@ -8483,6 +8591,38 @@ Some files couldn’t be restored or cleaned up. Keep the original files and the
     <message>
         <source>运行方式（整个目录）</source>
         <translation>Launch mode (whole folder)</translation>
+    </message>
+    <message>
+        <source>导出启动命令</source>
+        <translation>Export launch command</translation>
+    </message>
+    <message>
+        <source>复制当前实例的完整启动命令。</source>
+        <translation>Copy the full command to launch this instance.</translation>
+    </message>
+    <message>
+        <source>CLI</source>
+        <translation>CLI</translation>
+    </message>
+    <message>
+        <source>--launch 在当前进程中启动一次游戏，使用已保存的账号和 Java 设置。</source>
+        <translation>--launch runs the game once in the current process using the saved account and Java settings.</translation>
+    </message>
+    <message>
+        <source>请确认实例仍然存在，并保存启动设置以登记游戏目录。</source>
+        <translation>Check that the instance still exists and save launch settings to register the game folder.</translation>
+    </message>
+    <message>
+        <source>实例名称或路径无法用于此命令，剪贴板未更改。</source>
+        <translation>This command cannot use the instance name or path. The clipboard is unchanged.</translation>
+    </message>
+    <message>
+        <source>已复制启动命令，可粘贴到 PowerShell 中运行。</source>
+        <translation>Launch command copied. Paste it into PowerShell to run it.</translation>
+    </message>
+    <message>
+        <source>已复制启动命令，可粘贴到终端中运行。</source>
+        <translation>Launch command copied. Paste it into your terminal to run it.</translation>
     </message>
     <message>
         <source>保存启动设置</source>
@@ -11097,6 +11237,14 @@ Total size of source files: %3</translation>
         <translation>Import modpack</translation>
     </message>
     <message>
+        <source>复制、备份与存档</source>
+        <translation>Copy, backups and saves</translation>
+    </message>
+    <message>
+        <source>跨版本迁移</source>
+        <translation>Version migration</translation>
+    </message>
+    <message>
         <source>导入 Modrinth 或 CurseForge 整合包</source>
         <translation>Import Modrinth or CurseForge Modpack</translation>
     </message>
@@ -11209,14 +11357,6 @@ Total size of source files: %3</translation>
         <translation>New game directory</translation>
     </message>
     <message>
-        <source>复制、备份与存档…</source>
-        <translation>Copy, backups and saves…</translation>
-    </message>
-    <message>
-        <source>跨版本迁移…</source>
-        <translation>Migrate to another version…</translation>
-    </message>
-    <message>
         <source>游戏目录的完整路径</source>
         <translation>Full path to the game directory</translation>
     </message>
@@ -11311,6 +11451,26 @@ The game will run mods and scripts from the pack. Only import modpacks you trust
         <translation>Import canceled.</translation>
     </message>
     <message>
+        <source>请输入新实例名称。</source>
+        <translation>Enter a new instance name.</translation>
+    </message>
+    <message>
+        <source>名称过长，请缩短至 255 个 UTF-8 字节以内。</source>
+        <translation>Shorten the name to 255 UTF-8 bytes or fewer.</translation>
+    </message>
+    <message>
+        <source>实例名称不能以点开头或结尾。</source>
+        <translation>Instance names cannot start or end with a period.</translation>
+    </message>
+    <message>
+        <source>名称不能包含 \ / : * ? &quot; &lt; &gt; | 或控制字符。</source>
+        <translation>Names cannot contain \ / : * ? &quot; &lt; &gt; | or control characters.</translation>
+    </message>
+    <message>
+        <source>这是系统保留名称，请换个名称。</source>
+        <translation>This name is reserved by the system. Choose another name.</translation>
+    </message>
+    <message>
         <source>其他安装任务正在进行，请稍后重试。</source>
         <translation>Another installation is in progress. Try again later.</translation>
     </message>
@@ -11333,10 +11493,6 @@ The game will run mods and scripts from the pack. Only import modpacks you trust
     <message>
         <source>请填写有效名称并选择 Minecraft 版本。</source>
         <translation>Enter a valid name and select a Minecraft version.</translation>
-    </message>
-    <message>
-        <source>实例名称无效或已被使用。</source>
-        <translation>The instance name is invalid or already in use.</translation>
     </message>
     <message>
         <source>名称已被实例、版本或分组使用，请换个名称。</source>
@@ -12064,8 +12220,8 @@ Each world is updated as a whole, and mods are updated as a set. Previous local 
 <context>
     <name>InstanceTreeWidget</name>
     <message>
-        <source>双击或按回车选择实例。右键管理分组、重命名实例或移入回收站。右键「所有实例」可打开回收站。</source>
-        <translation>Double-click or press Enter to select an instance. Right-click to manage groups, rename or move an instance to the trash. Right-click All instances to open the trash.</translation>
+        <source>双击或按回车选择实例。右键管理分组、重命名或永久删除实例。</source>
+        <translation>Double-click or press Enter to select an instance. Right-click to manage groups, rename an instance, or delete it permanently.</translation>
     </message>
     <message>
         <source>实例路径已更改或无法访问，请重新加载游戏目录。</source>
@@ -12076,12 +12232,12 @@ Each world is updated as a whole, and mods are updated as a set. Previous local 
         <translation>Rename instance…</translation>
     </message>
     <message>
-        <source>移入回收站…</source>
-        <translation>Move to Trash…</translation>
+        <source>删除实例…</source>
+        <translation>Delete instance…</translation>
     </message>
     <message>
-        <source>实例回收站…</source>
-        <translation>Instance Trash…</translation>
+        <source>管理旧版已删除实例…</source>
+        <translation>Manage instances deleted in earlier versions…</translation>
     </message>
     <message>
         <source>新建分组…</source>
@@ -15866,6 +16022,10 @@ The old version is backed up at %2</translation>
         <translation>Cancel</translation>
     </message>
     <message>
+        <source>重新检查</source>
+        <translation>Check Again</translation>
+    </message>
+    <message>
         <source>预览恢复…</source>
         <translation>Preview Restore…</translation>
     </message>
@@ -16843,6 +17003,10 @@ Mods and scripts may run at launch. Copied worlds may be incompatible. Only use 
         <translation>You can undo this migration only before closing this window.</translation>
     </message>
     <message>
+        <source>点击「完成」或切换实例、游戏目录前，可以撤销本次迁移。</source>
+        <translation>You can undo this migration before you click Done, switch instances or change game folders.</translation>
+    </message>
+    <message>
         <source>将「%1」移出实例列表，文件会保存在游戏目录的 zml/pack-migrations 下。原实例、快照和共享文件不受影响。</source>
         <translation>Remove %1 from the list and keep its files in zml/pack-migrations under the game directory. The original instance, snapshots, and shared files won’t change.</translation>
     </message>
@@ -17256,10 +17420,6 @@ Mods and scripts may run at launch. Copied worlds may be incompatible. Only use 
         <translation>Rename Instance</translation>
     </message>
     <message>
-        <source>移入回收站</source>
-        <translation>Move to Recycle Bin</translation>
-    </message>
-    <message>
         <source>恢复实例</source>
         <translation>Restore Instance</translation>
     </message>
@@ -17292,6 +17452,14 @@ Mods and scripts may run at launch. Copied worlds may be incompatible. Only use 
         <translation>Linked entries to update: %1</translation>
     </message>
     <message>
+        <source>永久删除实例「%1」？</source>
+        <translation>Permanently delete the instance “%1”?</translation>
+    </message>
+    <message>
+        <source>实例目录、存档、模组、设置和本地快照都将删除，无法恢复。</source>
+        <translation>The instance folder, worlds, mods, settings, and local snapshots will be deleted. This can’t be undone.</translation>
+    </message>
+    <message>
         <source>将「%1」恢复到</source>
         <translation>Restore “%1” to</translation>
     </message>
@@ -17318,14 +17486,6 @@ Mods and scripts may run at launch. Copied worlds may be incompatible. Only use 
     <message>
         <source>删除后无法恢复。共享文件和游戏版本会保留。</source>
         <translation>This can’t be undone. Shared files and game versions will be kept.</translation>
-    </message>
-    <message>
-        <source>将「%1」移入此游戏目录的实例回收站</source>
-        <translation>Move “%1” to this game directory&apos;s instance recycle bin</translation>
-    </message>
-    <message>
-        <source>存档、模组和设置都会保留。右键「所有实例」可打开回收站，恢复或永久删除实例。</source>
-        <translation>Worlds, mods and settings will be kept. Right-click All instances to open the trash and restore or permanently delete the instance.</translation>
     </message>
     <message>
         <source>操作后没有选中的实例。</source>
@@ -19973,8 +20133,12 @@ Enter a name and address, then select Add to favorites. To join once, just enter
 Files: %3 · Space used: %4 B · File size: %5 B</translation>
     </message>
     <message>
-        <source>%1 个游戏目录 · 占用空间 %2 · 文件总大小 %3（同一文件的多个硬链接只计一次）</source>
-        <translation>Game directories: %1 · Space used: %2 · Total file size: %3 (hard links to the same file count once)</translation>
+        <source>%1 个游戏目录 · 占用空间 %2 · 文件总大小 %3</source>
+        <translation>Game directories: %1 · Space used: %2 · Total file size: %3</translation>
+    </message>
+    <message>
+        <source>Windows 文件资源管理器可能重复计算通过硬链接共享的文件，导致显示的占用偏大。ZML 统计占用空间时，同一文件只算一次。</source>
+        <translation>Windows File Explorer may overestimate disk usage by counting each hard link separately. ZML counts each file only once.</translation>
     </message>
     <message>
         <source>按路径统计共 %1 · %2 个路径对应 %3 个文件 · 硬链接预计节省 %4

@@ -10,11 +10,15 @@ bool AssistantConfig::requiresKey() const {
 }
 
 RunOptions AssistantConfig::options() const {
-  return limits.options(stream, timeoutSeconds);
+  auto run = limits.options(stream, timeoutSeconds);
+  run.reasoningEffort = reasoningEffort;
+  return run;
 }
 
 std::expected<void, QString> AssistantConfig::validate() const {
   if (auto result = model.validate(); !result)
+    return result;
+  if (auto result = model.validateReasoningEffort(reasoningEffort); !result)
     return result;
   if (model.apiKey.isEmpty() && requiresKey())
     return std::unexpected(model.protocol == Protocol::ChatGpt
@@ -31,6 +35,7 @@ struct AssistantSettings::Record : ProviderOptions {
   bool stream = true;
   int timeoutSeconds = 60;
   int toolMode = int(ToolMode::Named);
+  QString reasoningEffort;
 
   static void configureConfig(ArrayConfigManager<Record> &config) {
     config.setKeychainNamespace("ZMinecraftLauncher", "assistant");
@@ -45,6 +50,7 @@ struct AssistantSettings::Record : ProviderOptions {
     config.bind("outputReserve", &Record::reserve);
     config.bind("maxToolRounds", &Record::maxToolRounds);
     config.bind("toolMode", &Record::toolMode);
+    config.bind("reasoningEffort", &Record::reasoningEffort);
     config.bind("keyRef", &Record::keyRef);
     config.bindKeychain("apiKey", &Record::apiKey, [](const Record &item) {
       if (item.keyRef == "none" || QUuid(item.keyRef).isNull())
@@ -81,11 +87,13 @@ struct AssistantSettings::Record : ProviderOptions {
     } else {
       model.apiKey = apiKey.toUtf8();
     }
-    if (!model.validate() || timeoutSeconds < 1 ||
+    if (!model.validate() || !model.validateReasoningEffort(reasoningEffort) ||
+        timeoutSeconds < 1 ||
         timeoutSeconds > AssistantConfig::maxTimeoutSeconds)
       return {};
     model.baseUrl = model.normalizedBaseUrl();
-    return AssistantConfig{std::move(model), stream, timeoutSeconds, *this};
+    return AssistantConfig{std::move(model), stream, timeoutSeconds, *this,
+                           reasoningEffort};
   }
 };
 
@@ -260,6 +268,7 @@ bool AssistantSettings::save(AssistantConfig candidate, bool onlyThisSession,
   item.timeoutSeconds = candidate.timeoutSeconds;
   static_cast<ProviderOptions &>(item) = candidate.limits;
   item.toolMode = int(model.toolMode);
+  item.reasoningEffort = candidate.reasoningEffort;
   staging = stored;
   if (asNew || staging.isEmpty())
     staging.prepend(std::move(item));

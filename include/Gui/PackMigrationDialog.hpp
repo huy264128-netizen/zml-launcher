@@ -14,6 +14,7 @@ class QLineEdit;
 class QPlainTextEdit;
 class QProgressBar;
 class QPushButton;
+class QScrollArea;
 class QTabWidget;
 
 class PackMigrationDialog final : public QDialog {
@@ -22,6 +23,8 @@ public:
   PackMigrationDialog(DownloadManager &downloads, const DotMinecraft &root,
                       const Instance &instance, QWidget *parent = nullptr);
   ~PackMigrationDialog() override;
+  int heightForWidth(int width) const override;
+  void embedIn(QScrollArea *page);
   void setResolvedPack(PackMigration::ResolvedPack pack);
   // 完成或已撤销时返回 Accepted。已撤销时 publishedInstance
   // 为空，仍需重扫版本。
@@ -32,8 +35,11 @@ public:
 
 signals:
   void taskAdded(DownloadTaskPtr task);
+  void busyChanged(bool busy);
+  void instancesChanged();
 
 private:
+  void setBusy(bool value);
   void updateActions();
   void invalidate();
   void buildPreview();

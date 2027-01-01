@@ -1,4 +1,5 @@
 #include "Gui/InstanceManagementPage.hpp"
+#include "File/ResourceZip.hpp"
 #include "LauncherSpacing_p.hpp"
 #include "../Download/InstanceTaskObserver_p.hpp"
 #include "GameInstance/LoaderDisplayName.hpp"
@@ -12,6 +13,7 @@
 #include "Gui/InstalledModsWidget.hpp"
 #include "Gui/InstanceResourcesWidget.hpp"
 #include "Gui/ModUpdatesDialog.hpp"
+#include <QTabBar>
 #include <QTabWidget>
 #include <QCheckBox>
 #include <QComboBox>
@@ -35,6 +37,7 @@
 #include <QLineEdit>
 #include <QPointer>
 #include <QPushButton>
+#include <QRegularExpression>
 #include <QSet>
 #include <QShowEvent>
 #include <QSignalBlocker>
@@ -69,6 +72,18 @@ bool safeName(const QString &name) {
     return !name.trimmed().isEmpty() && name != "." && name != ".." &&
         !name.contains('/') && !name.contains('\\') && !name.contains(':') && !name.contains(QChar::Null);
 }
+
+// 只调整实例目录的建议名称，保留原始清单中的包名供更新时匹配。
+const QRegularExpression invalidImportCharacters(
+    QStringLiteral(R"rx([\x00-\x1f\x7f\x{202a}-\x{202e}\x{2066}-\x{2069}\x{fffd}<>:"/\\|?*]+|\A\.+|\.+\z)rx"));
+
+QString suggestedImportName(QString name) {
+    name = name.trimmed().replace(invalidImportCharacters, "-");
+    // 过滤非法字符后，仍可能遇到 CON、NUL.txt 等保留设备名。
+    if (name.toUtf8().size() <= 255 && !ResourceZip::validName(name))
+        name.prepend('_');
+    return name;
+}
 }
 
 InstanceManagementPage::InstanceManagementPage(AppContext &context, GameInstaller &installer, QWidget *parent)
@@ -82,14 +97,14 @@ InstanceManagementPage::InstanceManagementPage(AppContext &context, GameInstalle
     left->setObjectName("homeSidebar");
     sidebarLayout = new QVBoxLayout(left);
     sidebarLayout->setContentsMargins(0, 0, 0, 0);
-    sidebarLayout->setSpacing(10);
+    sidebarLayout->setSpacing(16);
     // 300 是下限，翻译或字体需要更多空间时仍尊重各按钮的最小宽度。
     sidebarLayout->addStrut(300);
     navigation = new QWidget(left);
     sidebarLayout->addWidget(navigation, 1);
     auto *leftLayout = new QVBoxLayout(navigation);
     leftLayout->setContentsMargins(0, 0, 0, 0);
-    leftLayout->setSpacing(10);
+    leftLayout->setSpacing(8);
     auto *title = new QLabel(tr("游戏实例"), navigation);
     sidebarHeading = new QHBoxLayout;
     sidebarHeading->addWidget(title, 1);
@@ -97,6 +112,7 @@ InstanceManagementPage::InstanceManagementPage(AppContext &context, GameInstalle
     directoryControls = new QWidget(navigation);
     auto *directoryLayout = new QVBoxLayout(directoryControls);
     directoryLayout->setContentsMargins(0, 0, 0, 0);
+    directoryLayout->setSpacing(6);
     auto *row = new QHBoxLayout;
     row->setContentsMargins(0, 0, 0, 0);
     row->setSpacing(4);
@@ -137,24 +153,20 @@ InstanceManagementPage::InstanceManagementPage(AppContext &context, GameInstalle
     leftLayout->addWidget(directoryControls);
     treeHost = new QWidget(navigation);
     treeHost->setObjectName("homeInstancePanel");
+    // 小窗口仍给实例树留出可操作的高度，额外空间都分给树。
+    treeHost->setMinimumHeight(6 * fontMetrics().lineSpacing());
     treeLayout = new QVBoxLayout(treeHost);
     treeLayout->setContentsMargins(0, 0, 0, 0);
     leftLayout->addWidget(treeHost, 1);
     newButton = new QPushButton(tr("新建实例"), navigation);
     newButton->setObjectName("newManagedInstance");
     auto *actions = new QHBoxLayout;
-    actions->addWidget(newButton);
+    actions->setSpacing(10);
+    actions->addWidget(newButton, 1);
     importButton = new QPushButton(tr("导入整合包"), navigation);
     importButton->setObjectName("importModpack");
-    actions->addWidget(importButton);
+    actions->addWidget(importButton, 1);
     leftLayout->addLayout(actions);
-    lifecycleButton = new QPushButton(tr("复制、备份与存档…"), navigation);
-    lifecycleButton->setObjectName("manageInstanceLifecycle");
-    leftLayout->addWidget(lifecycleButton);
-    migrationButton = new QPushButton(tr("跨版本迁移…"), navigation);
-    migrationButton->setToolTip(tr("预览迁移到新版整合包后的文件变化。确认后创建新实例，原实例会保留。"));
-    migrationButton->setObjectName("packMigration");
-    leftLayout->addWidget(migrationButton);
     automationStatus = new QLabel(navigation);
     automationStatus->setObjectName("instanceAutomationStatus");
     automationStatus->setTextFormat(Qt::PlainText);
@@ -162,8 +174,6 @@ InstanceManagementPage::InstanceManagementPage(AppContext &context, GameInstalle
     automationStatus->setTextInteractionFlags(Qt::TextSelectableByMouse);
     automationStatus->hide();
     leftLayout->addWidget(automationStatus);
-    connect(migrationButton, &QPushButton::clicked, this, &InstanceManagementPage::openPackMigration);
-    connect(lifecycleButton, &QPushButton::clicked, this, &InstanceManagementPage::openLifecycle);
     connect(importButton, &QPushButton::clicked, this, [this] {
         const auto path = QFileDialog::getOpenFileName(this, tr("导入 Modrinth 或 CurseForge 整合包"), {},
                                                        tr("Modrinth / CurseForge (*.mrpack *.zip *.json)"));
@@ -185,6 +195,7 @@ InstanceManagementPage::InstanceManagementPage(AppContext &context, GameInstalle
 
     tabs = new QTabWidget(right);
     tabs->setObjectName("managementTabs");
+    tabs->tabBar()->setObjectName("managementTabBar");
     settings = new QWidget(tabs);
     mods = new InstalledModsWidget(tabs);
     mods->setChangeGuards(policies->changeGuards());
@@ -198,7 +209,22 @@ InstanceManagementPage::InstanceManagementPage(AppContext &context, GameInstalle
         connect(page, &InstanceResourcesWidget::downloadRequested,
                 this, &InstanceManagementPage::downloadResourcesRequested);
     }
+    // 按当前目录和实例延迟创建工具。表单在自己的标签内滚动，避免撑大整个首页。
+    const auto addTool = [this](const QString &name, const QString &title) {
+        auto *page = new QScrollArea(tabs);
+        page->setObjectName(name);
+        page->setFrameShape(QFrame::NoFrame);
+        page->setWidgetResizable(true);
+        tabs->addTab(page, title);
+        return page;
+    };
+    lifecyclePage = addTool("manageInstanceLifecycle", tr("复制、备份与存档"));
+    migrationPage = addTool("packMigration", tr("跨版本迁移"));
+    tabs->setTabToolTip(tabs->indexOf(migrationPage),
+                        tr("预览迁移到新版整合包后的文件变化。确认后创建新实例，原实例会保留。"));
     tabs->setUsesScrollButtons(true);
+    connect(tabs, &QTabWidget::currentChanged, this, &InstanceManagementPage::showCurrentTool);
+    connect(this, &InstanceManagementPage::selectedInstanceChanged, this, &InstanceManagementPage::showCurrentTool);
     rightLayout->addWidget(tabs, 1);
     connect(mods, &InstalledModsWidget::downloadRequested, this, &InstanceManagementPage::downloadModsRequested);
     connect(mods, &InstalledModsWidget::updatesRequested, this,
@@ -234,7 +260,7 @@ InstanceManagementPage::InstanceManagementPage(AppContext &context, GameInstalle
             if (busy || !minecraft || creating) return;
             for (const auto &item : std::as_const(minecraft->instances)) {
                 if (item.directory.absolutePath() == game && item.name() == instanceName->text()) {
-                    openPackMigration();
+                    tabs->setCurrentWidget(migrationPage);
                     return;
                 }
             }
@@ -270,6 +296,11 @@ InstanceManagementPage::InstanceManagementPage(AppContext &context, GameInstalle
 }
 
 InstanceManagementPage::~InstanceManagementPage() { delete tree; }
+int InstanceManagementPage::heightForWidth(int width) const {
+    // 首页滚动区按此值决定是否滚动。允许树和右侧视图收缩，同时为换行提示留足高度。
+    return layout()->totalMinimumHeightForWidth(width);
+}
+
 void InstanceManagementPage::setupSettings() {
     auto *settingsLayout = new QVBoxLayout(settings);
     settingsLayout->addWidget(heading);
@@ -459,7 +490,8 @@ void InstanceManagementPage::loadDirectory() {
     refreshVersions();
     syncWatchers();
     if (minecraft && !minecraft->selectedInstance.isEmpty()) editInstance(minecraft->selectedInstance);
-    else if (tabs->currentWidget() == runtimePage) resetNewInstance();
+    else if (tabs->currentWidget() == runtimePage || (minecraft && tabs->currentWidget() == lifecyclePage))
+        resetNewInstance();
     else newInstance();
     emit directoryLoaded();
 }
@@ -523,6 +555,7 @@ void InstanceManagementPage::newInstance() {
     resetNewInstance();
 }
 void InstanceManagementPage::resetNewInstance() {
+    clearToolPages();
     creating = true;
     settingsScroll->verticalScrollBar()->setValue(0);
     mods->clearInstance();
@@ -544,6 +577,7 @@ void InstanceManagementPage::editInstance(const QString &name) {
     if (busy || !minecraft) return;
     for (const auto &instance : std::as_const(minecraft->instances)) {
         if (instance.name() != name) continue;
+        clearToolPages();
         creating = false; editingSpec = instance.requiredVersion;
         settingsScroll->verticalScrollBar()->setValue(0);
         const auto identity = directoryIdentity(QFileInfo(instance.directory.path()).filesystemFilePath());
@@ -641,14 +675,13 @@ VersionSpec InstanceManagementPage::selectedSpec() const {
     for (size_t i = 0; i < fields.size(); ++i) spec.*fields[i] = loaders[i]->currentData().toString();
     return spec;
 }
-void InstanceManagementPage::setBusy(bool value) {
+void InstanceManagementPage::setBusy(bool value, QWidget *activeTool) {
     const bool changed = busy != value;
     busy = value;
     const bool editable = creating || !asVersion->isChecked();
     directoryControls->setEnabled(!busy);
     treeHost->setEnabled(!busy);
     newButton->setEnabled(!busy && minecraft.has_value());
-    lifecycleButton->setEnabled(!busy && minecraft.has_value());
     importButton->setEnabled(!busy && minecraft.has_value());
     form->setEnabled(!busy && minecraft.has_value());
     minecraftVersion->setEnabled(editable);
@@ -658,7 +691,9 @@ void InstanceManagementPage::setBusy(bool value) {
     const bool selected = !busy && !creating && minecraft.has_value();
     syncButton->setEnabled(selected);
     automationButton->setEnabled(selected);
-    migrationButton->setEnabled(selected && !asVersion->isChecked());
+    // 任务中保留操作页，方便查看进度或取消迁移。
+    tabs->setTabEnabled(tabs->indexOf(lifecyclePage), activeTool == lifecyclePage || (!busy && minecraft));
+    tabs->setTabEnabled(tabs->indexOf(migrationPage), activeTool == migrationPage || (selected && !asVersion->isChecked()));
     tabs->setTabEnabled(tabs->indexOf(mods), selected);
     for (auto *page : resourcePages) tabs->setTabEnabled(tabs->indexOf(page), selected);
     if (!busy) refreshLoaders(false);
@@ -721,50 +756,82 @@ void InstanceManagementPage::prefillVersion(const QDir &game, const VersionSpec 
         return;
     }
 }
-void InstanceManagementPage::openLifecycle() {
+void InstanceManagementPage::clearToolPages() {
+    // 禁用标签可能同步切换到另一页。先移除旧实例的预览和恢复记录，避免刷新到旧目标。
+    for (auto *page : {lifecyclePage, migrationPage})
+        if (auto *old = page->takeWidget()) old->deleteLater();
+}
+
+void InstanceManagementPage::showCurrentTool() {
     if (busy || !minecraft) return;
-    std::optional<QDir> game;
-    if (!creating) {
-        for (const auto &item : std::as_const(minecraft->instances))
-            if (item.name() == instanceName->text()) game = item.directory;
+    if (tabs->currentWidget() == lifecyclePage) {
+        if (auto *panel = qobject_cast<InstanceLifecycleDialog *>(lifecyclePage->widget()))
+            panel->refreshCurrentTab();
+        else
+            setupLifecyclePage();
     }
-    auto *dialog = new InstanceLifecycleDialog(minecraft->dotMinecraftDirectory, game, this);
-    dialog->setAttribute(Qt::WA_DeleteOnClose);
-    setBusy(true);
-        connect(dialog, &QDialog::finished, this, [this, dialog, game](int result) {
-            setBusy(false);
-            if (game) refreshResources(game->absolutePath());
-            if (result != QDialog::Accepted || dialog->publishedInstance().isEmpty() || !minecraft) {
-                emit storageContextChanged();
-                return;
-            }
-            const auto name = dialog->publishedInstance();
-            auto updated = DotMinecraft::open(minecraft->dotMinecraftDirectory, context);
-            if (!updated) {
-                fail(tr("文件已保存，无法重新打开游戏目录。"));
-                emit storageContextChanged();
-                return;
-            }
-            const auto selected = updated->selectInstance(name);
-            const auto saved = context.rememberGameDirectory(*updated);
-            delete tree; tree = nullptr;
-            minecraft = std::move(updated);
-            rebuildTree();
-            tabs->setCurrentWidget(settings);
-            editInstance(name);
-            if (!selected) fail(tr("文件已保存，无法选中实例：%1").arg(selected.error()));
-            else if (!saved) fail(tr("文件已保存，无法更新目录列表：%1").arg(saved.error()));
-            else status->setText(dialog->completionMessage());
-            emit instancesChanged(minecraft->dotMinecraftDirectory.absolutePath());
+    if (tabs->currentWidget() == migrationPage && !migrationPage->widget() && !creating)
+        setupMigrationPage();
+}
+
+void InstanceManagementPage::setupLifecyclePage() {
+    const auto path = selectedInstanceDirectory();
+    const auto game = path.isEmpty() ? std::nullopt : std::optional<QDir>(path);
+    auto *panel = new InstanceLifecycleDialog(minecraft->dotMinecraftDirectory, game, lifecyclePage);
+    panel->embedIn(lifecyclePage);
+    connect(panel, &InstanceLifecycleDialog::busyChanged, this, [this](bool value) {
+        setBusy(value, value ? lifecyclePage : nullptr);
+    });
+    connect(panel, &InstanceLifecycleDialog::contentsChanged, this, [this, path] {
+        if (!path.isEmpty()) refreshResources(path);
+        emit storageContextChanged();
+    });
+    connect(panel, &QDialog::accepted, this, [this, panel] {
+        const auto name = panel->publishedInstance();
+        const auto message = panel->completionMessage();
+        tabs->setCurrentWidget(settings);
+        auto updated = DotMinecraft::open(minecraft->dotMinecraftDirectory, context);
+        if (!updated) {
+            lifecyclePage->takeWidget()->deleteLater();
+            fail(tr("文件已保存，无法重新打开游戏目录。"));
             emit storageContextChanged();
-        });
-    dialog->open();
+            return;
+        }
+        const auto selected = updated->selectInstance(name);
+        const auto saved = context.rememberGameDirectory(*updated);
+        delete tree; tree = nullptr;
+        minecraft = std::move(updated);
+        rebuildTree();
+        editInstance(name);
+        if (!selected) fail(tr("文件已保存，无法选中实例：%1").arg(selected.error()));
+        else if (!saved) fail(tr("文件已保存，无法更新目录列表：%1").arg(saved.error()));
+        else status->setText(message);
+        emit instancesChanged(minecraft->dotMinecraftDirectory.absolutePath());
+        emit storageContextChanged();
+    });
 }
 bool InstanceManagementPage::availableName(const QString &name) const {
-    return safeName(name) && !minecraft->instanceFolderNames().contains(name) &&
-        std::none_of(minecraft->instances.cbegin(), minecraft->instances.cend(), [&](const Instance &i) { return i.name() == name; }) &&
-        !QFileInfo::exists(minecraft->dotMinecraftDirectory.filePath("instances/" + name)) &&
-        !QFileInfo::exists(minecraft->dotMinecraftDirectory.filePath("versions/" + name));
+    if (!safeName(name)) return false;
+    for (const auto &node : std::as_const(minecraft->instanceNodes))
+        if (node.parent == name || node.child == name) return false;
+    for (const auto &instance : std::as_const(minecraft->instances))
+        if (instance.name() == name) return false;
+    for (const auto *folder : {"instances/", "versions/"}) {
+        const QFileInfo entry(minecraft->dotMinecraftDirectory.filePath(folder + name));
+        if (entry.exists() || entry.isSymLink() || entry.isJunction()) return false;
+    }
+    return true;
+}
+
+QString InstanceManagementPage::importNameError(const QString &name) const {
+    if (name.isEmpty()) return tr("请输入新实例名称。");
+    if (name.toUtf8().size() > 255) return tr("名称过长，请缩短至 255 个 UTF-8 字节以内。");
+    if (name.startsWith('.') || name.endsWith('.')) return tr("实例名称不能以点开头或结尾。");
+    if (!name.isValidUtf16() || name.contains(invalidImportCharacters))
+        return tr("名称不能包含 \\ / : * ? \" < > | 或控制字符。");
+    if (!ResourceZip::validName(name)) return tr("这是系统保留名称，请换个名称。");
+    if (!availableName(name)) return tr("名称已被实例、版本或分组使用，请换个名称。");
+    return {};
 }
 
 void InstanceManagementPage::importOnlineModpack(const QString &sourceId, const ModFile &file) {
@@ -816,29 +883,55 @@ void InstanceManagementPage::readModpack(const QString &path, const QString &req
             layout->addWidget(directory);
             if (job->isCurseForge() && path.endsWith(".json", Qt::CaseInsensitive))
                 layout->addWidget(new QLabel(tr("只导入清单中列出的文件。要同时导入随包提供的配置等文件，请选择完整的 ZIP 包。"), &dialog));
-            auto *optional = new QCheckBox(tr("同时安装 %1 个可选文件").arg(job->optionalCount()), &dialog);
-            if (job->optionalCount()) layout->addWidget(optional);
-            else if (!job->isCurseForge())
+            QCheckBox *optional = nullptr;
+            if (const auto count = job->optionalCount()) {
+                optional = new QCheckBox(tr("同时安装 %1 个可选文件").arg(count), &dialog);
+                layout->addWidget(optional);
+            } else if (!job->isCurseForge()) {
                 layout->addWidget(new QLabel(tr("包含客户端可选文件，跳过服务端专用文件。"), &dialog));
-            layout->addWidget(new QLabel(tr("新实例名称"), &dialog));
-            auto *input = new QLineEdit(job->pack->name, &dialog);
+            }
+            auto *label = new QLabel(tr("新实例名称"), &dialog);
+            layout->addWidget(label);
+            auto *input = new QLineEdit(suggestedImportName(job->pack->name), &dialog);
             input->setObjectName("importPackInstanceName");
+            label->setBuddy(input);
             layout->addWidget(input);
+            auto *error = new QLabel(&dialog);
+            error->setObjectName("importPackNameError");
+            error->setTextFormat(Qt::PlainText);
+            error->setWordWrap(true);
+            layout->addWidget(error);
             auto *buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dialog);
-            buttons->button(QDialogButtonBox::Ok)->setText(tr("导入整合包"));
+            auto *confirm = buttons->button(QDialogButtonBox::Ok);
+            confirm->setText(tr("导入整合包"));
+            confirm->setProperty("primary", true);
             buttons->button(QDialogButtonBox::Cancel)->setText(tr("取消"));
             layout->addWidget(buttons);
-            connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
+            const auto validate = [this, input, error, confirm] {
+                const auto message = importNameError(input->text().trimmed());
+                error->setText(message);
+                error->setVisible(!message.isEmpty());
+                input->setAccessibleDescription(message);
+                confirm->setEnabled(message.isEmpty());
+                return message.isEmpty();
+            };
+            connect(input, &QLineEdit::textChanged, &dialog, validate);
+            connect(buttons, &QDialogButtonBox::accepted, &dialog, [&dialog, validate] {
+                // 编辑期间磁盘上可能新建了同名目录，保留弹窗和已解包的文件以便改名。
+                if (validate()) dialog.accept();
+            });
             connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+            validate();
+            input->setFocus();
             if (dialog.exec() != QDialog::Accepted) {
                 setBusy(false); status->setText(tr("已取消导入。")); return;
             }
             name = input->text().trimmed();
-            includeOptional = optional->isChecked();
+            includeOptional = optional && optional->isChecked();
             if (job->needsApi(includeOptional) && !CurseForgeSource::available())
                 configureCurseForge(this);
         }
-        if (!availableName(name)) { setBusy(false); fail(tr("实例名称无效或已被使用。")); return; }
+        if (const auto error = importNameError(name); !error.isEmpty()) { setBusy(false); fail(error); return; }
         if (installer.isInstalling()) { setBusy(false); fail(tr("其他安装任务正在进行，请稍后重试。")); return; }
         if (!job->isCurseForge()) { downloadPack(job, name); return; }
         status->setText(tr("正在检查 CurseForge 文件和下载权限…"));

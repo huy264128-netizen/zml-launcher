@@ -308,7 +308,7 @@ QString launcherStyle(const QPalette &palette, const ThemeColors *colors = nullp
     QLabel#skinHint, QLabel#defaultAccountScope, QLabel#approvalHint {
       color: @secondary@;
     }
-    QLabel#instanceTreeError, QLabel#downloadTaskError,
+    QLabel#instanceTreeError, QLabel#importPackNameError, QLabel#downloadTaskError,
     QLabel#assistantLoadError {
       color: @dangerText@; font-weight: 600;
     }
@@ -337,6 +337,7 @@ QString launcherStyle(const QPalette &palette, const ThemeColors *colors = nullp
     QTabBar::tab:selected:focus { border-color: @accent@; }
     QTabBar::tab:disabled { color: @disabledInk@; background: transparent; }
     QTabBar#launcherTabs::tab { font-weight: 600; }
+    QTabBar#managementTabBar::tab { padding: 8px 6px; }
     QTabBar#homeTabs::tab { padding: 7px 14px; margin-top: 4px; margin-right: 3px; }
     QTabBar#mirrorServices::tab { padding: 8px; margin-right: 1px; }
     QTabBar::scroller { width: 44px; }

@@ -78,7 +78,7 @@ void JvmGameRunner::launch() {
     }
     process.setProgram(executable.absoluteFilePath());
     process.setArguments(arguments);
-    process.setWorkingDirectory(plan.workingDirectory.absolutePath());
+    configureGameProcess(process, plan.workingDirectory);
     process.start();
 }
 

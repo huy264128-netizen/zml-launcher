@@ -25,6 +25,8 @@ public:
     ~OfflineLaunchController() override;
     void start(const DotMinecraft &minecraft, const Instance &instance,
                const Profile &profile, Backend backend = Backend::Process);
+    // 仅供一次性 CLI 宿主在启动前选择。GUI 需要独立 JVM 以支持多次启动。
+    void useCurrentProcessForJni() { hostJniHere = true; }
     void stop();
     // 仅处理准备期间过期的会话。调用方刷新原账号且持久化成功后才可继续。
     void resumeAfterRefresh(const Profile &profile);
@@ -70,6 +72,7 @@ private:
     Phase currentPhase = Phase::Idle;
     qint64 processStartMs = 0;
     bool nativeStarted = false;
+    bool hostJniHere = false;
     InstanceModLock::Ptr modLock;
     std::shared_ptr<QLockFile> sharedFiles;
     std::function<bool()> verifyDirectories;

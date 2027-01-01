@@ -1,7 +1,6 @@
 #include "Gui/ServerDialog.hpp"
+#include "Gui/Clipboard.hpp"
 #include "LauncherSpacing_p.hpp"
-#include <QApplication>
-#include <QClipboard>
 #include <QFormLayout>
 #include <QHideEvent>
 #include <QLabel>
@@ -113,7 +112,7 @@ ServerDialog::ServerDialog(const QDir &config, QWidget *parent)
     connect(copy, &QPushButton::clicked, this, [this] {
         const auto value = ServerBookmark::normalizeAddress(address->text());
         if (!value) { message->setText(value.error()); return; }
-        QApplication::clipboard()->setText(*value);
+        zml::copyTextToClipboard(*value);
         message->setText(tr("地址已复制。"));
     });
     connect(join, &QPushButton::clicked, this, [this] {

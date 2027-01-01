@@ -33,9 +33,10 @@ QLabel *plain(const QString &text = {}) {
 QString caption(Operation mode) {
     switch (mode) {
     case Operation::Rename: return QObject::tr("重命名实例");
-    case Operation::Trash: return QObject::tr("移入回收站");
     case Operation::Restore: return QObject::tr("恢复实例");
+    case Operation::Delete:
     case Operation::Purge: return QObject::tr("永久删除");
+    case Operation::Trash: break;
     }
     return {};
 }
@@ -59,10 +60,12 @@ QString summary(const Change &item) {
             lines << QObject::tr("同时更新 %1 个关联入口").arg(item.references.size())
                      + "\n" + item.references.join(", ");
         break;
-    case Operation::Trash:
-        lines << QObject::tr("将「%1」移入此游戏目录的实例回收站").arg(item.name)
-              << path << QObject::tr("存档、模组和设置都会保留。右键「所有实例」可打开回收站，恢复或永久删除实例。");
-        break;
+    case Operation::Delete:
+        lines << QObject::tr("永久删除实例「%1」？").arg(item.name)
+              << QObject::tr("实例目录、存档、模组、设置和本地快照都将删除，无法恢复。")
+              << path;
+        return lines.join("\n\n");
+    case Operation::Trash: return {};
     case Operation::Restore:
         lines << QObject::tr("将「%1」恢复到").arg(item.name) << next
               << (item.parent.isEmpty() ? QObject::tr("放回「所有实例」顶层") : QObject::tr("放回分组「%1」").arg(item.parent));
@@ -94,8 +97,10 @@ public:
         setObjectName("instanceOperationsDialog");
         setAttribute(Qt::WA_DeleteOnClose);
         setWindowTitle(bin() ? tr("实例回收站") : caption(mode));
-        resize(bin() ? 790 : 560, bin() ? 470 : 360);
+        if (mode == Operation::Delete) resize(460, 190);
+        else resize(bin() ? 790 : 560, bin() ? 470 : 360);
         auto *layout = new QVBoxLayout(this);
+        if (mode == Operation::Delete) layout->setContentsMargins(20, 16, 20, 16);
         layout->setSpacing(12);
         details = plain();
         details->setObjectName("instanceOperationSummary");
@@ -156,8 +161,10 @@ public:
         });
         buttons->addStretch();
         cancel = button(tr("取消"), "cancelInstanceOperation", &OperationsDialog::reject);
-        review = button(bin() ? tr("预览恢复…") : tr("预览…"), "previewInstanceOperation", [this] { prepare(this->mode); });
+        review = button(mode == Operation::Delete ? tr("重新检查") : bin() ? tr("预览恢复…") : tr("预览…"),
+                        "previewInstanceOperation", [this] { prepare(this->mode); });
         confirm = button({}, "confirmInstanceOperation", &OperationsDialog::commit);
+        if (mode == Operation::Delete) confirm->setProperty("danger", true);
         connect(name, &QLineEdit::textChanged, this, [this] { updateControls(); });
         connect(typed, &QLineEdit::textChanged, this, [this] { updateControls(); });
         connect(list, &QTreeWidget::currentItemChanged, this, [this] {
@@ -178,7 +185,7 @@ public:
     void start() {
         open();
         if (bin()) loadTrash();
-        else if (mode == Operation::Trash) prepare(mode);
+        else if (mode == Operation::Delete) prepare(mode);
         else {
             name->setFocus();
             name->selectAll();
@@ -215,27 +222,28 @@ private:
 
     void updateControls() {
         const bool viewing = preview.has_value();
-        const bool deleting = viewing && preview->change().operation == Operation::Purge;
+        const bool direct = mode == Operation::Delete;
+        const bool needsName = viewing && preview->change().operation == Operation::Purge;
         const auto *item = current();
         const bool usable = !bin() || (item && item->error.isEmpty());
         list->setVisible(bin() && !viewing);
         list->setEnabled(!busy);
-        const bool editing = !viewing && mode != Operation::Trash && (!bin() || (usable && !item->purging));
+        const bool editing = !viewing && !direct && (!bin() || (usable && !item->purging));
         name->setVisible(editing);
         name->setEnabled(!busy);
         prompt->setVisible(editing);
-        purgePrompt->setVisible(deleting);
-        typed->setVisible(deleting);
+        purgePrompt->setVisible(needsName);
+        typed->setVisible(needsName);
         typed->setEnabled(!busy);
         purge->setVisible(bin() && !viewing);
         purge->setEnabled(usable && !busy);
-        review->setVisible(!viewing);
-        review->setEnabled(!busy && usable && (mode == Operation::Trash ||
+        review->setVisible(!viewing && (!direct || !busy));
+        review->setEnabled(!busy && usable && (direct ||
                            (editing && !name->text().trimmed().isEmpty())));
-        back->setVisible(viewing && mode != Operation::Trash);
+        back->setVisible(viewing && !direct);
         back->setEnabled(!busy);
         confirm->setVisible(viewing);
-        confirm->setEnabled(!busy && viewing && (!deleting || typed->text() == preview->change().name));
+        confirm->setEnabled(!busy && viewing && (!needsName || typed->text() == preview->change().name));
         cancel->setEnabled(!permanent && (!busy || !stopped->load()));
         cancel->setText(!busy && bin() && !viewing ? tr("关闭") : tr("取消"));
         progress->setVisible(busy);
@@ -251,13 +259,20 @@ private:
         // 标签不能折断很长的连续文件名，此时复用可换行、可复制的预览框。
         const auto margins = layout()->contentsMargins();
         const auto available = width() - margins.left() - margins.right();
+        const bool showSummary = !viewing || direct;
         const auto maxHeight = 16 * details->fontMetrics().height();
-        const bool longPath = !viewing && !bin() &&
+        const bool longPath = showSummary && !bin() &&
             (details->minimumSizeHint().width() > available || details->heightForWidth(available) > maxHeight);
         if (longPath && reviewText->toPlainText() != details->text())
             reviewText->setPlainText(details->text());
-        details->setVisible(!viewing && !longPath);
-        reviewText->setVisible(viewing || longPath);
+        details->setVisible(showSummary && !longPath);
+        reviewText->setVisible(!showSummary || longPath);
+        if (direct && viewing && !busy) {
+            const auto textHeight = longPath ? maxHeight : details->heightForWidth(available);
+            const auto needed = textHeight + margins.top() + margins.bottom() +
+                                layout()->spacing() + confirm->sizeHint().height();
+            if (needed > height()) resize(width(), needed);
+        }
     }
 
     template <typename Job, typename Done>
@@ -328,7 +343,7 @@ private:
         background(tr("正在检查实例、分组和相关版本文件…"),
                    [action, game = game, root = root, id, value = name->text()](Cancel stop) {
             if (action == Operation::Rename) return previewRename(game, value, stop);
-            if (action == Operation::Trash) return previewTrash(game, stop);
+            if (action == Operation::Delete) return previewDelete(game, stop);
             if (action == Operation::Purge) return previewPurge(root, id, stop);
             return previewRestore(root, id, value, stop);
         }, [this](Result<Preview> result) {
@@ -340,7 +355,8 @@ private:
                           current()->deleted != result->change().deleted || current()->name != result->change().name))
                 return failure(tr("回收站条目已更换，请重新打开。"));
             preview = std::move(*result);
-            reviewText->setPlainText(summary(preview->change()));
+            if (mode == Operation::Delete) details->setText(summary(preview->change()));
+            else reviewText->setPlainText(summary(preview->change()));
             if (preview->change().operation == Operation::Purge) {
                 const auto prompt = tr("请输入原名「%1」确认永久删除。");
                 const auto &original = preview->change().name;
@@ -359,7 +375,7 @@ private:
 
     void commit() {
         if (busy || !preview || !confirm->isEnabled()) return;
-        const bool deleting = preview->change().operation == Operation::Purge;
+        const bool deleting = mode == Operation::Delete || preview->change().operation == Operation::Purge;
         if (!bin()) {
             const auto allowed = moving(game.absolutePath());
             if (!allowed) return failure(allowed.error());
@@ -372,7 +388,7 @@ private:
             if (!result) {
                 if (!bin()) aborted(game.absolutePath());
                 if (stopped->load() && result.error() == tr("已取消操作。")) return reject();
-                if (deleting) {
+                if (bin() && deleting) {
                     const auto id = preview->change().trashId;
                     preview.reset();
                     typed->clear();
@@ -404,7 +420,7 @@ private:
 
 void InstanceTreeWidget::enableInstanceOperations(MoveGuard guard) {
     if (renameInstance) return;
-    tree->setAccessibleDescription(tr("双击或按回车选择实例。右键管理分组、重命名实例或移入回收站。右键「所有实例」可打开回收站。"));
+    tree->setAccessibleDescription(tr("双击或按回车选择实例。右键管理分组、重命名或永久删除实例。"));
     const auto action = [this, guard](const QString &text, const QString &id, Operation operation) {
         auto *item = new QAction(text, this);
         item->setObjectName(id);
@@ -455,7 +471,7 @@ void InstanceTreeWidget::enableInstanceOperations(MoveGuard guard) {
         return item;
     };
     renameInstance = action(tr("重命名实例…"), "renameInstanceAction", Operation::Rename);
-    trashInstance = action(tr("移入回收站…"), "trashInstanceAction", Operation::Trash);
-    openTrash = action(tr("实例回收站…"), "instanceTrashAction", Operation::Restore);
+    deleteInstance = action(tr("删除实例…"), "deleteInstanceAction", Operation::Delete);
+    legacyInstances = action(tr("管理旧版已删除实例…"), "legacyInstancesAction", Operation::Restore);
     updateActions();
 }

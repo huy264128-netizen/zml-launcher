@@ -7,6 +7,7 @@
 #include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QtTest>
+#include <future>
 
 using State = DownloadTask::State;
 using Action = DownloadTask::Action;
@@ -124,6 +125,30 @@ private slots:
     QCOMPARE(active->state(), State::Removed);
     QVERIFY(manager.reserveStorageIfIdle());
     QVERIFY(noScratch(dir));
+  }
+
+  void storageDuringRegistration() {
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    AriaManager manager;
+    const auto reserve = manager.storageReserver();
+    const QStringList urls{"http://127.0.0.1:1/example"};
+    // 同步观察者可在 submit 返回前取消。此时任务已终止，生产方仍在登记栈内。
+    int observed = 0;
+    connect(&manager, &DownloadManager::taskAdded, &manager, [&](const DownloadTaskPtr &task) {
+      ++observed;
+      QVERIFY(manager.cancelTask(task));
+      QCOMPARE(task->state(), State::Removed);
+      QVERIFY(!std::async(std::launch::async, reserve).get());
+    });
+    for (bool managed : {false, true}) {
+      const auto task = managed ? manager.downloadFor(Category::Game, urls, dir.path(), "game")
+                                : manager.download(urls, dir.path(), "plain");
+      QVERIFY(task && task->state() == State::Removed);
+      QVERIFY(std::async(std::launch::async, reserve).get());
+    }
+    QCOMPARE(observed, 2);
+    QVERIFY(!manager.isReady() && noScratch(dir));
   }
 
   void validationAndEarlyControls() {

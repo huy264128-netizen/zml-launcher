@@ -7,6 +7,7 @@
 
 class AppContext;
 class AssistantProviderFields;
+class AssistantReasoningPicker;
 class QCheckBox;
 class QComboBox;
 class QFormLayout;
@@ -52,6 +53,7 @@ private:
     int timeout = 60;
     bool stream = true, temporary = false, saved = false, missingKey = false;
     zml::agent::ProviderOptions limits;
+    QString reasoningEffort;
     QUuid profile;
     bool operator==(const Baseline &) const = default;
   };
@@ -90,13 +92,17 @@ private:
   zml::agent::ModelFetcher *modelFetcher = nullptr;
   QTimer *fetchDebounce = nullptr;
   QByteArray lastFetchSignature;
-  std::optional<zml::agent::ChatGptTokens> draftChatGpt;
+  struct {
+    std::optional<zml::agent::ChatGptTokens> tokens;
+    bool explicitLogin = false;
+  } draftChatGpt;
 
   QFormLayout *form = nullptr;
   QComboBox *protocol = nullptr, *modelBox = nullptr;
   QComboBox *profiles = nullptr, *presets = nullptr;
   QPushButton *saveAs = nullptr, *removeProfile = nullptr;
   AssistantProviderFields *advanced = nullptr;
+  AssistantReasoningPicker *reasoning = nullptr;
   QUuid switchTo;
   QLineEdit *url = nullptr, *name = nullptr, *key = nullptr;
   QWidget *apiKeyRow = nullptr, *chatgptRow = nullptr;

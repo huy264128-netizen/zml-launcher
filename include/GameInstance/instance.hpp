@@ -18,6 +18,7 @@ class Instance{
     std::reference_wrapper<AppContext> appContext;
     QString selectedJvm; // 手动指定的 Java 路径，空字符串表示自动匹配。
     bool useGraalVM = false; // 为当前实例启用 Native Image。
+    bool usePrimeRun = false; // 仅 Linux 游戏宿主使用。
     QString quickPlayMultiplayer; // 仅本次启动快照使用，不写入实例配置。
     void readConfig();
     void writeConfig();

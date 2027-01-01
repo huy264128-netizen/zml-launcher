@@ -22,6 +22,7 @@
 #include <QPlainTextEdit>
 #include <QProgressBar>
 #include <QPushButton>
+#include <QScrollArea>
 #include <QSortFilterProxyModel>
 #include <QTabWidget>
 #include <QTableView>
@@ -358,8 +359,10 @@ PackMigrationDialog::PackMigrationDialog(DownloadManager &downloads,
           &PackMigrationDialog::apply);
   connect(undoButton, &QPushButton::clicked, this,
           &PackMigrationDialog::revert);
-  connect(closeButton, &QPushButton::clicked, this,
-          &PackMigrationDialog::reject);
+  connect(closeButton, &QPushButton::clicked, this, [this] {
+    if (!busy && changed) accept();
+    else reject();
+  });
   invalidate();
 }
 
@@ -368,6 +371,24 @@ PackMigrationDialog::~PackMigrationDialog() {
     cancel->store(true);
   if (operation)
     operation->cancel();
+}
+
+int PackMigrationDialog::heightForWidth(int width) const {
+  // 小窗口优先收缩可滚动的预览区，保留底部的取消、确认和撤销按钮。
+  return isWindow() ? QDialog::heightForWidth(width) : layout()->totalMinimumHeightForWidth(width);
+}
+
+void PackMigrationDialog::embedIn(QScrollArea *page) {
+  setWindowFlags(Qt::Widget);
+  layout()->setContentsMargins(6, 6, 6, 6);
+  layout()->setSpacing(6);
+  page->setWidget(this);
+  updateActions();
+}
+
+void PackMigrationDialog::setBusy(bool value) {
+  busy = value;
+  emit busyChanged(value);
 }
 
 void PackMigrationDialog::setResolvedPack(pm::ResolvedPack pack) {
@@ -400,6 +421,7 @@ void PackMigrationDialog::updateActions() {
   undoButton->setVisible(bool(outcome.undo));
   undoButton->setEnabled(!busy && bool(outcome.undo));
   closeButton->setEnabled(true);
+  closeButton->setVisible(isWindow() || busy || changed);
   closeButton->setText(busy ? tr("取消") : changed ? tr("完成") : tr("关闭"));
   progress->setVisible(busy);
 }
@@ -426,7 +448,7 @@ void PackMigrationDialog::buildPreview() {
   request.newName = name->text().trimmed();
   request.copySaves = saves->isChecked();
   cancel = std::make_shared<std::atomic_bool>(false);
-  busy = true;
+  setBusy(true);
   updateActions();
   if (source->currentIndex() && !resolved.pack) return prepareCurseForge();
   status->setText(tr("正在核对本地清单、配置和存档…"));
@@ -435,7 +457,7 @@ void PackMigrationDialog::buildPreview() {
     return resolved.pack ? pm::planResolved(input, resolved, flag)
                          : pm::planModrinth(input, path, flag);
   }).then(this, [this](pm::Result<pm::Plan> result) {
-    busy = false;
+    setBusy(false);
     if (cancel->load())
       status->setText(tr("预览已取消。"));
     else if (!result) {
@@ -455,7 +477,7 @@ void PackMigrationDialog::buildPreview() {
 }
 
 void PackMigrationDialog::preparationFailed(const QString &message) {
-  busy = false;
+  setBusy(false);
   invalidate();
   status->setText(cancel->load() ? tr("已取消下载，未创建新实例。") : message);
 }
@@ -532,7 +554,7 @@ void PackMigrationDialog::verifyCurseForge(std::shared_ptr<PackImport> job) {
   }).then(this, [this](pm::Result<pm::ResolvedPack> ready) {
     if (!ready) return preparationFailed(ready.error());
     if (cancel->load()) return preparationFailed({});
-    busy = false;
+    setBusy(false);
     setResolvedPack(std::move(*ready));
     buildPreview();
   });
@@ -549,7 +571,7 @@ void PackMigrationDialog::apply() {
           tr("创建新实例")) ||
       confirmed != plan)
     return;
-  busy = true;
+  setBusy(true);
   updateActions();
   auto *job = new pm::Operation(downloads, root, this);
   operation = job;
@@ -559,7 +581,7 @@ void PackMigrationDialog::apply() {
   connect(job, &pm::Operation::failed, this, [this, job](const QString &error) {
     operation = nullptr;
     job->deleteLater();
-    busy = false;
+    setBusy(false);
     invalidate();
     summary->setPlainText(
         error + '\n' +
@@ -570,7 +592,7 @@ void PackMigrationDialog::apply() {
           [this, job](const pm::Outcome &result) {
             operation = nullptr;
             job->deleteLater();
-            busy = false;
+            setBusy(false);
             changed = true;
             plan.reset();
             outcome = result;
@@ -587,13 +609,15 @@ void PackMigrationDialog::apply() {
               lines << tr("需要 Java %1 或更高版本。")
                            .arg(result.javaMajor);
             lines << tr("原实例配置修订版 · %1").arg(QDir::toNativeSeparators(result.configurationVersion))
-                  << tr("只能在关闭此窗口前撤销迁移。");
+                  << (isWindow() ? tr("只能在关闭此窗口前撤销迁移。")
+                                 : tr("点击「完成」或切换实例、游戏目录前，可以撤销本次迁移。"));
             lines << result.warnings;
             summary->setPlainText(lines.join('\n'));
             const auto shortName = status->fontMetrics().elidedText(
                 published, Qt::ElideMiddle, status->width() / 2);
             status->setText(created.arg(shortName));
             updateActions();
+            emit instancesChanged();
           });
   job->start(plan);
 }
@@ -607,12 +631,12 @@ void PackMigrationDialog::revert() {
                tr("撤销迁移")))
     return;
   cancel = std::make_shared<std::atomic_bool>(false);
-  busy = true;
+  setBusy(true);
   updateActions();
   status->setText(tr("正在核对新实例并撤销迁移…"));
   (void)QtConcurrent::run(pm::undo, outcome.undo, cancel)
       .then(this, [this](pm::Result<QString> result) {
-        busy = false;
+        setBusy(false);
         if (result) {
           published.clear();
           outcome = {};
@@ -621,6 +645,7 @@ void PackMigrationDialog::revert() {
           summary->setPlainText(completion + '\n' +
                                 tr("新实例的文件已移至 %1").arg(QDir::toNativeSeparators(*result)));
           status->setText(completion);
+          emit instancesChanged();
         } else {
           const auto error = cancel->load() ? tr("已取消撤销，两个实例均保留。")
                                             : result.error();
@@ -650,6 +675,7 @@ void PackMigrationDialog::reject() {
     status->setText(tr("正在取消，请等待文件检查或保存完成…"));
     return;
   }
+  if (!isWindow()) return;
   if (changed)
     QDialog::accept();
   else

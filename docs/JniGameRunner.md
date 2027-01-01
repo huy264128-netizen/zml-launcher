@@ -1,13 +1,70 @@
 # ZML Host（宿主启动）
 
-在「启动设置 → 运行方式」选择 **ZML Host** 后，启动器会为每次游戏启动创建独立的宿主进程。默认通过 JNI 加载 JVM。启用 [GraalVM Native Image](NativeImage.md) 后，宿主也可以直接加载已编译的原生共享库。
+在图形界面的「启动设置 → 运行方式」选择 **ZML Host** 后，启动器会为每次游戏启动创建独立的宿主进程。默认通过 JNI 加载 JVM。启用 [GraalVM Native Image](NativeImage.md) 后，宿主也可以直接加载已编译的原生共享库。
 
 在 JVM 模式下，启动器使用 `launchMode = "jni"`，通过 `JniProcessGameRunner` 每次运行同一可执行文件
 `zml --jni-worker`，工作目录为实例目录。宿主只初始化 QCoreApplication 和 JniRuntime，
 不创建主窗口，不读取账号配置，也不调用 java 可执行程序。每个宿主只创建一次 JVM。
 关闭游戏后可直接再次启动。首页可同时管理[多个实例的运行会话](next-wave/04-run-sessions.md)，每个实例一次只运行一个会话。
 
-## 父子进程通信
+## 为什么命令行和图形界面使用不同的宿主
+
+- **命令行只启动一次游戏**。使用 `--launch` 时，游戏结束后 ZML 随之退出。为了兼容 Steam 等外部程序，
+  ZML 直接在调用方启动的进程内加载 JVM，让调用方可以通过同一个 PID 跟踪游戏运行时间和退出状态。
+- **图形界面支持多次启动**。启动器自行管理游戏会话，无需让外部程序通过启动器 PID 跟踪某次游戏。
+  用户可以在同一个窗口中反复启动游戏，也可以同时运行不同实例。由于每个进程只能尝试创建一次 JVM，
+  GUI 每次使用独立的 JNI 宿主，游戏退出后主窗口仍可继续使用。
+
+## 命令行启动已保存的实例
+
+首次使用时，在 ZML 图形界面登记游戏目录，登录拥有 Minecraft Java 版的微软账号，
+并保存实例的启动设置。随后可以直接运行以下命令，无需手动获取或传递 access token。
+
+```sh
+zml --launch --instance "生存"
+zml --launch --instance "光影测试" --root "/home/player/Games/.minecraft"
+zml --launch --help
+```
+
+- `--instance` 必填，使用实例名称。集合名称、任意目录、主类、JVM 参数和令牌均不能作为启动目标或附加选项。
+- `--root` 可选，只能选择已登记的游戏根目录。省略时使用全局默认目录，未设置时使用唯一的游戏目录。有多个目录且没有默认值时需明确指定。
+- 账号按实例绑定、全局默认、唯一已登录的微软账号依次选择。已指定的账号不可用时停止，避免误用其他账号。未指定且有多个账号时，请先在图形界面选择。
+- 使用实例的版本、JVM 参数和 Java 设置。自动匹配时需要已安装的兼容 Java。缺少托管版本时沿用启动器的补装流程。本次强制使用 JNI，跳过 Native Image，保留原来的启动方式和 GraalVM 设置。
+
+### 从启动设置复制命令
+
+在「启动与运行 → 启动设置」选择实例。如果刚修改了账号或 Java，请先点「保存启动设置」。
+点击 CLI 一栏的「导出启动命令」即可复制完整命令。导出不会保存设置或启动游戏。
+Linux Wayland 下优先使用 `wl-copy`，退出 ZML 后仍可粘贴。未安装或执行失败时回退到 Qt 剪贴板，届时请在退出前粘贴。
+
+命令通过绝对路径调用当前 ZML 可执行文件，在 Linux 下可粘贴到 Bash，在 Windows 下可粘贴到 PowerShell。
+以下是 Linux 下的导出示例。
+
+```sh
+'/home/player/Games/zml' --launch --instance '生存' --root '/home/player/Games/.minecraft'
+```
+
+CLI 启动无需 `.desktop` 文件。命令包含实例名和游戏根目录，后续切换默认目录不会改变目标。
+移动 ZML、移动游戏目录或重命名实例后请重新导出。
+导出内容不含账号或令牌，但包含本机路径，分享前请检查。
+
+### 认证与退出
+
+CLI 通过 `QCoreApplication` 启动，无需打开主窗口。每次新进程都要联网刷新。启动器异步读取系统钥匙串，
+用 `MinecraftAuthSession` 校验游戏权益和玩家 UUID，保存轮换后的刷新凭据，再让 `RunSessionManager`
+继续启动。当前 `--launch` 进程直接通过 `JniGameRunner` 在工作线程中创建 JVM，
+无需再启动 `--jni-worker`。访问令牌随内存中的启动计划传递，不写入账号 JSON 或进程命令行。
+Java 的 `user.dir` 和相对类路径以实例目录为准，进程工作目录保持不变。开启 prime-run 时，
+Linux CLI 在加载 JVM 前设置自身的显卡环境变量。
+钥匙串不可用、刷新失败或账号不匹配时不会离线启动。请只启动自己信任的实例、模组和 Java 运行时。
+
+游戏日志输出到 stdout，启动状态和错误输出到 stderr。正常结束返回 0，参数错误返回 2，
+启动失败或内部结果为 -1 时返回 1，其余退出码沿用游戏返回值，受操作系统退出码范围限制。
+Linux 下收到 SIGINT 或 SIGTERM 时请求中断游戏线程组，等待 JVM 退出后分别返回 130 或 143。
+游戏忽略中断时可能一直等待。JVM 或原生库崩溃也会结束 CLI 进程。请优先在游戏内保存并退出。
+Windows 仍使用 GUI 子系统，脚本需要显式等待进程结束并按需重定向输出。
+
+## 图形界面启动时的父子进程通信
 
 父进程持有 LaunchPlan 和 natives 租约直到宿主退出。两个方向都用
 [PacketStream](PacketStream.md) 分包。每包依次为 4 字节小端无符号总长（含包头）、
@@ -176,6 +233,16 @@ cmake --build build -j2
 cmake -S tests/jni -B build/jni-tests
 cmake --build build/jni-tests -j2
 ctest --test-dir build/jni-tests --output-on-failure
+```
+
+Linux 上可用以下命令验证 CLI 登录和宿主启动。需要 Python 3、`dbus-run-session` 和
+`gnome-keyring-daemon`。测试使用临时 HOME、独立钥匙串、本地模拟认证服务和 Java 测试程序，
+不使用真实微软账号。缺少依赖时 CMake 不注册此项测试。
+
+```sh
+cmake -S tests/run-sessions -B build/run-sessions-test
+cmake --build build/run-sessions-test -j2
+ctest --test-dir build/run-sessions-test -R run_session_keychain --no-tests=error --output-on-failure
 ```
 
 每项 JNI 测试在独立进程执行。可以用环境变量 `ZML_TEST_JAVA_HOME` 指定测试运行时，

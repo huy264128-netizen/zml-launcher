@@ -480,7 +480,8 @@ DownloadTaskPtr AriaManager::submit(const DownloadTaskPtr &task) {
     updateTask(task, State::Failed, 0, 0, error);
     return task;
   };
-  if (storageReserved())
+  const SubmissionGuard submission(*this);
+  if (!submission)
     return reject(tr("正在安全回收存储空间，请稍后重新下载。"));
   if (!validRequest(task))
     return reject(tr("无效的 HTTP(S) 地址或目标文件名。"));

@@ -34,6 +34,7 @@ class InstanceManagementPage final : public QWidget {
 public:
     InstanceManagementPage(AppContext &context, GameInstaller &installer, QWidget *parent = nullptr);
     ~InstanceManagementPage() override;
+    int heightForWidth(int width) const override;
     static QDir defaultMinecraftDirectory();
     zml::automation::InstanceAutomation &automation() const { return *policies; }
     [[nodiscard]] bool hasActiveWork() const;
@@ -81,8 +82,11 @@ private:
     QWidget *navigation;
     QWidget *runtimePage = nullptr;
     bool availableName(const QString &name) const;
-    void openLifecycle();
-    void openPackMigration();
+    QString importNameError(const QString &name) const;
+    void clearToolPages();
+    void showCurrentTool();
+    void setupLifecyclePage();
+    void setupMigrationPage();
     void openAutomation();
     void prefillVersion(const QDir &game, const VersionSpec &spec);
     void setupAutomation();
@@ -92,10 +96,10 @@ private:
     QSet<QString> watched;
     QString movingPath;
     QString pendingDirectory;
-    QPushButton *migrationButton;
+    QScrollArea *migrationPage;
     QPushButton *automationButton;
     QLabel *automationStatus;
-    QPushButton *lifecycleButton;
+    QScrollArea *lifecyclePage;
     QPushButton *importButton;
     QPushButton *chooseOptiFine;
     void reloadDirectories(const QString &selected = {});
@@ -115,7 +119,7 @@ private:
     void installAndStore(const QString &name, const VersionSpec &spec, bool asVersion, bool create, std::shared_ptr<Modpack> pack = {});
     void commitInstance(const QString &name, const VersionSpec &spec, bool asVersion, bool create, const Version &dependency, const std::shared_ptr<Modpack> &pack,
                         InstanceModLock::Ptr held = {});
-    void setBusy(bool value);
+    void setBusy(bool value, QWidget *activeTool = nullptr);
     void fail(const QString &message);
     VersionSpec selectedSpec() const;
     AppContext &context;

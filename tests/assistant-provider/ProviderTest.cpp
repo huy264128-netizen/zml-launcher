@@ -105,6 +105,54 @@ void ProviderTest::protocolProfiles() {
   }
 }
 
+void ProviderTest::reasoningEffort() {
+  const auto request = history().buildContext();
+  QVERIFY(request);
+  for (auto protocol : {Protocol::Responses, Protocol::ChatGpt,
+                        Protocol::ChatCompletions, Protocol::Gemini}) {
+    Model model{protocol, Model::defaultBaseUrl(protocol), "mock-model"};
+    auto automatic = model.encode(*request);
+    QVERIFY(automatic);
+    for (auto key :
+         {"reasoning", "reasoning_effort", "generationConfig", "thinking"})
+      QVERIFY(!automatic->contains(key));
+    QVERIFY(!model.encode(*request, "invalid"));
+    const auto encoded = model.encode(*request, "high");
+    QVERIFY(encoded);
+    if (protocol == Protocol::Gemini)
+      QCOMPARE(encoded->value("generationConfig")
+                   .toObject()["thinkingConfig"]
+                   .toObject()["thinkingLevel"]
+                   .toString(),
+               "HIGH");
+    else if (protocol == Protocol::ChatCompletions)
+      QCOMPARE(encoded->value("reasoning_effort").toString(), "high");
+    else
+      QCOMPARE(encoded->value("reasoning").toObject()["effort"].toString(),
+               "high");
+  }
+  Model gemini{Protocol::Gemini, Model::defaultBaseUrl(Protocol::Gemini),
+               "models/gemini-2.5-flash"};
+  QVERIFY(gemini.reasoningEfforts().isEmpty());
+  QVERIFY(!gemini.encode(*request, "high"));
+  QVERIFY(gemini.encode(*request));
+  const auto preset = Model::chatPresets().last();
+  Model deepSeek{Protocol::ChatCompletions, preset.baseUrl,
+                 preset.suggestedModel};
+  auto body = deepSeek.encode(*request, "max");
+  QVERIFY(body);
+  QCOMPARE(body->value("reasoning_effort").toString(), "max");
+  QCOMPARE(body->value("thinking").toObject()["type"].toString(), "enabled");
+  body = deepSeek.encode(*request, "none");
+  QVERIFY(body && !body->contains("reasoning_effort"));
+  QCOMPARE(body->value("thinking").toObject()["type"].toString(), "disabled");
+  const auto tools = history().buildContext({.tools = {inspect}});
+  QVERIFY(tools);
+  body = deepSeek.encode(*tools, "high");
+  QVERIFY(body && !body->contains("reasoning_effort"));
+  QCOMPARE(body->value("thinking").toObject()["type"].toString(), "disabled");
+}
+
 void ProviderTest::budget() {
   ProviderOptions limits;
   QCOMPARE(limits.window, 65536);
@@ -227,6 +275,7 @@ void ProviderTest::chatLoop() {
   connect(&agent, &Agent::textDelta, &agent,
           [&](const QString &s) { deltas += s; });
   auto options = ProviderOptions{}.options(stream, 3);
+  options.reasoningEffort = "medium";
   options.context.foreground = "trusted rules";
   options.context.requiredTool = "inspect";
   QVERIFY(agent.start(history(), options));
@@ -253,6 +302,7 @@ void ProviderTest::chatLoop() {
     QVERIFY(!QJsonDocument(body).toJson().contains("mock-key"));
     QCOMPARE(body["model"].toString(), "mock-model");
     QCOMPARE(body["stream"].toBool(), stream);
+    QCOMPARE(body["reasoning_effort"].toString(), "medium");
     for (auto key : {"input", "instructions", "include", "store", "thinking"})
       QVERIFY(!body.contains(key));
     const auto tool = body["tools"].toArray().first().toObject();
@@ -607,6 +657,12 @@ void ProviderTest::httpErrors() {
     QVERIFY(!error.contains("mock-secret") && !error.contains("mock-key"));
     QVERIFY(other.requests.isEmpty());
   }
+  server.replies = {{R"({"error":"mock-secret"})", 400}};
+  QVERIFY(agent.start(history(), {.reasoningEffort = "high"}));
+  QTRY_COMPARE(failed.size(), 1);
+  const auto message = failed.takeFirst().first().toString();
+  QVERIFY(message.contains("400") && message.contains("思考强度"));
+  QVERIFY(!message.contains("mock-secret"));
 }
 
 void ProviderTest::existingProtocols() {

@@ -2,6 +2,7 @@
 #include "Gui/ChatPage.hpp"
 #include "LauncherSpacing_p.hpp"
 #include "Agent/ConfigUndo.hpp"
+#include "AssistantReasoningPicker_p.hpp"
 #include "AssistantToolFeed_p.hpp"
 #include "Gui/AssistantApprovalMenu.hpp"
 #include "Gui/AssistantTranscript.hpp"
@@ -313,6 +314,8 @@ ChatPage::ChatPage(AssistantSettings &settings, QWidget *parent)
   choose->setObjectName("chooseModel");
   choose->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Fixed);
   row->addWidget(choose);
+  reasoning = new AssistantReasoningPicker(composer, true);
+  row->addWidget(reasoning);
   row->addStretch();
   input->setToolTip(tr("Enter 发送，Shift+Enter 换行"));
   submit = new QPushButton(composer);
@@ -627,7 +630,14 @@ void ChatPage::resetConversation() {
   }
   automatic.clear();
   buildTools();
+  resetReasoning();
   reset();
+}
+
+void ChatPage::resetReasoning() {
+  const auto &config = settings.current();
+  defaultEffort = config.reasoningEffort;
+  reasoning->populate(config.model, defaultEffort, picker->currentIndex() > 0);
 }
 
 void ChatPage::buildTools() {
@@ -673,6 +683,8 @@ void ChatPage::updateControls() {
                              !automatic.isEmpty() || savedView || readOnlySession ||
                              !input->toPlainText().isEmpty()));
   choose->setEnabled(idle && !settings.busy());
+  reasoning->setEnabled(idle && !readOnlySession && !settings.busy() &&
+                        settings.configured() && reasoning->count() > 1);
   picker->setEnabled(idle && !targets.isEmpty());
   const bool selected = picker->currentIndex() > 0;
   picker->setLabelDrawingMode(selected
@@ -693,6 +705,8 @@ void ChatPage::updateControls() {
 
 void ChatPage::updateModelLabel() {
   const bool compact = window()->width() < 880;
+  // 尚未配置模型时，窄窗优先留出「配置模型」按钮的空间。
+  reasoning->setVisible(!compact || settings.configured());
   if (!settings.configured())
     return;
   const auto &name = settings.current().model.name;
@@ -702,6 +716,8 @@ void ChatPage::updateModelLabel() {
 }
 
 void ChatPage::updateModel() {
+  if (defaultEffort != settings.current().reasoningEffort)
+    resetReasoning();
   input->setPlaceholderText(settings.configured()
                                 ? tr("输入消息…")
                                 : tr("先选择模型，再发送消息…"));
@@ -1269,6 +1285,7 @@ void ChatPage::send() {
   connect(active, &Agent::canceled, this, sync);
   connect(active, &Agent::reviewFinished, this, &ChatPage::showResult);
   auto options = settings.current().options();
+  options.reasoningEffort = reasoning->currentData().toString();
   options.sessionId = sessions.selectedId();
   if (picker->currentIndex() > 0) {
     options.context.foreground = instanceInstructions();

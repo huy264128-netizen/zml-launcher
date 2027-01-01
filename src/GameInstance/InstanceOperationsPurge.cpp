@@ -64,9 +64,9 @@ void unlinkChecked(const Plan &plan, const Deletion &item) {
     auto parent = QFileInfo(item.path).dir();
     while (true) {
         require(directoryId(parent) == plan.stamps.value(parent.path()).identity,
-                QCoreApplication::translate("GameInstance", "回收站父目录已更换。"));
+                QCoreApplication::translate("GameInstance", "待删除文件的父目录已更换。"));
         if (parent.path() == plan.root.path()) break;
-        require(parent.cdUp(), QCoreApplication::translate("GameInstance", "回收站路径无效。"));
+        require(parent.cdUp(), QCoreApplication::translate("GameInstance", "待删除路径无效。"));
     }
     const QFileInfo info(item.path);
     const auto file = info.filesystemFilePath();
@@ -84,10 +84,10 @@ void saveState(const QString &path, const QByteArray &bytes) {
 } // namespace
 
 void Plan::preparePurge() {
-    const auto metadata = trash.filePath(entryFile);
-    watchDirectory(QDir(root.filePath("zml")));
-    watchDirectory(QDir(root.filePath(trashPath)));
-    QList<QDir> directories{trash};
+    const bool direct = change.operation == Operation::Delete;
+    const auto metadata = direct ? QString{} : trash.filePath(entryFile);
+    QList<QDir> directories{direct ? game : trash};
+    if (direct && change.hadHistory) directories.append(history);
     QList<Deletion> folders;
 #ifdef Q_OS_LINUX
     const auto mount = mountId(root.path());
@@ -97,11 +97,11 @@ void Plan::preparePurge() {
         const auto dir = directories.at(i);
         const auto identity = directoryId(dir);
         watchDirectory(dir);
-        require(QFileInfo(dir.path()).isWritable(), QCoreApplication::translate("GameInstance", "回收站目录不可写：%1").arg(dir.path()));
+        require(QFileInfo(dir.path()).isWritable(), QCoreApplication::translate("GameInstance", "目录不可写：%1").arg(dir.path()));
 #ifdef Q_OS_LINUX
-        require(mountId(dir.path()) == mount, QCoreApplication::translate("GameInstance", "回收站内有挂载点，禁止永久删除。"));
+        require(mountId(dir.path()) == mount, QCoreApplication::translate("GameInstance", "待删除目录内有挂载点，禁止永久删除。"));
 #endif
-        if (i != 0) folders.append({dir.path(), identity, 0, 0, true});
+        if (direct || i != 0) folders.append({dir.path(), identity, 0, 0, true});
         std::error_code ec;
         std::filesystem::directory_iterator it(QFileInfo(dir.path()).filesystemFilePath(), ec), end;
         for (; !ec && it != end; it.increment(ec)) {
@@ -110,7 +110,7 @@ void Plan::preparePurge() {
             const auto path = item.absoluteFilePath();
             require(!link(item) && item.filesystemFilePath() == it->path() &&
                         item.absolutePath() == dir.absolutePath(),
-                    QCoreApplication::translate("GameInstance", "回收站中存在链接或不可用的名称：%1").arg(path));
+                    QCoreApplication::translate("GameInstance", "待删除目录中存在链接或不可用的名称：%1").arg(path));
             if (path == metadata) continue;
             if (item.isDir()) {
                 directories.append(QDir(path));
@@ -120,22 +120,50 @@ void Plan::preparePurge() {
             require(file && item.size() >= 0 && item.size() <= std::numeric_limits<qint64>::max() - change.bytes,
                     QCoreApplication::translate("GameInstance", "存在特殊文件或文件大小异常：%1").arg(path));
 #ifdef Q_OS_WIN
-            require(item.isWritable(), QCoreApplication::translate("GameInstance", "回收站文件只读：%1").arg(path));
+            require(item.isWritable(), QCoreApplication::translate("GameInstance", "待删除文件只读：%1").arg(path));
 #endif
             change.bytes += item.size();
             ++change.files;
             removals.append({path, *file, item.size(), item.lastModified().toMSecsSinceEpoch(), false});
         }
-        require(!ec, QCoreApplication::translate("GameInstance", "无法完整读取回收站，永久删除已停止：%1").arg(dir.path()));
+        require(!ec, QCoreApplication::translate("GameInstance", "无法完整读取目录，永久删除已停止：%1").arg(dir.path()));
     }
     // Windows 和 Linux 都不能依赖文件系统枚举顺序。先移除普通数据，身份凭据留到最后。
     std::ranges::sort(removals, {}, &Deletion::path);
     const auto identity = game.filePath(identityPath);
     const auto marker = std::ranges::find(removals, identity, &Deletion::path);
     if (marker != removals.end()) std::rotate(marker, marker + 1, removals.end());
-    else require(removals.isEmpty(), QCoreApplication::translate("GameInstance", "缺少实例身份记录，不能继续永久删除。"));
+    else require((direct && change.instanceId.isEmpty()) || removals.isEmpty(),
+                 QCoreApplication::translate("GameInstance", "缺少实例身份记录，不能继续永久删除。"));
     std::ranges::sort(folders, std::greater{}, &Deletion::path);
     removals.append(folders);
+}
+
+// 两个目录已移入本次事务。只改写预览中记录的路径，保留原文件和父目录身份。
+void Plan::relocateRemovals() {
+    const auto source = game.path(), snapshots = history.path();
+    for (auto &item : removals) {
+        if (item.path == source || item.path.startsWith(source + '/')) {
+            item.path.replace(0, source.size(), destination.path());
+        } else {
+            require(change.hadHistory && (item.path == snapshots || item.path.startsWith(snapshots + '/')),
+                    QCoreApplication::translate("GameInstance", "待删除路径无效。"));
+            item.path.replace(0, snapshots.size(), nextHistory.path());
+        }
+        if (item.directory) stamps.insert(item.path, {item.identity, "dir"});
+    }
+}
+
+void Plan::removeFiles(bool *started) const {
+    for (const auto &item : removals) {
+        if (!item.directory) {
+            const QFileInfo info(item.path);
+            require(info.size() == item.size && info.lastModified().toMSecsSinceEpoch() == item.modified,
+                    QCoreApplication::translate("GameInstance", "清理过程中有文件变化：%1").arg(item.path));
+        }
+        unlinkChecked(*this, item);
+        if (started) *started = true;
+    }
 }
 
 void Plan::executePurge() const {
@@ -149,7 +177,7 @@ void Plan::executePurge() const {
     checkpoint(cancel);
     // 以下为不可逆阶段。先记录状态，发生异常时绝不把已删除一部分的实例当成可恢复条目。
     if (!entry.purging) saveState(metadata, active);
-    qsizetype removed = 0;
+    bool removed = false;
     try {
         const auto marker = regularFileIdentity(QFileInfo(metadata).filesystemFilePath());
         require(marker.has_value(), QCoreApplication::translate("GameInstance", "无法核对回收站记录。"));
@@ -159,15 +187,7 @@ void Plan::executePurge() const {
         if (stamps.contains(identity)) checkFile(identity);
         require(!occupied(QFileInfo(game.filePath("zml/cloud-sync.lock"))),
                 QCoreApplication::translate("GameInstance", "回收站中的实例正在同步，请检查后重试。"));
-        for (const auto &item : removals) {
-            if (!item.directory) {
-                const QFileInfo info(item.path);
-                require(info.size() == item.size && info.lastModified().toMSecsSinceEpoch() == item.modified,
-                        QCoreApplication::translate("GameInstance", "清理过程中有文件变化：%1").arg(item.path));
-            }
-            unlinkChecked(*this, item);
-            ++removed;
-        }
+        removeFiles(&removed);
         require(trash.entryList(allEntries) == QStringList{entryFile} && readSmall(metadata) == active,
                 QCoreApplication::translate("GameInstance", "回收站出现未预览的内容。"));
         unlinkChecked(*this, {metadata, *marker, 0, 0, false});

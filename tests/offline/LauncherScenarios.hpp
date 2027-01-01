@@ -22,6 +22,7 @@
 #include <QMessageBox>
 #include <QPlainTextEdit>
 #include <QProgressDialog>
+#include <QScrollArea>
 #include <QSpinBox>
 #include <QTableView>
 #include <QTabWidget>
@@ -161,6 +162,14 @@ struct Scenario {
         return bar->currentIndex() == i && widget->isVisible();
     }
 
+    bool openTool(const char *name) {
+        auto *sections = manage->findChild<QTabWidget *>("managementTabs");
+        auto *page = sections->findChild<QScrollArea *>(name);
+        if (!page || !sections->isTabEnabled(sections->indexOf(page))) return false;
+        sections->setCurrentWidget(page);
+        return page->isVisible() && page->widget() && !page->widget()->isWindow();
+    }
+
     static bool select(QWidget *page, const QString &name) {
         auto *tree = page->findChild<QTreeWidget *>("instanceTree");
         if (!tree) return false;
@@ -209,11 +218,9 @@ struct Scenario {
         auto *tree = manage->findChild<InstanceTreeWidget *>();
         auto *name = manage->findChild<QLineEdit *>("managementInstanceName");
         auto *versions = home->findChild<QComboBox *>("versionSelector");
-        const auto operation = [tree] { return tree->findChild<QDialog *>("instanceOperationsDialog"); };
+        const auto operation = [this] { return manage->findChild<QDialog *>("instanceOperationsDialog"); };
         auto *rename = tree->findChild<QAction *>("renameInstanceAction");
-        auto *remove = tree->findChild<QAction *>("trashInstanceAction");
-        auto *restore = tree->findChild<QAction *>("instanceTrashAction");
-        QVERIFY(rename && remove && restore && versions && name);
+        QVERIFY(rename && versions && name);
         QVERIFY(capture(window.get(), "instances"));
         QSignalSpy changed(manage, &InstanceManagementPage::instancesChanged);
         rename->trigger();
@@ -235,33 +242,7 @@ struct Scenario {
         QVERIFY(resources->selectInstance(moved.absolutePath()));
         QVERIFY(!resources->selectInstance(game.absolutePath()));
         QVERIFY(select(manage, "Renamed"));
-        remove->trigger();
-        dialog = operation();
-        QVERIFY(dialog);
-        QTRY_VERIFY(button(dialog, "confirmInstanceOperation")->isEnabled());
-        button(dialog, "confirmInstanceOperation")->click();
-        QTRY_VERIFY(!dialog);
-        QCOMPARE(changed.size(), 2);
-        QVERIFY(!moved.exists());
-        QVERIFY(versions->findData("Renamed") < 0);
-        restore->trigger();
-        dialog = operation();
-        QVERIFY(dialog);
-        auto *entries = dialog->findChild<QTreeWidget *>("instanceTrashEntries");
-        QTRY_COMPARE(entries->topLevelItemCount(), 1);
-        entries->setCurrentItem(entries->topLevelItem(0));
-        dialog->findChild<QLineEdit *>("instanceOperationName")->setText("Restored");
-        button(dialog, "previewInstanceOperation")->click();
-        QTRY_VERIFY(button(dialog, "confirmInstanceOperation")->isEnabled());
-        button(dialog, "confirmInstanceOperation")->click();
-        QTRY_VERIFY(!dialog);
-        QCOMPARE(changed.size(), 3);
-        QVERIFY(versions->findData("Restored") >= 0);
-        const QDir restored(root.dotMinecraftDirectory.filePath("instances/Restored"));
-        QCOMPARE(read(restored.filePath("saves/World/level.dat")), "my-world");
-        QVERIFY(resources->selectInstance(restored.absolutePath()));
-        QVERIFY(select(manage, "Restored"));
-        const auto policy = manage->automation().policy(restored);
+        const auto policy = manage->automation().policy(moved);
         QVERIFY(policy && policy->sync == au::SyncMode::Off);
         const auto dependency = std::ranges::find_if(root.versions, [](const Version &v) {
             return v.canUseForIndependentInstance() && v.spec.minecraftVersion == "1.20.4";
@@ -271,7 +252,7 @@ struct Scenario {
         QVERIFY(!game.exists());
         auto beforeVersionChange = *policy;
         beforeVersionChange.beforeUpdate = true;
-        QVERIFY(manage->automation().savePolicy(restored, beforeVersionChange));
+        QVERIFY(manage->automation().savePolicy(moved, beforeVersionChange));
         auto *version = manage->findChild<QComboBox *>("managementMinecraftVersion");
         auto *save = button(manage, "applyInstanceManagement");
         QVERIFY(version->findData("1.21.1") >= 0);
@@ -280,14 +261,30 @@ struct Scenario {
         QVERIFY(!save->isEnabled());
         save->click();
         QTRY_VERIFY_WITH_TIMEOUT(save->isEnabled(), 12000);
-        QCOMPARE(changed.size(), 4);
-        QCOMPARE(QJsonDocument::fromJson(read(restored.filePath("zml/config.json"))).object()
+        QCOMPARE(changed.size(), 2);
+        QCOMPARE(QJsonDocument::fromJson(read(moved.filePath("zml/config.json"))).object()
                      .value("minecraftVersion").toString(), "1.21.1");
-        const auto versionsBeforeWrite = lc::configurationVersions(restored);
+        const auto versionsBeforeWrite = lc::configurationVersions(moved);
         QVERIFY(versionsBeforeWrite && versionsBeforeWrite->size() == 1);
-        const auto rollback = lc::previewRestore(restored, versionsBeforeWrite->first().path);
+        const auto rollback = lc::previewRestore(moved, versionsBeforeWrite->first().path);
         QVERIFY(rollback && rollback->configurationOnly() && !rollback->changed().isEmpty());
-        QCOMPARE(read(restored.filePath("saves/World/level.dat")), "my-world");
+        QCOMPARE(read(moved.filePath("saves/World/level.dat")), "my-world");
+        QVERIFY(select(manage, "Renamed"));
+        auto *remove = manage->findChild<QAction *>("deleteInstanceAction");
+        QVERIFY(remove && remove->isEnabled());
+        remove->trigger();
+        dialog = operation();
+        QVERIFY(dialog);
+        QTRY_VERIFY(button(dialog, "confirmInstanceOperation")->isEnabled());
+        QVERIFY(capture(dialog, "delete-instance"));
+        button(dialog, "confirmInstanceOperation")->click();
+        QTRY_VERIFY(!dialog);
+        QCOMPARE(changed.size(), 3);
+        QVERIFY(!moved.exists());
+        QVERIFY(!QFileInfo::exists(versionsBeforeWrite->first().path));
+        QVERIFY(!root.dotMinecraftDirectory.exists("zml/instance-trash"));
+        QVERIFY(versions->findData("Renamed") < 0 && versions->findData("Other") >= 0);
+        QVERIFY(!resources->selectInstance(moved.absolutePath()));
         QCOMPARE(downloads.attempts.size(), 0);
     }
 
@@ -331,6 +328,42 @@ struct Scenario {
             QVERIFY(downloads.attempts.isEmpty());
         }
         QSignalSpy reloaded(manage, &InstanceManagementPage::rootsRefreshed);
+        auto *clear = button(settingsPage, "storageDiscard");
+        // 确认期间登记的下载使预览失效，暂停后仍需拒绝工作线程的回收申请。
+        review->click();
+        QPointer<QMessageBox> confirmation(settingsPage->findChild<QMessageBox *>("storageConfirmation"));
+        QVERIFY(confirmation && confirmation->isVisible());
+        const auto task = downloads.downloadFor(DownloadTask::Category::Game,
+            {"https://fixture.invalid/paused"}, preview.path(), "paused");
+        QVERIFY(task && downloads.pauseTask(task));
+        QTRY_VERIFY(!confirmation);
+        const auto reserve = downloads.storageReserver();
+        QVERIFY(!reserve() && !review->isEnabled() && reloaded.isEmpty());
+        QVERIFY(QFileInfo::exists(unused) && QFileInfo::exists(foreign));
+        QVERIFY(downloads.cancelTask(task));
+        clear->click();
+        scan->click();
+        QTRY_VERIFY_WITH_TIMEOUT(objects->isEnabled(), 15000);
+        objects->setChecked(true);
+
+        // 离线根可能只出现在磁盘配置里。确认时必须重新核对，不能删除旧预览中的对象。
+        review->click();
+        confirmation = settingsPage->findChild<QMessageBox *>("storageConfirmation");
+        QVERIFY(confirmation && confirmation->isVisible());
+        const auto config = read(context.dotMinecraftConfig);
+        auto entries = QJsonDocument::fromJson(config).array();
+        entries.append(QJsonObject{{"path", preview.filePath("unmounted")}});
+        QVERIFY(write(context.dotMinecraftConfig, QJsonDocument(entries).toJson()));
+        button(confirmation, "storageConfirmDelete")->click();
+        QTRY_VERIFY(!confirmation);
+        QVERIFY(!review->isEnabled() && reloaded.isEmpty());
+        QVERIFY(QFileInfo::exists(unused) && QFileInfo::exists(foreign));
+        QVERIFY(write(context.dotMinecraftConfig, config));
+        clear->click();
+        scan->click();
+        QTRY_VERIFY_WITH_TIMEOUT(objects->isEnabled(), 15000);
+        objects->setChecked(true);
+        QVERIFY(review->isEnabled());
         confirm(settingsPage, "storageConfirmDelete");
         review->click();
         QTRY_COMPARE_WITH_TIMEOUT(reloaded.size(), 1, 15000);
@@ -789,7 +822,7 @@ struct Scenario {
         const auto checkpoints = lc::configurationVersions(game);
         QVERIFY(checkpoints && checkpoints->size() == 1);
         tabs->setCurrentIndex(0);
-        button(manage, "manageInstanceLifecycle")->click();
+        QVERIFY(openTool("manageInstanceLifecycle"));
         QPointer<QDialog> life(manage->findChild<QDialog *>("instanceLifecycleDialog"));
         QVERIFY(life);
         life->findChild<QTabWidget *>("lifecycleTabs")->setCurrentIndex(3);
@@ -925,8 +958,11 @@ struct Scenario {
         QTRY_VERIFY(!updates);
         QPointer<PackMigrationDialog> migrate(manage->findChild<PackMigrationDialog *>());
         QVERIFY(migrate && migrate->isVisible());
-        migrate->reject();
+        QVERIFY(!migrate->isWindow());
+        QVERIFY(button(migrate, "migrationClose")->isHidden());
+        QVERIFY(select(manage, "Other"));
         QTRY_VERIFY(!migrate);
+        QCOMPARE(manage->findChild<QLineEdit *>("migrationName")->text(), "Other 迁移副本");
         QCOMPARE(downloads.attempts.size(), 1);
     }
 
@@ -957,7 +993,7 @@ struct Scenario {
         QVERIFY(visit(manage));
         QVERIFY(select(manage, "Solo"));
         QSignalSpy reloaded(manage, &InstanceManagementPage::rootsRefreshed);
-        button(manage, "packMigration")->click();
+        QVERIFY(openTool("packMigration"));
         QPointer<PackMigrationDialog> migration(manage->findChild<PackMigrationDialog *>());
         QVERIFY(migration);
         migration->findChild<QComboBox *>("migrationSource")->setCurrentIndex(1);
@@ -1011,7 +1047,7 @@ struct Scenario {
         QVERIFY(summary->toPlainText().contains("pack-migrations"));
         button(migration, "migrationClose")->click();
         QTRY_VERIFY(!migration);
-        QCOMPARE(reloaded.size(), 1);
+        QCOMPARE(reloaded.size(), 2);
         auto *versions = home->findChild<QComboBox *>("versionSelector");
         QCOMPARE(versions->currentData().toString(), "Solo");
         QCOMPARE(versions->findData("Pinned"), -1);
@@ -1027,9 +1063,33 @@ struct Scenario {
         QVERIFY(select(manage, "Solo"));
         const auto local = game.filePath("zml/config.json");
         const auto original = read(local);
-        button(manage, "manageInstanceLifecycle")->click();
+        QVERIFY(openTool("manageInstanceLifecycle"));
         QPointer<QDialog> lifecycle(manage->findChild<QDialog *>("instanceLifecycleDialog"));
         QVERIFY(lifecycle);
+        QVERIFY(capture(window.get(), "lifecycle"));
+        window->resize(1024, 600);
+        QCoreApplication::processEvents();
+        auto *create = manage->findChild<QPushButton *>("newManagedInstance");
+        auto *add = manage->findChild<QPushButton *>("importModpack");
+        auto *launch = home->findChild<QPushButton *>("launchGame");
+        auto *tree = manage->findChild<QTreeWidget *>("instanceTree");
+        QVERIFY(create && add && launch && tree);
+        QCOMPARE(create->geometry().top(), add->geometry().top());
+        QVERIFY(create->geometry().right() < add->geometry().left());
+        QVERIFY(tree->mapTo(home, tree->rect().bottomLeft()).y() < create->mapTo(home, QPoint()).y());
+        QVERIFY(create->mapTo(home, create->rect().bottomLeft()).y() < launch->mapTo(home, QPoint()).y());
+        QVERIFY(home->rect().contains(launch->mapTo(home, launch->rect().bottomRight())));
+        QVERIFY(capture(window.get(), "lifecycle-compact"));
+        auto *tools = lifecycle->findChild<QTabWidget *>("lifecycleTabs");
+        auto *worlds = lifecycle->findChild<QTreeWidget *>("lifecycleWorlds");
+        QVERIFY(tools && worlds);
+        tools->setCurrentIndex(2);
+        QVERIFY(!tree->isEnabled());
+        QTRY_VERIFY(tree->isEnabled() && worlds->isVisible() && worlds->topLevelItemCount() == 1);
+        QCOMPARE(worlds->topLevelItem(0)->text(0), "World");
+        QVERIFY(capture(window.get(), "worlds-compact"));
+        tools->setCurrentIndex(0);
+        window->resize(1280, 820);
         button(lifecycle, "lifecycleExportMrpack")->click();
         QPointer<PackExportDialog> output(lifecycle->findChild<PackExportDialog *>());
         QVERIFY(output && output->isVisible());
@@ -1059,8 +1119,7 @@ struct Scenario {
         QVERIFY(!exported->pack->game.exists("saves") && !exported->pack->game.exists("zml"));
         output->reject();
         QTRY_VERIFY(!output);
-        lifecycle->reject();
-        QTRY_VERIFY(!lifecycle);
+        QVERIFY(lifecycle->isVisible() && !lifecycle->isWindow());
         const auto archive = preview.filePath("trusted.zip");
         const QJsonObject manifest{{"name", "Demo"}, {"version", "2.0"}, {"manifestType", "minecraftModpack"},
                                    {"minecraft", QJsonObject{{"version", "1.21.1"}, {"modLoaders", QJsonArray{}}}},
@@ -1069,7 +1128,7 @@ struct Scenario {
                                            {"overrides/config/added.ini", "new"}})));
         const QDir migrated(root.dotMinecraftDirectory.filePath("instances/NewGame"));
         QSignalSpy reloaded(manage, &InstanceManagementPage::rootsRefreshed);
-        button(manage, "packMigration")->click();
+        QVERIFY(openTool("packMigration"));
         QPointer<PackMigrationDialog> migration(manage->findChild<PackMigrationDialog *>());
         QVERIFY(migration);
         migration->findChild<QComboBox *>("migrationSource")->setCurrentIndex(1);
@@ -1089,7 +1148,7 @@ struct Scenario {
         auto *summary = migration->findChild<QPlainTextEdit *>("migrationSummary");
         auto *status = migration->findChild<QLabel *>("migrationStatus");
         QVERIFY2(apply->isEnabled(), qPrintable(status->text() + summary->toPlainText()));
-        QVERIFY(capture(migration, "migration"));
+        QVERIFY(capture(window.get(), "migration"));
         QVERIFY(!migrated.exists());
         QCOMPARE(read(local), original);
         confirm(migration, "confirmPackMigration");
@@ -1101,6 +1160,8 @@ struct Scenario {
         QCOMPARE(read(local), original);
         QCOMPARE(read(game.filePath("saves/World/level.dat")), "my-world");
         QCOMPARE(migration->publishedInstance(), "NewGame");
+        QCOMPARE(reloaded.size(), 1);
+        QVERIFY(home->findChild<QComboBox *>("versionSelector")->findData("NewGame") >= 0);
         button(migration, "migrationClose")->click();
         QTRY_VERIFY(!migration);
         QCOMPARE(reloaded.size(), 1);

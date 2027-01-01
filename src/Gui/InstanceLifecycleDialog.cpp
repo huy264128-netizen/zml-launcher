@@ -98,8 +98,9 @@ InstanceLifecycleDialog::InstanceLifecycleDialog(QDir directory, std::optional<Q
 
   auto *actions = new QWidget;
   auto *stack = new QVBoxLayout(actions);
+  stack->setContentsMargins(6, 2, 6, 2);
   auto *source = new QGroupBox(tr("当前实例"));
-  // 窄窗中，长按钮或说明可以独占一行。
+  // 内嵌在管理页时宽度较小，长按钮或说明可以独占一行。
   auto form = [](QWidget *parent) {
     auto *rows = new QFormLayout(parent);
     rows->setRowWrapPolicy(QFormLayout::WrapLongRows);
@@ -142,8 +143,11 @@ InstanceLifecycleDialog::InstanceLifecycleDialog(QDir directory, std::optional<Q
     dialog->setAttribute(Qt::WA_DeleteOnClose);
     dialog->open();
   }), tr("核对文件来源，选择要分享的配置，并预览 .mrpack 文件清单。"));
-  source->setEnabled(selected.has_value());
   stack->addWidget(source);
+  if (!selected) {
+    source->setEnabled(false);
+    source->hide();
+  }
   auto *imports = new QGroupBox(tr("导入为新实例"));
   auto *choices = form(imports);
   auto *openZip = button(tr("导入实例 ZIP…"), "lifecycleImport", [this] { importInstance(false); });
@@ -214,6 +218,7 @@ InstanceLifecycleDialog::InstanceLifecycleDialog(QDir directory, std::optional<Q
         tr("正在重命名…"), [game = game, world, name] { return lc::renameWorld(game, world, name); },
         [this](const auto &) {
           status->setText(tr("已重命名存档文件夹。"));
+          emit contentsChanged();
           reloadWorlds();
         });
   }));
@@ -236,6 +241,7 @@ InstanceLifecycleDialog::InstanceLifecycleDialog(QDir directory, std::optional<Q
         tr("正在创建世界快照并移出存档…"), [game = game, world] { return lc::archiveWorld(game, world); },
         [this](const auto &) {
           status->setText(tr("存档已移出，快照已保留。"));
+          emit contentsChanged();
           reloadWorlds();
         });
   }));
@@ -294,15 +300,28 @@ InstanceLifecycleDialog::InstanceLifecycleDialog(QDir directory, std::optional<Q
   connect(versions, &QTreeWidget::itemSelectionChanged, this, &InstanceLifecycleDialog::updateActions);
   connect(compareTarget, &QComboBox::currentIndexChanged, this, &InstanceLifecycleDialog::updateActions);
   connect(worlds, &QTreeWidget::itemSelectionChanged, this, &InstanceLifecycleDialog::updateActions);
-  connect(tabs, &QTabWidget::currentChanged, this, [this](int index) {
-    if (index == 1)
-      reloadSnapshots();
-    if (index == 2)
-      reloadWorlds();
-    if (index == 3)
-      reloadVersions();
-  });
+  connect(tabs, &QTabWidget::currentChanged, this, &InstanceLifecycleDialog::refreshCurrentTab);
   updateActions();
+}
+
+void InstanceLifecycleDialog::refreshCurrentTab() {
+  if (busy) return;
+  switch (tabs->currentIndex()) {
+  case 1: reloadSnapshots(); break;
+  case 2: reloadWorlds(); break;
+  case 3: reloadVersions(); break;
+  }
+}
+
+int InstanceLifecycleDialog::heightForWidth(int width) const {
+  return isWindow() ? QDialog::heightForWidth(width) : layout()->totalMinimumHeightForWidth(width);
+}
+
+void InstanceLifecycleDialog::embedIn(QScrollArea *page) {
+  setWindowFlags(Qt::Widget);
+  closeButton->hide();
+  layout()->setContentsMargins(6, 6, 6, 6);
+  page->setWidget(this);
 }
 
 void InstanceLifecycleDialog::showSnapshots() {
@@ -333,7 +352,7 @@ void InstanceLifecycleDialog::run(const QString &message, Work work, Done done) 
 }
 
 void InstanceLifecycleDialog::reject() {
-  if (!busy)
+  if (!busy && isWindow())
     QDialog::reject();
 }
 
@@ -342,6 +361,7 @@ void InstanceLifecycleDialog::setBusy(bool value) {
   tabs->setEnabled(!value);
   closeButton->setEnabled(!value);
   progress->setVisible(value);
+  emit busyChanged(value);
 }
 
 void InstanceLifecycleDialog::updateActions() {
@@ -508,6 +528,7 @@ void InstanceLifecycleDialog::snapshot(const QString &world, bool configuration)
                                : lc::createWorldSnapshot(game, world, description);
       },
       [this, configuration](const auto &) {
+        emit contentsChanged();
         const auto page = configuration ? 3 : 1;
         if (tabs->currentIndex() != page)
           tabs->setCurrentIndex(page);
@@ -672,6 +693,7 @@ void InstanceLifecycleDialog::confirm(const Preview &plan) {
       tr("正在复核文件并写入…"), [plan] { return lc::restore(plan); },
       [this, plan](const auto &result) {
         if (!plan.world().isEmpty()) {
+          emit contentsChanged();
           if (tabs->currentIndex() == 2)
             reloadWorlds();
           else

@@ -332,13 +332,14 @@ std::expected<void, QString> AppContext::saveOfflineProfiles() {
     return result;
 }
 
-void AppContext::saveOnlineProfiles(std::function<void(bool, const QString &)> done) {
+void AppContext::saveOnlineProfiles(std::function<void(bool, const QString &)> done,
+        const QList<MicrosoftOnlineProfile> &persisted) {
     if (!onlineProfilesManager) {
         if (done)
             done(false, QCoreApplication::translate("AppContext", "游戏账号列表尚未就绪，请稍后重试。"));
         return;
     }
-    onlineProfilesManager->writeAsync(std::move(done));
+    onlineProfilesManager->writeAsync(std::move(done), persisted);
 }
 
 bool AppContext::lastOnlineProfilesCommitted() const {

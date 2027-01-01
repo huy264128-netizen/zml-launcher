@@ -59,8 +59,8 @@ private:
     QAction *removeEmpty;
     QAction *move;
     QAction *renameInstance = nullptr;
-    QAction *trashInstance = nullptr;
-    QAction *openTrash = nullptr;
+    QAction *deleteInstance = nullptr;
+    QAction *legacyInstances = nullptr;
     QHash<QString, QTreeWidgetItem *> items;
     bool validTree = false;
 };

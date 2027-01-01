@@ -73,6 +73,8 @@ QString fieldName(const lc::SnapshotChange &change) {
   }
   if (name == "selectedJvm")
     return QObject::tr("Java 路径");
+  if (name == "usePrimeRun")
+    return QStringLiteral("prime-run");
   if (name == "useGraalVM")
     return QObject::tr("使用 GraalVM 启动");
   if (name == "jvmArguments")

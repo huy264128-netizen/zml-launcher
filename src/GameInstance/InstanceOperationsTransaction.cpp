@@ -167,9 +167,17 @@ bool Transaction::clean() {
     return QFile::remove(stage.filePath("journal.jsonl")) && QDir().rmdir(stage.path());
 }
 
-QString Transaction::finish() {
+void Transaction::commit() {
     verifyParents(plan, stage.filePath("journal.jsonl"));
     journal(stage, {{"committed", true}});
+}
+
+QString Transaction::finish() {
+    if (plan.change.operation == Operation::Delete) {
+        const auto result = run([&] { plan.removeFiles(); });
+        if (!result)
+            return result.error() + QCoreApplication::translate("GameInstance", "\n实例已移除，部分文件未能删除，请检查：%1").arg(stage.path());
+    }
     return clean() ? QString{} : QCoreApplication::translate("GameInstance", "操作已完成，但仍有临时文件未清理，请检查：%1").arg(stage.path());
 }
 
@@ -205,12 +213,16 @@ void Plan::publish() {
     try {
         const auto tree = root.filePath("zml/instanceNodes.json");
         const auto selection = root.filePath("zml/instanceSelection.json");
-        tx.createDirectory(game.filePath("zml"));
+        const bool deleting = change.operation == Operation::Delete;
+        if (!deleting) tx.createDirectory(game.filePath("zml"));
         auto moving = cloudLock(game);
         std::vector<std::unique_ptr<QLockFile>> readers;
         for (const auto &path : std::as_const(affected))
             if (path != game.path() && path != destination.path()) readers.push_back(cloudLock(QDir(path)));
-        if (change.operation == Operation::Trash) {
+        if (deleting) {
+            destination = QDir(tx.stagePath("game"));
+            nextHistory = QDir(tx.stagePath("history"));
+        } else if (change.operation == Operation::Trash) {
             tx.createDirectory(root.filePath(trashPath));
             require(!occupied(QFileInfo(trash.path())), QCoreApplication::translate("GameInstance", "回收站目录已被占用。"));
             tx.createDirectory(trash.path());
@@ -275,12 +287,18 @@ void Plan::publish() {
             require(trash.isEmpty(allEntries), QCoreApplication::translate("GameInstance", "回收站内出现额外文件，已停止恢复。"));
             tx.move(trash.path(), tx.stagePath("empty-entry"));
         }
+        if (deleting) {
+            checkWorlds(destination);
+            relocateRemovals();
+        }
         checkpoint(cancel);
-        change.warning = tx.finish();
+        tx.commit();
     } catch (const Failure &error) {
         tx.rollback(error.message);
     } catch (...) {
         tx.rollback(QCoreApplication::translate("GameInstance", "实例变更异常中断。"));
     }
+    // 分组和选择已提交，释放同步锁后才开始逐项删除。中途失败不能还原残缺的实例。
+    change.warning = tx.finish();
 }
 } // namespace zml::instances::detail

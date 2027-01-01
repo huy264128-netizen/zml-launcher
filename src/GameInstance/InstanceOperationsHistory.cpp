@@ -108,13 +108,14 @@ void Plan::prepareHistory() {
     history = change.operation == Operation::Restore
         ? QDir(trash.filePath("history"))
         : activeHistory(root, change.versionAsInstance, change.name);
+    watchDirectory(history, true);
+    change.hadHistory = history.exists();
+    if (change.operation == Operation::Delete) return;
     nextHistory = change.operation == Operation::Trash
         ? QDir(trash.filePath("history"))
         : activeHistory(root, change.versionAsInstance, change.newName);
     require(!occupied(QFileInfo(nextHistory.path())),
             QCoreApplication::translate("GameInstance", "目标名称已有快照历史，不能混用两个实例的历史。"));
-    watchDirectory(history, true);
-    change.hadHistory = history.exists();
     if (change.operation == Operation::Restore)
         require(change.hadHistory == entry.hadHistory, QCoreApplication::translate("GameInstance", "回收站中的历史目录已变化。"));
     else

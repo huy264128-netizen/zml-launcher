@@ -178,7 +178,7 @@ void Plan::prepareTree() {
     require(doc.isArray(), QCoreApplication::translate("GameInstance", "无法读取实例分组，请先修复 instanceNodes.json。"));
     const auto nodes = doc.array();
     const bool restoring = change.operation == Operation::Restore;
-    const bool removing = change.operation == Operation::Trash;
+    const bool removing = change.operation == Operation::Delete || change.operation == Operation::Trash;
     const auto target = folded(change.newName);
     QJsonArray next;
     QHash<QString, QString> parents;

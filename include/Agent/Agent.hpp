@@ -44,6 +44,7 @@ struct RunOptions {
       authorize;
   // 本地会话标识。缺省使用历史中第一条用户消息的 UUID。
   QUuid sessionId;
+  QString reasoningEffort; // 本轮所有请求（含工具续轮）共用。
 };
 
 class Agent final : public QObject {

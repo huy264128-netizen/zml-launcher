@@ -15,7 +15,7 @@ namespace zml::instances {
 template <class T> using Result = std::expected<T, QString>;
 using Cancel = std::shared_ptr<std::atomic_bool>;
 
-enum class Operation { Rename, Trash, Restore, Purge };
+enum class Operation { Rename, Trash, Restore, Purge, Delete };
 enum class Confirmation { Cancel, Proceed, DeletePermanently };
 
 struct TrashEntry {
@@ -67,12 +67,15 @@ private:
 
 // game 是 <游戏根>/instances/<名称> 或 <游戏根>/versions/<非托管名称>。
 [[nodiscard]] Result<Preview> previewRename(const QDir &game, const QString &name, Cancel cancel = {});
+// 直接删除实例和它的本地历史，不创建回收站条目。
+[[nodiscard]] Result<Preview> previewDelete(const QDir &game, Cancel cancel = {});
+// 兼容旧版回收站。
 [[nodiscard]] Result<Preview> previewTrash(const QDir &game, Cancel cancel = {});
 [[nodiscard]] Result<QList<TrashEntry>> trashEntries(const QDir &root, Cancel cancel = {});
 [[nodiscard]] Result<Preview> previewRestore(const QDir &root, const QString &id,
                                             const QString &newName = {}, Cancel cancel = {});
 [[nodiscard]] Result<Preview> previewPurge(const QDir &root, const QString &id, Cancel cancel = {});
-// Purge 必须传 DeletePermanently 和用户输入的原名。进入不可逆步骤后不再接受取消。
+// Delete 和 Purge 必须传 DeletePermanently，只有旧条目的 Purge 还需输入原名。
 [[nodiscard]] Result<Change> apply(const Preview &preview, Confirmation confirmation,
                                    const QString &typedName = {}, Cancel cancel = {});
 // 兼容尚未改名或移入回收站的旧实例，空字符串表示还未分配 ID。

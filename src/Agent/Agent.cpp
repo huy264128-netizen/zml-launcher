@@ -301,7 +301,7 @@ void Agent::sendGenerateRequest() {
   const bool chatgpt = model.protocol == Protocol::ChatGpt;
   const bool wireStream = options.stream || model.capabilities().requiresStream;
   auto url = model.endpoint(wireStream);
-  auto body = model.encode(*request);
+  auto body = model.encode(*request, options.reasoningEffort);
   if (!body)
     return fail(body.error());
   std::shared_ptr<Stream> stream;
@@ -354,6 +354,12 @@ void Agent::sendGenerateRequest() {
     response->deleteLater();
     const auto status =
         response->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+    if ((status == 400 || status == 422) && !options.reasoningEffort.isEmpty())
+      return fail(
+          QCoreApplication::translate(
+              "Agent", "服务拒绝了请求参数 (HTTP "
+                       "%1)。请检查模型设置，或将思考强度改为默认后重试。")
+              .arg(status));
     if (response->error() != QNetworkReply::NoError || status < 200 ||
         status >= 300)
       return fail(requestError(status, response->error()));

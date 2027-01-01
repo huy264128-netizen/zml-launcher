@@ -18,6 +18,7 @@ public final class RunFixture {
         // Deliberately put the mock token in a thread name as well as across two log chunks.
         Thread.currentThread().setName(tag + ":" + token);
         System.out.println(tag + ":READY " + user);
+        System.out.println(tag + ":JVM=" + java.lang.management.ManagementFactory.getRuntimeMXBean().getName());
         System.err.println(tag + ":stderr");
         System.out.print("secret=" + token.substring(0, 8));
         System.out.flush();

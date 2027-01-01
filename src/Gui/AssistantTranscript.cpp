@@ -1,9 +1,8 @@
 #include "Gui/AssistantTranscript.hpp"
+#include "Gui/Clipboard.hpp"
 #include <QAbstractTextDocumentLayout>
-#include <QClipboard>
 #include <QEvent>
 #include <QFontDatabase>
-#include <QGuiApplication>
 #include <QImage>
 #include <QLabel>
 #include <QMimeData>
@@ -221,7 +220,7 @@ public:
                               : AssistantTranscript::tr("复制消息"));
     copy->setAccessibleName(AssistantTranscript::tr("复制%1的消息").arg(name));
     connect(copy, &QToolButton::clicked, this, [this, copy] {
-      QGuiApplication::clipboard()->setText(source);
+      zml::copyTextToClipboard(source);
       copy->setText(AssistantTranscript::tr("已复制"));
       QTimer::singleShot(1200, copy, [copy] {
         copy->setText(AssistantTranscript::tr("复制"));

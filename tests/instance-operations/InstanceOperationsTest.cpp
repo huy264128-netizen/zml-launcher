@@ -279,6 +279,127 @@ private slots:
         QCOMPARE(*identity, renamed->instanceId);
     }
 
+    void directDeletion() {
+        QTemporaryDir temp;
+        const QDir root(temp.path()), game(root.filePath("instances/A"));
+        QVERIFY(independent(game));
+        QVERIFY(independent(QDir(root.filePath("instances/Other"))));
+        QVERIFY(put(game.filePath("saves/Test/level.dat"), "world"));
+        QVERIFY(put(game.filePath("config/.hidden"), "settings"));
+        const auto shared = root.filePath(".modlib/shared.jar");
+        QVERIFY(put(shared, "keep"));
+        QVERIFY(game.mkdir("mods"));
+        QVERIFY(createHardLink(QFileInfo(shared).filesystemFilePath(),
+                              QFileInfo(game.filePath("mods/mod.jar")).filesystemFilePath()));
+        const auto tree = root.filePath("zml/instanceNodes.json");
+        const auto selection = root.filePath("zml/instanceSelection.json");
+        QVERIFY(put(tree, R"([{"parent":"组","child":"A"}])"));
+        QVERIFY(put(selection, R"({"selectedInstance":"A","extra":true})"));
+        CHECK_RESULT(lifecycle::createSnapshot(game, "world"));
+        const auto history = historyDir(root, "instances/A");
+        const auto digest = QString::fromLatin1(detail::hash("world"));
+        const auto object = root.filePath("zml/snapshots/objects/" + digest.left(2) + '/' + digest);
+        QCOMPARE(get(object), "world");
+        const auto plan = previewDelete(game);
+        CHECK_RESULT(plan);
+        QVERIFY(plan->change().hadHistory && plan->change().trashId.isEmpty());
+        QVERIFY(!game.exists("zml/instance-id.json"));
+        QVERIFY(!proceed(plan));
+        QVERIFY(!zml::instances::apply(*plan, Confirmation::Cancel));
+        {
+            const auto busy = InstanceModLock::acquire(game);
+            CHECK_RESULT(busy);
+            QVERIFY(!zml::instances::apply(*plan, Confirmation::DeletePermanently));
+        }
+        QVERIFY(put(game.filePath("late.txt"), "new"));
+        QVERIFY(!zml::instances::apply(*plan, Confirmation::DeletePermanently));
+        QCOMPARE(get(game.filePath("late.txt")), "new");
+        QVERIFY(history.exists());
+        const auto checked = previewDelete(game);
+        CHECK_RESULT(checked);
+        const auto result = zml::instances::apply(*checked, Confirmation::DeletePermanently);
+        CHECK_RESULT(result);
+        QVERIFY2(result->warning.isEmpty(), qPrintable(result->warning));
+        QVERIFY(!game.exists() && !history.exists());
+        QVERIFY(!root.exists("zml/instance-trash"));
+        QVERIFY(QDir(root.filePath("zml")).entryList({".instance-operation-*"}, detail::allEntries).isEmpty());
+        QVERIFY(root.exists("instances/Other/zml/config.json"));
+        QCOMPARE(get(object), "world");
+        QCOMPARE(get(shared), "keep");
+        QCOMPARE(json(selection)["selectedInstance"].toString(), "");
+        QVERIFY(json(selection)["extra"].toBool());
+        const auto nodes = QJsonDocument::fromJson(get(tree)).array();
+        QCOMPARE(nodes.size(), 1);
+        QCOMPARE(nodes.first().toObject()["child"].toString(), "组");
+    }
+
+    void directVersionDeletion() {
+        QTemporaryDir temp;
+        const QDir root(temp.path()), base(root.filePath("versions/Base")), child(root.filePath("versions/Child"));
+        QVERIFY(versionFile(base));
+        QVERIFY(versionFile(child, {{"inheritsFrom", "Base"}}));
+        QVERIFY(!previewDelete(base));
+        const auto plan = previewDelete(child);
+        CHECK_RESULT(plan);
+        QVERIFY(!root.exists("zml"));
+        const auto result = zml::instances::apply(*plan, Confirmation::DeletePermanently);
+        CHECK_RESULT(result);
+        QVERIFY2(result->warning.isEmpty(), qPrintable(result->warning));
+        QVERIFY(!child.exists() && base.exists("Base.json"));
+        QVERIFY(!root.exists("zml/instance-trash"));
+        QVERIFY(put(base.filePath("zml/version.json"), R"({"managed":true})"));
+        QVERIFY(!previewDelete(base));
+    }
+
+    void rollbackDirectDeletion() {
+        QTemporaryDir temp;
+        const QDir root(temp.path()), game(root.filePath("instances/A"));
+        QVERIFY(independent(game));
+        const auto tree = root.filePath("zml/instanceNodes.json");
+        const auto selection = root.filePath("zml/instanceSelection.json");
+        QVERIFY(put(tree, R"([{"parent":"组","child":"A"}])"));
+        QVERIFY(put(selection, R"({"selectedInstance":"A"})"));
+        const auto original = get(tree);
+        const auto full = lifecycle::createSnapshot(game, "keep");
+        CHECK_RESULT(full);
+        const auto plan = previewDelete(game);
+        CHECK_RESULT(plan);
+        detail::beforeTreeCommit = [&] {
+            QVERIFY(!game.exists() && !root.exists("zml/instance-trash"));
+            QVERIFY(put(selection, R"({"selectedInstance":"","external":true})"));
+        };
+        QVERIFY(!zml::instances::apply(*plan, Confirmation::DeletePermanently));
+        QVERIFY(game.exists("zml/config.json") && QDir(*full).exists());
+        QCOMPARE(get(tree), original);
+        QVERIFY(json(selection)["external"].toBool());
+        QVERIFY(!root.exists("zml/instance-trash"));
+    }
+
+    void unexpectedFileDuringDeletion() {
+        QTemporaryDir temp;
+        const QDir root(temp.path()), game(root.filePath("instances/A"));
+        QVERIFY(independent(game));
+        QVERIFY(independent(QDir(root.filePath("instances/Other"))));
+        const auto selection = root.filePath("zml/instanceSelection.json");
+        QVERIFY(put(selection, R"({"selectedInstance":"Other"})"));
+        const auto plan = previewDelete(game);
+        CHECK_RESULT(plan);
+        QString extra;
+        detail::beforeTreeCommit = [&] {
+            const QDir zml(root.filePath("zml"));
+            const auto pending = zml.entryList({".instance-operation-*"}, detail::allEntries);
+            QCOMPARE(pending.size(), 1);
+            extra = zml.filePath(pending.first() + "/game/external.txt");
+            QVERIFY(put(extra, "keep"));
+        };
+        const auto result = zml::instances::apply(*plan, Confirmation::DeletePermanently);
+        CHECK_RESULT(result);
+        QVERIFY(!result->warning.isEmpty());
+        QCOMPARE(get(extra), "keep");
+        QVERIFY(!game.exists() && !root.exists("zml/instance-trash"));
+        QCOMPARE(json(selection)["selectedInstance"].toString(), "Other");
+    }
+
     void permanentDeletion() {
         QTemporaryDir temp;
         QVERIFY(temp.isValid());
@@ -826,6 +947,9 @@ private slots:
         QVERIFY(QFile::link(outside.path(), game.filePath("saves/bad")));
         QVERIFY(!previewTrash(game));
         QVERIFY(QFile::remove(game.filePath("saves/bad")));
+        QVERIFY(QFile::link(outside.path(), game.filePath("other")));
+        QVERIFY(!previewDelete(game));
+        QVERIFY(QFile::remove(game.filePath("other")));
         const auto trash = proceed(previewTrash(game));
         CHECK_RESULT(trash);
         const QDir entry(root.filePath("zml/instance-trash/" + trash->trashId));
@@ -963,8 +1087,9 @@ private slots:
         QSignalSpy failed(&widget, &InstanceTreeWidget::operationFailed);
         QSignalSpy aborted(&widget, &InstanceTreeWidget::instanceMoveAborted);
         auto *rename = widget.findChild<QAction *>("renameInstanceAction");
-        auto *remove = widget.findChild<QAction *>("trashInstanceAction");
+        auto *remove = widget.findChild<QAction *>("deleteInstanceAction");
         QVERIFY(rename && remove);
+        QVERIFY(!widget.findChild<QAction *>("trashInstanceAction"));
         tree->setCurrentItem(group);
         QVERIFY(!rename->isEnabled() && !remove->isEnabled());
         QVERIFY(widget.renameFolderAction()->isEnabled());
@@ -1021,14 +1146,21 @@ private slots:
         QCOMPARE(directory.instanceChildren("组"), QStringList{"B"});
         QCOMPARE(tree->currentItem()->text(0), "B");
         QVERIFY(widget.findChild<QLabel *>("selectedInstanceLabel")->text().contains("B"));
-        QVERIFY(chooseAction(tree, tree->currentItem(), "trashInstanceAction"));
+        QVERIFY(chooseAction(tree, tree->currentItem(), "deleteInstanceAction"));
         edit = dialog(widget);
         QVERIFY(edit);
         QTRY_VERIFY(button(edit, "confirmInstanceOperation")->isVisible());
+        QVERIFY(button(edit, "confirmInstanceOperation")->isEnabled());
+        QVERIFY(!edit->findChild<QLineEdit *>("instancePurgeName")->isVisible());
+        QVERIFY(button(edit, "confirmInstanceOperation")->property("danger").toBool());
+        QVERIFY(!button(edit, "previewInstanceOperation")->isVisible());
+        const auto message = edit->findChild<QLabel *>("instanceOperationSummary")->text();
+        QVERIFY(message.contains("「B」") && message.contains("无法恢复"));
+        capture(edit, "delete-instance");
         button(edit, "cancelInstanceOperation")->click();
         QTRY_VERIFY(!edit);
         QVERIFY(root.exists("instances/B"));
-        QVERIFY(chooseAction(tree, tree->currentItem(), "trashInstanceAction"));
+        QVERIFY(chooseAction(tree, tree->currentItem(), "deleteInstanceAction"));
         edit = dialog(widget);
         QVERIFY(edit);
         QTRY_VERIFY(button(edit, "confirmInstanceOperation")->isVisible());
@@ -1037,9 +1169,26 @@ private slots:
         QTRY_VERIFY(!edit);
         QVERIFY(directory.instances.isEmpty());
         QVERIFY(directory.selectedInstance.isEmpty());
+        QVERIFY(!root.exists("instances/B") && !root.exists("zml/instance-trash"));
+        QVERIFY(!chooseAction(tree, tree->topLevelItem(0), "legacyInstancesAction"));
+    }
 
-        QVERIFY(chooseAction(tree, tree->topLevelItem(0), "instanceTrashAction"));
-        edit = dialog(widget);
+    void legacyRestoreMenu() {
+        QTemporaryDir temp;
+        AppContext context(QDir(temp.filePath("profile")));
+        const QDir root(temp.filePath("game")), game(root.filePath("instances/B"));
+        QVERIFY(independent(game));
+        QVERIFY(put(root.filePath("zml/instanceSelection.json"), R"({"selectedInstance":"B"})"));
+        CHECK_RESULT(proceed(previewTrash(game)));
+        auto directory = DotMinecraft::create(root, context);
+        InstanceTreeWidget widget(directory);
+        widget.enableInstanceOperations();
+        widget.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&widget));
+        auto *tree = widget.findChild<QTreeWidget *>("instanceTree");
+        QSignalSpy changed(&widget, &InstanceTreeWidget::instancesChanged);
+        QVERIFY(chooseAction(tree, tree->topLevelItem(0), "legacyInstancesAction"));
+        QPointer<QDialog> edit = dialog(widget);
         QVERIFY(edit);
         auto *list = edit->findChild<QTreeWidget *>("instanceTrashEntries");
         QTRY_COMPARE(list->topLevelItemCount(), 1);
@@ -1050,7 +1199,7 @@ private slots:
         button(edit, "previewInstanceOperation")->click();
         QTRY_VERIFY(button(edit, "confirmInstanceOperation")->isVisible());
         button(edit, "confirmInstanceOperation")->click();
-        QTRY_COMPARE(changed.count(), 3);
+        QTRY_COMPARE(changed.count(), 1);
         QTRY_VERIFY(!edit);
         QCOMPARE(directory.selectedInstance, "Restored");
         QCOMPARE(tree->currentItem()->text(0), "Restored");
@@ -1062,6 +1211,7 @@ private slots:
         AppContext context(QDir(temp.filePath("profile")));
         const QDir root(temp.filePath("game")), game(root.filePath("versions/Test"));
         QVERIFY(versionFile(game));
+        CHECK_RESULT(proceed(previewTrash(game)));
         auto directory = DotMinecraft::create(root, context);
         InstanceTreeWidget widget(directory);
         widget.resize(500, 380);
@@ -1069,15 +1219,8 @@ private slots:
         widget.show();
         QVERIFY(QTest::qWaitForWindowExposed(&widget));
         auto *tree = widget.findChild<QTreeWidget *>("instanceTree");
-        QVERIFY(chooseAction(tree, tree->topLevelItem(0)->child(0), "trashInstanceAction"));
+        QVERIFY(chooseAction(tree, tree->topLevelItem(0), "legacyInstancesAction"));
         QPointer<QDialog> edit = dialog(widget);
-        QVERIFY(edit);
-        QTRY_VERIFY(button(edit, "confirmInstanceOperation")->isVisible());
-        button(edit, "confirmInstanceOperation")->click();
-        QTRY_VERIFY(!edit);
-        QVERIFY(directory.instances.isEmpty());
-        QVERIFY(chooseAction(tree, tree->topLevelItem(0), "instanceTrashAction"));
-        edit = dialog(widget);
         QVERIFY(edit);
         QTRY_VERIFY(button(edit, "previewInstancePurge")->isEnabled());
         auto *list = edit->findChild<QTreeWidget *>("instanceTrashEntries");
@@ -1117,12 +1260,7 @@ private slots:
         const auto empty = trashEntries(root);
         CHECK_RESULT(empty);
         QVERIFY(empty->isEmpty());
-        QVERIFY(chooseAction(tree, tree->topLevelItem(0), "instanceTrashAction"));
-        edit = dialog(widget);
-        QVERIFY(edit);
-        QTRY_VERIFY(edit->findChild<QLabel *>("instanceOperationSummary")->text().contains("为空"));
-        QVERIFY(!button(edit, "previewInstancePurge")->isEnabled());
-        button(edit, "cancelInstanceOperation")->click();
+        QVERIFY(!chooseAction(tree, tree->topLevelItem(0), "legacyInstancesAction"));
     }
 
 #ifdef ZML_TEST_STORAGE_AUDIT

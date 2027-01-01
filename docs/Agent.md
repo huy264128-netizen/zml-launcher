@@ -66,9 +66,19 @@ void ask(QObject *owner, Model model, int minimumJava) {
 
 默认流式显示回复。使用 API 时可以取消勾选流式回复。ChatGPT 登录始终通过流接收，取消勾选后一次显示完整回复。请求超时可设为 1 到 600 秒，默认 60 秒。流式请求按读取空闲时间计时，非流式请求和每批工具分别计时。
 
-启动器首次打开助手或助手设置时读取应用配置目录下的 `assistant.json` 和对应钥匙串条目。JSON 保存配置 ID、协议、根地址、模型 ID、流式开关、超时、上下文预算、工具选项和凭据引用。首项为当前已保存配置。保存的 API 密钥和 ChatGPT 登录凭据由系统钥匙串管理，使用独立命名空间并绑定到协议和地址。无法读取时可检查文件和钥匙串后点“重新读取”，或仅本次使用。找不到密钥时请重新输入。
+启动器首次打开助手或助手设置时读取应用配置目录下的 `assistant.json` 和对应钥匙串条目。JSON 保存配置 ID、协议、根地址、模型 ID、思考强度、流式开关、超时、上下文预算、工具选项和凭据引用。首项为当前已保存配置。保存的 API 密钥和 ChatGPT 登录凭据由系统钥匙串管理，使用独立命名空间并绑定到协议和地址。无法读取时可检查文件和钥匙串后点“重新读取”，或仅本次使用。找不到密钥时请重新输入。
 
 “清除配置”会请求删除已保存的密钥并移除本地配置。换密钥时先写入新条目，再原子替换 JSON，最后清理旧条目。文件发布失败时保留原配置并尝试清理新条目。钥匙串和文件系统无法一起原子提交，异常退出或清理失败可能留下无用条目。
+
+### 思考强度
+
+在“设置 → AI 助手”中为当前模型配置选择思考强度。“默认”由模型服务决定，旧配置也沿用此行为。较高的档位可能增加等待时间和费用。可以用“测试连接”验证所选档位，若服务拒绝该档位，请改回“默认”。
+
+在聊天输入框下方，点击模型按钮旁的“思考强度”可临时调整当前对话。选择从下一条消息开始生效，工具续轮沿用同一档位。切换档位保留历史和草稿。新对话、打开历史会话、切换实例或模型配置时，恢复对应配置的设置。
+
+- [OpenAI 接口](https://developers.openai.com/api/reference/resources/chat/subresources/completions/methods/create)按协议分别使用 `reasoning.effort`（Responses 和 ChatGPT 登录）或 `reasoning_effort`（Chat Completions）。具体档位取决于模型和服务。
+- [Gemini](https://ai.google.dev/api/generate-content) 使用 `generationConfig.thinkingConfig.thinkingLevel`。Gemini 1.x 和 2.x 不发送该参数。
+- 使用 [DeepSeek](https://api-docs.deepseek.com/guides/thinking_mode/) 预设时，普通聊天可以调整强度。关联实例后，启动器为工具请求关闭思考，选择器显示“关闭”。
 
 ## 流式聊天
 

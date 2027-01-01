@@ -314,7 +314,7 @@ void JniProcessGameRunner::launch() {
     result.reset();
     snapshotPending = false;
     protocolError = false;
-    process.setWorkingDirectory(plan.workingDirectory.absolutePath());
+    configureGameProcess(process, plan.workingDirectory);
     QPointer guard(this);
     process.start(QCoreApplication::applicationFilePath(), {QString::fromLatin1(hostFlag)});
     if (guard && active && !sendPacket(process, Launch, bytes))

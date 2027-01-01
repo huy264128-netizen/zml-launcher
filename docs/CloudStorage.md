@@ -9,15 +9,15 @@
 | 服务 | 需要填写 | 检测内容 |
 | --- | --- | --- |
 | WebDAV | 最终 HTTPS 目录地址、用户名、密码或应用密码 | Basic 认证，OPTIONS 和 Depth 0 PROPFIND，读取目录属性、可选 ACL 和剩余空间。不会跟随重定向 |
-| Google Drive | 启用 Drive API 的桌面应用 Client ID 和 Client Secret | 在 drive.file 授权范围内查询一页文件 ID 和 storageQuota |
-| OneDrive | 注册桌面回调 http://localhost/ 的 Microsoft Entra 应用 Client ID | 使用 Files.ReadWrite.AppFolder 和 offline_access，在应用文件夹内查询一页子项 ID |
+| Google Drive | 默认使用 ZML。自定义时填写已启用 Drive API 的桌面应用 Client ID 和 Client Secret | 在 drive.file 授权范围内查询一页文件 ID 和 storageQuota |
+| OneDrive | 个人账号默认使用 ZML。自定义时填写已注册桌面回调 http://localhost/ 的 Microsoft Entra 应用 Client ID | 使用 Files.ReadWrite.AppFolder 和 offline_access，在应用文件夹内查询一页子项 ID |
 | Dropbox | 建议使用 App Folder 应用，将 App key 填入 Client ID。登记精确回调 http://localhost:53683/ | 查询应用目录与空间用量，申请 files.metadata.read、files.content.read、files.content.write 和 account_info.read |
 | S3 兼容存储 | HTTPS 桶地址、签名区域、Access Key ID 和 Secret Access Key | 使用 SigV4 请求 ListObjectsV2，最多返回一个键。需要 ListBucket 权限 |
 | 本地文件夹 | 已存在的绝对路径，可为已挂载网盘目录 | 后台检查目录属性、卷只读标志和可用空间。不能据此判断网盘客户端是否在线或已经上传 |
 
 S3 可填写虚拟主机形式的桶地址，也可填写服务端支持的路径形式，如 `https://storage.example.org/my-bucket`。当前使用长期密钥，不支持临时会话令牌。WebDAV 和 S3 的地址不能携带用户信息、查询参数或片段。请不要将凭据放进名称、地址、路径等普通字段。
 
-新建 Google Drive 账号时，若界面提示可使用 ZML，应用 ID 和密钥两项留空即可点击「授权并保存」。也可以同时填写自建桌面应用的两项凭据。已有账号沿用原应用。未[配置构建凭据](CI.md)时需自行填写。OneDrive 和 Dropbox 仍需自建应用。
+新建个人 OneDrive 或 Google Drive 账号时，填写名称后点击「授权并保存」即可。勾选「使用自定义应用」可改用自己的应用，Google 需同时填写 ID 和密钥。未[配置 Google 构建凭据](CI.md)时直接显示手填字段。已有账号继续使用原应用。Dropbox 仍需自建应用。
 
 授权流程使用 PKCE S256 和本机回环回调。Google 和微软使用动态端口，Dropbox 使用固定端口 53683。OneDrive 与 Minecraft 游戏账号分别授权。参考 [Google 桌面 OAuth](https://developers.google.com/identity/protocols/oauth2/native-app)、[Drive 权限](https://developers.google.com/workspace/drive/api/guides/api-specific-auth)、[OneDrive 应用目录](https://learn.microsoft.com/graph/onedrive-sharepoint-appfolder) 和 [Dropbox 授权指南](https://developers.dropbox.com/oauth-guide)。
 

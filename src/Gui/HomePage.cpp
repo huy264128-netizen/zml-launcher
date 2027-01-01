@@ -1,4 +1,5 @@
 #include "Gui/HomePage.hpp"
+#include "Gui/Clipboard.hpp"
 #include "LauncherSpacing_p.hpp"
 #include "GettingStartedStep_p.hpp"
 #include "../Download/InstanceTaskObserver_p.hpp"
@@ -124,6 +125,17 @@ void updateSelectorHint(QComboBox *selector) {
     selector->setToolTip(selected ? selector->currentData(Qt::ToolTipRole).toString() : text);
     selector->setAccessibleDescription(text);
 }
+
+QString shellArgument(QString value) {
+#ifdef Q_OS_WIN
+    // PowerShell 也将弯引号识别为单引号，逐个加倍以保留原字符。
+    for (const auto c : {QChar('\''), QChar(0x2018), QChar(0x2019), QChar(0x201a), QChar(0x201b)})
+        value.replace(c, QString(2, c));
+#else
+    value.replace('\'', "'\\''");
+#endif
+    return '\'' + value + '\'';
+}
 }
 
 HomePage::HomePage(AppContext &context, DownloadManager &downloads, QWidget *parent, GameInstaller *managementInstaller)
@@ -138,7 +150,7 @@ HomePage::HomePage(AppContext &context, DownloadManager &downloads, QWidget *par
     layout->setContentsMargins(LauncherSpacing::page);
     layout->setSpacing(12);
     management->layout()->setContentsMargins(0, 0, 0, 0);
-    guide = new GettingStartedStep(this);
+    guide = new GettingStartedStep(this, [this] { updateGettingStarted(); });
     guide->hide();
     layout->addWidget(guide);
     // 窄窗口只滚动实例面板，让引导的操作按钮始终留在可见区域内。
@@ -165,8 +177,10 @@ HomePage::HomePage(AppContext &context, DownloadManager &downloads, QWidget *par
     connect(management->tabs, &QTabWidget::currentChanged, this, &HomePage::updateGettingStarted);
     connect(management, &InstanceManagementPage::selectedInstanceChanged, this, &HomePage::updateGettingStarted);
     auto *launchPanel = new QWidget(this);
+    launchPanel->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Maximum);
     auto *left = new QVBoxLayout(launchPanel);
     left->setContentsMargins(0, 0, 0, 0);
+    left->setSpacing(6);
 
     auto *right = new QWidget(this);
     auto *rightLayout = new QVBoxLayout(right);
@@ -185,7 +199,12 @@ HomePage::HomePage(AppContext &context, DownloadManager &downloads, QWidget *par
     sessionViews = new RunSessionsWidget(*sessions, right);
     rightLayout->addWidget(sessionViews);
     contentTabs.createTab(tr("游戏日志"), sessionViews->logPage());
-    contentTabs.createTab(tr("运行监控"), sessionViews->monitorPage());
+    // 监控图表有最小高度，独立滚动，避免隐藏的监控页把左下角的启动按钮推到窗口外。
+    auto *monitorScroll = new QScrollArea(right);
+    monitorScroll->setFrameShape(QFrame::NoFrame);
+    monitorScroll->setWidgetResizable(true);
+    monitorScroll->setWidget(sessionViews->monitorPage());
+    contentTabs.createTab(tr("运行监控"), monitorScroll);
 
     launchSettingsScroll = new QScrollArea(right);
     launchSettingsScroll->setFrameShape(QFrame::NoFrame);
@@ -261,6 +280,12 @@ HomePage::HomePage(AppContext &context, DownloadManager &downloads, QWidget *par
     graalVM = new QCheckBox(tr("使用 GraalVM 启动（实验性）"), settings);
     graalVM->setObjectName("useGraalVM");
     form->addRow(QString{}, graalVM);
+#ifdef Q_OS_LINUX
+    primeRun = new QCheckBox(tr("使用 prime-run 启动游戏"), settings);
+    primeRun->setObjectName("usePrimeRun");
+    primeRun->setToolTip(tr("适用于配有 NVIDIA 独立显卡的双显卡电脑。下次启动此实例时，游戏将请求使用独显渲染，可能增加耗电量。需要支持 PRIME 的 NVIDIA 驱动。"));
+    form->addRow(QString{}, primeRun);
+#endif
     javaAutoHint = plainLabel(settings, "javaAutoHint");
     form->addRow(QString{}, javaAutoHint);
     editArguments = new QPushButton(tr("设置内存和 JVM 参数…"), settings);
@@ -274,10 +299,17 @@ HomePage::HomePage(AppContext &context, DownloadManager &downloads, QWidget *par
     form->addRow(tr("运行方式（整个目录）"), backend);
     backendNote = plainLabel(settings, "backendNote");
     form->addRow(QString{}, backendNote);
+    exportCommand = new QPushButton(tr("导出启动命令"), settings);
+    exportCommand->setObjectName("exportLaunchCommand");
+    exportCommand->setToolTip(tr("复制当前实例的完整启动命令。"));
+    form->addRow(tr("CLI"), exportCommand);
+    auto *cliHint = plainLabel(settings);
+    cliHint->setText(tr("--launch 在当前进程中启动一次游戏，使用已保存的账号和 Java 设置。"));
+    form->addRow(QString{}, cliHint);
+    connect(exportCommand, &QPushButton::clicked, this, &HomePage::copyLaunchCommand);
     settingsStatus = plainLabel(launchSettingsPage, "launchSettingsStatus");
-    settingsLayout->addWidget(settingsStatus);
     auto *settingsButtons = new QHBoxLayout;
-    settingsButtons->addStretch();
+    settingsButtons->addWidget(settingsStatus, 1);
     saveSettings = new QPushButton(tr("保存启动设置"), launchSettingsPage);
     saveSettings->setObjectName("saveLaunchSettings");
     settingsButtons->addWidget(saveSettings);
@@ -322,12 +354,11 @@ HomePage::HomePage(AppContext &context, DownloadManager &downloads, QWidget *par
     launch->setObjectName("launchGame");
     launch->setMinimumHeight(50);
     launch->setDefault(true);
-    left->addWidget(launch);
     launchHint = plainLabel(launchPanel, "launchHint");
     left->addWidget(launchHint);
     connect(updater, &LauncherUpdater::stateChanged, this, [this] {
         if (updater->state() == LauncherUpdater::State::Installed)
-            status->setText(tr("启动器已更新，请退出并重新打开。"));
+            setLaunchStatus(tr("启动器已更新，请退出并重新打开。"));
     });
     if (!context.requireInit && context.settings.checkLauncherUpdates)
         QTimer::singleShot(0, updater, &LauncherUpdater::check);
@@ -337,6 +368,7 @@ HomePage::HomePage(AppContext &context, DownloadManager &downloads, QWidget *par
     error->setTextInteractionFlags(Qt::TextSelectableByMouse);
     error->hide();
     left->addWidget(error);
+    left->addWidget(launch);
 
     connect(management, &InstanceManagementPage::directoryLoaded, this, &HomePage::directoryLoaded);
     connect(management, &InstanceManagementPage::instancesChanged, this, [this] {
@@ -359,6 +391,9 @@ HomePage::HomePage(AppContext &context, DownloadManager &downloads, QWidget *par
     connect(onlineAccounts, &QComboBox::currentIndexChanged, settingsStatus, &QLabel::clear);
     connect(java, &QComboBox::currentTextChanged, settingsStatus, &QLabel::clear);
     connect(graalVM, &QCheckBox::toggled, settingsStatus, &QLabel::clear);
+#ifdef Q_OS_LINUX
+    connect(primeRun, &QCheckBox::toggled, settingsStatus, &QLabel::clear);
+#endif
     connect(graalVM, &QCheckBox::toggled, this, &HomePage::updateJavaHint);
     connect(backend, &QComboBox::currentIndexChanged, settingsStatus, &QLabel::clear);
     connect(java, &QComboBox::currentTextChanged, this, &HomePage::refreshLaunchOptions);
@@ -423,7 +458,7 @@ HomePage::HomePage(AppContext &context, DownloadManager &downloads, QWidget *par
     connect(sessions, &RunSessionManager::sessionRemoved, this, [this](RunSession *entry) {
         if (entry->instancePath() == workingDirectory->text()) {
             error->hide();
-            status->setText(tr("已移除这次运行的记录。"));
+            setLaunchStatus(tr("已移除这次运行的记录。"));
         }
     });
     connect(sessions, &RunSessionManager::sessionFinished, this, [this](const QUuid &id) {
@@ -476,6 +511,7 @@ void HomePage::openLauncherSettings() {
 
 void HomePage::showGettingStarted() {
     guideButton->hide();
+    guide->resetSelection();
     guide->show();
     updateGettingStarted();
 }
@@ -487,55 +523,78 @@ void HomePage::showLaunchSettings() {
 
 void HomePage::updateGettingStarted() {
     if (guide->isHidden()) return;
-    if (management->busy || repairTarget) {
-        guide->setStep(2, tr("正在处理实例"), tr("请等待当前操作完成。下载进度可以在「下载中心」查看。"));
-    } else if (savingAccounts || authSession->isBusy() || reloadingAccounts || (loadingAccounts && !onlineLoadFailed)) {
-        guide->setStep(3, tr("正在处理微软账号"), tr("请等待账号读取或登录完成。"));
-    } else if (!directoryMatchesInput()) {
-        guide->setStep(1, tr("选择游戏目录"),
-                       tr("输入路径后点「加载目录」，或在常规设置中选择存放游戏的文件夹。"),
-                       tr("设置目录"), [this] { openLauncherSettings(); });
-    } else if (management->creating && management->tabs->currentWidget() == management->settings) {
-        guide->setStep(2, tr("创建游戏实例"),
-                       tr("填好名称，选择 Minecraft 版本，再点「创建并安装」。玩原版时，模组加载器全部保留为「无」。"));
-    } else if (!versions->count()) {
-        guide->setStep(2, tr("创建第一个游戏实例"),
-                       tr("每个实例都有独立的存档和模组。可以从原版开始，也可以在左侧导入整合包。"),
-                       tr("新建实例"), [this] {
-            // 返回填写中的表单时保留名称和版本选择。
-            if (management->creating) management->tabs->setCurrentWidget(management->settings);
-            else management->newButton->click();
-            management->instanceName->setFocus();
-        });
-    } else if (versions->currentIndex() < 0) {
-        guide->setStep(2, tr("选择游戏实例"),
-                       tr("双击左侧的实例名称，或在「启动设置」中选择要玩的实例。"),
-                       tr("选择实例"), [this] {
-            showLaunchSettings();
-            versions->setFocus();
-        });
-    } else if (onlineLoadFailed || !onlineAccounts->count()) {
-        guide->setStep(3, onlineLoadFailed ? tr("重新读取微软账号") : tr("登录微软账号"),
-                       onlineLoadFailed ? accountHint()
-                           : tr("请登录拥有 Minecraft Java 版的微软账号。登录成功后，点顶栏「首页」继续。"),
-                       tr("游戏账号"), [this] { emit settingsRequested(QStringLiteral("accounts")); });
-    } else if (onlineAccounts->currentIndex() < 0) {
-        guide->setStep(3, tr("选择微软账号"), accountHint(), tr("选择账号"), [this] {
-            showLaunchSettings();
-            onlineAccounts->setFocus();
-        });
+    const bool instanceBusy = management->busy || repairTarget;
+    const bool accountBusy = savingAccounts || authSession->isBusy() || reloadingAccounts ||
+                             (loadingAccounts && !onlineLoadFailed);
+    const bool directoryReady = directoryMatchesInput();
+    const bool creating = management->creating && management->tabs->currentWidget() == management->settings;
+    const bool instanceReady = directoryReady && versions->currentIndex() >= 0;
+    const bool accountReady = !onlineLoadFailed && onlineAccounts->currentIndex() >= 0;
+    int suggested = 4;
+    if (instanceBusy) suggested = 2;
+    else if (accountBusy) suggested = 3;
+    else if (!directoryReady) suggested = 1;
+    else if (creating || !instanceReady) suggested = 2;
+    else if (!accountReady) suggested = 3;
+
+    const int step = guide->selectStep(suggested);
+    if (step == 1) {
+        guide->setContent(tr("选择游戏目录"),
+                          tr("输入路径后点「加载目录」，或在常规设置中选择存放游戏的文件夹。"),
+                          tr("设置目录"), [this] { openLauncherSettings(); });
+    } else if (step == 2) {
+        if (instanceBusy) {
+            guide->setContent(tr("正在处理实例"), tr("请等待当前操作完成。下载进度可以在「下载中心」查看。"));
+        } else if (!directoryReady) {
+            guide->setContent(tr("选择游戏实例"), tr("加载游戏目录后，可以新建实例、导入整合包或选择已有实例。"));
+        } else if (creating) {
+            guide->setContent(tr("创建游戏实例"),
+                              tr("填好名称，选择 Minecraft 版本，再点「创建并安装」。玩原版时，模组加载器全部保留为「无」。"));
+        } else if (!versions->count()) {
+            guide->setContent(tr("创建第一个游戏实例"),
+                              tr("每个实例都有独立的存档和模组。可以从原版开始，也可以在左侧导入整合包。"),
+                              tr("新建实例"), [this] {
+                // 返回填写中的表单时保留名称和版本选择。
+                if (management->creating) management->tabs->setCurrentWidget(management->settings);
+                else management->newButton->click();
+                management->instanceName->setFocus();
+            });
+        } else {
+            guide->setContent(tr("选择游戏实例"),
+                              tr("双击左侧的实例名称，或在「启动设置」中选择要玩的实例。"),
+                              tr("选择实例"), [this] {
+                showLaunchSettings();
+                versions->setFocus();
+            });
+        }
+    } else if (step == 3) {
+        if (accountBusy) {
+            guide->setContent(tr("正在处理微软账号"), tr("请等待账号读取或登录完成。"));
+        } else if (onlineLoadFailed || !onlineAccounts->count()) {
+            guide->setContent(onlineLoadFailed ? tr("重新读取微软账号") : tr("登录微软账号"),
+                              onlineLoadFailed ? accountHint()
+                                  : tr("请登录拥有 Minecraft Java 版的微软账号。登录成功后，点顶栏「首页」继续。"),
+                              tr("游戏账号"), [this] { emit settingsRequested(QStringLiteral("accounts")); });
+        } else {
+            guide->setContent(tr("选择微软账号"), tr("请在「启动设置」中选择微软账号。"), tr("选择账号"), [this] {
+                showLaunchSettings();
+                onlineAccounts->setFocus();
+            });
+        }
+    } else if (!instanceReady || !accountReady) {
+        guide->setContent(tr("启动游戏"), tr("选择游戏实例和微软账号后，点击左下角「启动游戏」。Java 默认按游戏版本自动匹配。"));
     } else if (const auto *entry = selectedRun(); entry && entry->active()) {
-        guide->setStep(4, tr("查看运行状态"), tr("在「启动与运行」中查看游戏日志和运行监控。"));
+        guide->setContent(tr("查看运行状态"), tr("在「启动与运行」中查看游戏日志和运行监控。"));
     } else if (!launch->isEnabled()) {
-        guide->setStep(4, tr("检查启动条件"), tr("在「启动诊断」中检查实例的游戏版本、Java 和账号。"),
-                       tr("启动诊断"), [this] {
+        guide->setContent(tr("检查启动条件"), tr("在「启动诊断」中检查实例的游戏版本、Java 和账号。"),
+                          tr("启动诊断"), [this] {
             management->tabs->setCurrentWidget(management->runtimePage);
             openDiagnostics();
         });
     } else {
-        guide->setStep(4, tr("启动游戏"),
-                       tr("点击左下角「启动游戏」。Java 默认按游戏版本自动匹配，也可以在「启动设置」中指定。"),
-                       tr("启动设置"), [this] { showLaunchSettings(); });
+        guide->setContent(tr("启动游戏"),
+                          tr("点击左下角「启动游戏」。Java 默认按游戏版本自动匹配，也可以在「启动设置」中指定。"),
+                          tr("启动设置"), [this] { showLaunchSettings(); });
     }
 }
 
@@ -815,13 +874,13 @@ void HomePage::directoryLoaded() {
     if (minecraft)
         backend->setCurrentIndex(backend->findData(minecraft->launchMode));
     if (!minecraft && !gameRoot->text().trimmed().isEmpty())
-        status->setText(tr("无法打开游戏目录，请检查路径和读写权限，或选择其他目录。"));
+        setLaunchStatus(tr("无法打开游戏目录，请检查路径和读写权限，或选择其他目录。"));
     else if (!minecraft)
-        status->setText(tr("点击「浏览…」选择已有的游戏目录，或点击「新建目录…」。"));
+        setLaunchStatus(tr("点击「浏览…」选择已有的游戏目录，或点击「新建目录…」。"));
     else if (versions->count() == 0)
-        status->setText(tr("点击「新建实例」选择游戏版本，或导入整合包。"));
+        setLaunchStatus(tr("点击「新建实例」选择游戏版本，或导入整合包。"));
     else
-        status->clear();
+        setLaunchStatus({});
     selectVersion();
 }
 
@@ -856,6 +915,9 @@ void HomePage::selectVersion() {
         if (auto *form = qobject_cast<QFormLayout *>(settings->layout()))
             form->setRowVisible(workingDirectory, false);
         graalVM->setChecked(false);
+#ifdef Q_OS_LINUX
+        primeRun->setChecked(false);
+#endif
         if (!context.settings.defaultAccount.isEmpty())
             onlineAccounts->setCurrentIndex(onlineAccounts->findData(context.settings.defaultAccount));
         updateJavaHint();
@@ -881,6 +943,9 @@ void HomePage::selectVersion() {
     if (auto *form = qobject_cast<QFormLayout *>(settings->layout()))
         form->setRowVisible(workingDirectory, true);
     graalVM->setChecked(instance.useGraalVM);
+#ifdef Q_OS_LINUX
+    primeRun->setChecked(instance.usePrimeRun);
+#endif
     if (!instance.selectedJvm.isEmpty()) {
         java->setEditText(instance.selectedJvm);
     } else {
@@ -900,7 +965,7 @@ void HomePage::selectVersion() {
     } else if (instance.versionError) showError(instance.versionError->message, instance.versionError->path);
     else {
         error->hide();
-        status->clear();
+        setLaunchStatus({});
     }
     updateActions();
     emit selectedInstanceChanged(instance.directory.path());
@@ -1029,7 +1094,7 @@ void HomePage::refreshSession(RunSession *entry) {
     if (entry == selectedRun()) {
         if (entry->error().isEmpty()) {
             error->hide();
-            status->setText(entry->status());
+            setLaunchStatus(entry->status());
         } else showError(entry->error(), entry->errorPath());
     }
     updateActions();
@@ -1173,7 +1238,7 @@ void HomePage::nextRefresh() {
 void HomePage::connectAuthentication() {
     connect(authSession, &MinecraftAuthSession::stageChanged, this, [this](const QString &msg) {
         authStatus->setText(msg);
-        if (const auto *entry = selectedRun(); entry && entry->id() == refreshing.runId) status->setText(msg);
+        if (const auto *entry = selectedRun(); entry && entry->id() == refreshing.runId) setLaunchStatus(msg);
     });
     connect(authSession, &MinecraftAuthSession::authenticated, this, [this](MicrosoftOnlineProfile profile) {
         const auto request = refreshing;
@@ -1291,11 +1356,19 @@ void HomePage::updateActions() {
     const bool manualAuth = authSession->isBusy() && refreshing.runId.isNull();
     management->navigation->setEnabled(!navigating);
     management->settings->setEnabled(!closing && !repairTarget);
+    if (!management->busy) {
+        for (auto *page : {management->lifecyclePage, management->migrationPage})
+            page->setEnabled(!navigating && management->tabs->isTabEnabled(management->tabs->indexOf(page)));
+    }
     const auto index = versions->currentIndex();
     const bool selected = directoryMatchesInput() && index >= 0 && index < minecraft->instances.size();
     editArguments->setEnabled(!blocked && selected);
+    exportCommand->setEnabled(!blocked && selected);
     graalVM->setEnabled(!blocked && selected);
     saveSettings->setEnabled(!blocked && !loadingAccounts && selected);
+#ifdef Q_OS_LINUX
+    primeRun->setEnabled(!blocked && selected);
+#endif
     const bool stopMode = manualAuth || active;
     if (launch->property("stopMode").toBool() != stopMode) {
         launch->setProperty("stopMode", stopMode);
@@ -1324,11 +1397,59 @@ void HomePage::updateActions() {
     emit settingsAccessChanged();
 }
 
+void HomePage::setLaunchStatus(const QString &message) {
+    status->setText(message);
+    status->setVisible(!message.isEmpty());
+    if (!message.isEmpty()) launchHint->hide();
+}
+
 void HomePage::showError(const QString &message, const QString &path) {
     launchHint->hide();
-    status->clear();
+    setLaunchStatus({});
     error->setText(path.isEmpty() ? message : message + '\n' + path);
     error->show();
+}
+
+void HomePage::copyLaunchCommand() {
+    const auto index = versions->currentIndex();
+    if (!directoryMatchesInput() || index < 0 || index >= minecraft->instances.size()) return;
+    const auto &instance = minecraft->instances.at(index);
+    const auto name = instance.name();
+    const auto &directory = minecraft->dotMinecraftDirectory;
+    const auto root = QDir::toNativeSeparators(directory.absolutePath());
+    const auto executable = QDir::toNativeSeparators(QCoreApplication::applicationFilePath());
+    const auto report = [this](const QString &text) {
+        settingsStatus->setText(text);
+        QTimer::singleShot(0, this, [this] {
+            launchSettingsScroll->ensureWidgetVisible(settingsStatus);
+        });
+    };
+    if (name != versions->currentData().toString() || !instance.directory.exists() ||
+        std::none_of(context.minecraftDirs.cbegin(), context.minecraftDirs.cend(), [&](const DotMinecraft &item) {
+            return item.dotMinecraftDirectory.canonicalPath() == directory.canonicalPath();
+        })) {
+        report(tr("请确认实例仍然存在，并保存启动设置以登记游戏目录。"));
+        return;
+    }
+    const auto invalid = [](const QString &value) {
+        return value.contains('\n') || value.contains('\r');
+    };
+    if (name.startsWith("--") || invalid(name) || invalid(root) || executable.isEmpty() || invalid(executable)) {
+        report(tr("实例名称或路径无法用于此命令，剪贴板未更改。"));
+        return;
+    }
+    // 仅导出定位实例所需的信息。不要读取账号凭据或复用包含令牌的 LaunchPlan。
+    QString command = shellArgument(executable);
+#ifdef Q_OS_WIN
+    command.prepend("& ");
+#endif
+    command += " --launch --instance " + shellArgument(name) + " --root " + shellArgument(root);
+    zml::copyTextToClipboard(command);
+#ifdef Q_OS_WIN
+    report(tr("已复制启动命令，可粘贴到 PowerShell 中运行。"));
+#else
+    report(tr("已复制启动命令，可粘贴到终端中运行。"));
+#endif
 }
 
 bool HomePage::saveLaunchSettings(RunSessionManager::Reservation held) {
@@ -1350,6 +1471,9 @@ bool HomePage::saveLaunchSettings(RunSessionManager::Reservation held) {
     auto &candidate = directory.instances[versions->currentIndex()];
     candidate.selectedJvm = effectiveJavaSelection();
     candidate.useGraalVM = graalVM->isChecked();
+#ifdef Q_OS_LINUX
+    candidate.usePrimeRun = primeRun->isChecked();
+#endif
     if (onlineAccounts->currentIndex() >= 0)
         candidate.selectedOnlineAccount = onlineAccounts->currentData().toString();
     candidate.selectedAccountType = candidate.selectedOnlineAccount.isEmpty() ? QString{} : QStringLiteral("online");
@@ -1376,7 +1500,7 @@ GameInstaller &HomePage::homeInstaller() {
         if (!repairTarget || repairTarget->directory.dirName() != name) return;
         repairTarget.reset();
         error->hide();
-        status->setText(tr("已完成依赖修复，请查看最新的启动诊断结果。"));
+        setLaunchStatus(tr("已完成依赖修复，请查看最新的启动诊断结果。"));
         updateActions();
         if (homeStack->currentWidget() == diagnosticsPage) refreshDiagnosticsPage();
     });
@@ -1385,7 +1509,7 @@ GameInstaller &HomePage::homeInstaller() {
         repairTarget.reset();
         error->setText(reason);
         error->show();
-        status->setText(tr("依赖修复失败。"));
+        setLaunchStatus(tr("依赖修复失败。"));
         updateActions();
         if (homeStack->currentWidget() == diagnosticsPage) refreshDiagnosticsPage();
     });
@@ -1436,7 +1560,7 @@ void HomePage::repairDiagnosticsVersion(const std::shared_ptr<const Version> &sn
             });
     repairTarget = std::move(version);
     error->hide();
-    status->setText(tr("正在修复游戏文件，可在「下载中心」查看进度。"));
+    setLaunchStatus(tr("正在修复游戏文件，可在「下载中心」查看进度。"));
     updateActions();
     installer->installJson(*minecraft, *repairTarget, repairTarget->spec.managed);
 }

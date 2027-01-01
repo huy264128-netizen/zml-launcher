@@ -83,7 +83,9 @@ public:
   // 仅保存离线账号；不会触发在线账号或 Keychain 写入。
   [[nodiscard]] std::expected<void, QString> saveOfflineProfiles();
   // 异步保存微软在线账号元数据与 Keychain 中的 refreshToken。
-  void saveOnlineProfiles(std::function<void(bool, const QString &)> done);
+  // 传入刚读取的快照时，跳过未变化的钥匙串凭据。
+  void saveOnlineProfiles(std::function<void(bool, const QString &)> done,
+      const QList<MicrosoftOnlineProfile> &persisted = {});
   [[nodiscard]] bool lastOnlineProfilesCommitted() const;
   [[nodiscard]] bool reloadOnlineProfiles();
   // 在初始在线账号（含 Keychain）读取完成后回调；若已完成则立即执行。

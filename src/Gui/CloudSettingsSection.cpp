@@ -1,3 +1,4 @@
+#include "AppContext/AppCredentials.hpp"
 #include "Gui/CloudSettingsSection.hpp"
 #include "AppContext/AppContext.hpp"
 #include "CloudStorage/StorageManager.hpp"
@@ -193,7 +194,7 @@ struct CloudSettingsSection::Private {
   QBoxLayout *columns;
   QWidget *accountsPanel, *details, *editor, *inputs;
   QListWidget *list;
-  QLabel *title, *report, *note, *status, *editorTitle, *hint;
+  QLabel *title, *report, *note, *status, *editorTitle, *hint, *privacy;
   SummaryLabel *summary;
   QPushButton *add, *edit, *remove, *check, *retry, *cancel, *save, *authorize,
       *discard;
@@ -201,7 +202,7 @@ struct CloudSettingsSection::Private {
   QTimer expiry;
   QFormLayout *form;
   QComboBox *provider;
-  QCheckBox *preferred;
+  QCheckBox *preferred, *customApp;
   QWidget *folder;
   QLineEdit *name, *path, *endpoint, *username, *password, *region, *keyId,
       *secretKey, *client, *clientSecret;
@@ -216,6 +217,8 @@ struct CloudSettingsSection::Private {
   void showDetails();
   void editAccount(const StorageAccount &account);
   void clearFields();
+  void updateFields();
+  bool hasDefaultApp() const;
   void changeDraft();
   void discardDraft();
   void resetEditor();
@@ -437,6 +440,16 @@ void CloudSettingsSection::Private::buildEditor() {
   region = field(tr("区域"), "storageRegion");
   keyId = field(tr("访问密钥 ID（Access Key ID）"), "storageAccessKeyId", true);
   secretKey = field(tr("访问密钥（Secret Access Key）"), "storageSecretKey", true);
+  customApp = new QCheckBox(tr("使用自定义应用"), inputs);
+  customApp->setObjectName("storageCustomApp");
+  form->addRow(QString{}, customApp);
+  connect(customApp, &QCheckBox::toggled, &page, [this] {
+    const QSignalBlocker blockId(client), blockSecret(clientSecret);
+    client->setText({});
+    clientSecret->setText({});
+    updateFields();
+    changeDraft();
+  });
   client = field(tr("应用 ID（Client ID）"), "storageClientId");
   clientSecret = field(tr("应用密钥（Client Secret）"), "storageClientSecret", true);
   preferred = new QCheckBox(tr("设为默认存储账号"), inputs);
@@ -445,6 +458,14 @@ void CloudSettingsSection::Private::buildEditor() {
   hint = label(editor);
   hint->setObjectName("storageHint");
   layout->addWidget(hint);
+  privacy = label(editor);
+  privacy->setObjectName("storagePrivacyPolicy");
+  privacy->setTextFormat(Qt::RichText);
+  privacy->setTextInteractionFlags(Qt::TextBrowserInteraction);
+  privacy->setOpenExternalLinks(true);
+  privacy->setText(QStringLiteral(R"(<a href="https://zml.aaa000111.top/privacy/">%1</a>)")
+                       .arg(tr("ZML Launcher 隐私政策").toHtmlEscaped()));
+  layout->addWidget(privacy);
   auto *actions = new QHBoxLayout;
   discard = button(editor, tr("取消编辑"), "discardStorage");
   authorize = button(editor, tr("授权并保存"), "authorizeStorage");
@@ -628,6 +649,25 @@ void CloudSettingsSection::Private::clearFields() {
     const QSignalBlocker block(line);
     line->setText({});
   }
+  const QSignalBlocker block(customApp);
+  customApp->setChecked(false);
+  updateFields();
+}
+
+bool CloudSettingsSection::Private::hasDefaultApp() const {
+  if (!baseline.uuid.isNull())
+    return false;
+  const auto service = provider->currentData().toString();
+  if (service == Provider::OneDrive)
+    return !AppCredentials::Microsoft::clientId.isEmpty();
+  if (service != Provider::GoogleDrive)
+    return false;
+  const auto &app = googleDesktopApp();
+  return !app.value("client_id").toString().isEmpty() &&
+         !app.value("client_secret").toString().isEmpty();
+}
+
+void CloudSettingsSection::Private::updateFields() {
   const auto service = provider->currentData().toString();
   const bool local = service == Provider::Local;
   const bool dav = service == Provider::WebDav;
@@ -641,8 +681,12 @@ void CloudSettingsSection::Private::clearFields() {
   form->setRowVisible(region, s3);
   form->setRowVisible(keyId, s3);
   form->setRowVisible(secretKey, s3);
-  form->setRowVisible(client, oauth);
-  form->setRowVisible(clientSecret, google);
+  const bool available = hasDefaultApp();
+  const bool builtin = available && !customApp->isChecked();
+  form->setRowVisible(customApp, available);
+  form->setRowVisible(client, oauth && !builtin);
+  form->setRowVisible(clientSecret, google && !builtin);
+  privacy->setVisible(google);
   endpoint->setPlaceholderText(s3 ? "https://storage.example.org/bucket"
                                   : "https://example.org/dav/");
   if (local)
@@ -654,8 +698,10 @@ void CloudSettingsSection::Private::clearFields() {
   else if (s3)
     hint->setText(
         tr("HTTPS 地址需包含存储桶名称。更改地址或区域后，请重新填写 Access Key ID 和 Secret Access Key。"));
-  else if (google && baseline.uuid.isNull() && !googleDesktopApp().isEmpty())
-    hint->setText(tr("两项留空即可使用 ZML 授权，也可填写自己的桌面应用凭据。仅请求访问本应用创建或你选定的文件。"));
+  else if (builtin && google)
+    hint->setText(tr("使用 ZML 授权。仅请求访问本应用创建或你选定的文件。"));
+  else if (builtin)
+    hint->setText(tr("使用 ZML 授权个人 OneDrive。云盘授权与游戏登录相互独立。"));
   else if (google)
     hint->setText(tr("请填写已启用 Drive API 的桌面应用凭据。"
                      "仅请求访问本应用创建或你选定的文件。"));
@@ -843,6 +889,7 @@ void CloudSettingsSection::Private::update() {
   remove->setEnabled(enabled && selected);
   check->setEnabled(enabled && selected && (!oauth || login));
   inputs->setEnabled(enabled);
+  customApp->setEnabled(enabled && login);
   client->setEnabled(enabled && login);
   clientSecret->setEnabled(enabled && login);
   discard->setEnabled(!busy);
@@ -913,12 +960,14 @@ void CloudSettingsSection::Private::submit(bool login) {
   const bool adding = account.uuid.isNull();
   const bool reuse =
       !adding && baseline.credentialScope() == account.credentialScope();
-  // 只在新账号明确授权时使用整对内置凭据，不与自定义应用混用。
-  if (login && adding && account.provider == Provider::GoogleDrive &&
-      account.clientId.isEmpty() && account.clientSecret.isEmpty()) {
-    const auto &app = googleDesktopApp();
-    account.clientId = app.value("client_id").toString();
-    account.clientSecret = app.value("client_secret").toString();
+  if (login && hasDefaultApp() && !customApp->isChecked()) {
+    if (account.provider == Provider::OneDrive) {
+      account.clientId = AppCredentials::Microsoft::clientId;
+    } else {
+      const auto &app = googleDesktopApp();
+      account.clientId = app.value("client_id").toString();
+      account.clientSecret = app.value("client_secret").toString();
+    }
   }
   if (login && !account.usesOAuth())
     return;

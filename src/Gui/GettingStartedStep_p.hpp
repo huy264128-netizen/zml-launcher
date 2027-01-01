@@ -1,25 +1,47 @@
 #pragma once
 
 #include "LauncherSpacing_p.hpp"
+#include <QCoreApplication>
 #include <QFrame>
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QPushButton>
+#include <QToolButton>
 #include <QVBoxLayout>
 #include <functional>
 #include <utility>
 
-// 首页只显示当前一步。进度取自当前界面，不另存完成标记。
 class GettingStartedStep final : public QFrame {
+    Q_DECLARE_TR_FUNCTIONS(GettingStartedStep)
 public:
-    explicit GettingStartedStep(QWidget *parent) : QFrame(parent) {
+    GettingStartedStep(QWidget *parent, const std::function<void()> &refresh) : QFrame(parent) {
         setObjectName("gettingStartedStep");
         auto *row = new QHBoxLayout(this);
         row->setContentsMargins(LauncherSpacing::card);
         row->setSpacing(14);
+        auto *steps = new QHBoxLayout;
+        steps->setSpacing(4);
+        const auto addArrow = [&](const QString &name, const QString &label, Qt::ArrowType arrow, int delta) {
+            auto *button = new QToolButton(this);
+            button->setObjectName(name);
+            button->setArrowType(arrow);
+            button->setToolTip(label);
+            button->setAccessibleName(label);
+            button->setCursor(Qt::PointingHandCursor);
+            button->setFocusPolicy(Qt::StrongFocus);
+            steps->addWidget(button);
+            connect(button, &QToolButton::clicked, this, [this, delta, refresh] {
+                currentStep += delta;
+                refresh();
+            });
+            return button;
+        };
+        previous = addArrow("guidePrevious", tr("上一步"), Qt::LeftArrow, -1);
         progress = new QLabel(this);
         progress->setObjectName("guideProgress");
-        row->addWidget(progress, 0, Qt::AlignVCenter);
+        steps->addWidget(progress, 0, Qt::AlignVCenter);
+        next = addArrow("guideNext", tr("下一步"), Qt::RightArrow, 1);
+        row->addLayout(steps);
         auto *text = new QVBoxLayout;
         text->setSpacing(3);
         title = new QLabel(this);
@@ -38,25 +60,43 @@ public:
         row->addWidget(action);
         connect(action, &QPushButton::clicked, this, [this] {
             // 导航可能同步切换到下一步。
-            if (auto run = next) run();
+            if (auto run = navigate) run();
         });
     }
 
-    void setStep(int number, const QString &heading, const QString &hint,
-                 const QString &button = {}, std::function<void()> navigate = {}) {
-        progress->setText(QStringLiteral("%1 / 4").arg(number));
+    void resetSelection() { suggestedStep = 0; }
+
+    int selectStep(int suggested) {
+        // 普通界面刷新保留手动翻页，推荐步骤变化或重新展开时恢复自动引导。
+        if (suggestedStep != suggested) {
+            suggestedStep = suggested;
+            currentStep = suggested;
+        }
+        progress->setText(QStringLiteral("%1 / %2").arg(currentStep).arg(stepCount));
+        previous->setEnabled(currentStep > 1);
+        next->setEnabled(currentStep < stepCount);
+        return currentStep;
+    }
+
+    void setContent(const QString &heading, const QString &hint,
+                    const QString &button = {}, std::function<void()> onClick = {}) {
         title->setText(heading);
         description->setText(hint);
-        next = std::move(navigate);
+        navigate = std::move(onClick);
         action->setText(button);
         action->setAccessibleDescription(hint);
-        action->setVisible(bool(next));
+        action->setVisible(bool(navigate));
     }
 
 private:
+    static constexpr int stepCount = 4;
+    int suggestedStep = 0;
+    int currentStep = 1;
+    QToolButton *previous;
+    QToolButton *next;
     QLabel *progress;
     QLabel *title;
     QLabel *description;
     QPushButton *action;
-    std::function<void()> next;
+    std::function<void()> navigate;
 };

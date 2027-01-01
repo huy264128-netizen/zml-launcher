@@ -18,6 +18,8 @@ struct DownloadSummary {
 // 一个管理器对应一个任务登记表，页面只是观察者。保留旧后端的 download/refreshTask 接口。
 class DownloadManager : public QObject {
   Q_OBJECT
+  struct StorageGate;
+
 public:
   explicit DownloadManager(QObject *parent = nullptr);
   using Category = DownloadTask::Category;
@@ -65,6 +67,19 @@ signals:
   void concurrencyChanged(int value);
 
 protected:
+  // 从检查存储租约到登记、同步回调结束前，禁止工作线程开始回收。
+  // 只持有共享状态，不能跨用户回调持有互斥锁或假定管理器仍然存活。
+  class SubmissionGuard {
+  public:
+    explicit SubmissionGuard(const DownloadManager &manager);
+    ~SubmissionGuard();
+    explicit operator bool() const { return bool(gate_); }
+
+  private:
+    Q_DISABLE_COPY_MOVE(SubmissionGuard)
+    std::shared_ptr<StorageGate> gate_;
+  };
+
   static QStringList routeFiles(Category category, QStringList urls);
   bool storageReserved() const;
   virtual bool supports(Action) const { return false; }
@@ -75,7 +90,6 @@ protected:
                   qint64 bytesPerSecond = 0);
 
 private:
-  struct StorageGate;
   void syncStorageGate();
   void trimHistory(int keep);
   QList<DownloadTaskPtr> tasks_;

@@ -1,3 +1,4 @@
+#include "AppContext/AppCredentials.hpp"
 #include "Gui/CloudSettingsSection.hpp"
 #include "AppContext/AppContext.hpp"
 #include "CloudStorage/StorageManager.hpp"
@@ -135,11 +136,12 @@ void choose(QMessageBox::StandardButton answer) {
 class CloudSettingsSectionTest final : public QObject {
   Q_OBJECT
   int browserCalls = 0;
-  QString stateToken, requestedClient;
+  QString stateToken, requestedClient, requestedPath;
 
 public slots:
   void interceptBrowser(const QUrl &url) {
     ++browserCalls;
+    requestedPath = url.path();
     requestedClient = QUrlQuery(url).queryItemValue("client_id");
     stateToken = QUrlQuery(url).queryItemValue("state");
   }
@@ -598,15 +600,36 @@ void CloudSettingsSectionTest::editorAndAuthorization() {
   QVERIFY(f.status()->text().contains("OAuth"));
   QVERIFY(!f.line("storageClientSecret")->isVisible());
   f.selectProvider(Provider::OneDrive);
-  QVERIFY(f.get<QLabel>("storageHint")->text().contains("localhost"));
-  f.selectProvider(Provider::GoogleDrive);
-  QVERIFY(f.line("storageClientSecret")->isVisible());
-  QVERIFY(!f.line("storageClientId")->isEnabled());
-  QVERIFY(!f.line("storageClientSecret")->isEnabled());
+  auto *custom = f.get<QCheckBox>("storageCustomApp");
+  QVERIFY(custom->isVisible() && !custom->isChecked() && !custom->isEnabled());
+  QVERIFY(!f.line("storageClientId")->isVisible());
   f.oauth = true;
   f.section->refreshAccess();
-  QVERIFY(f.line("storageClientId")->isEnabled());
-  QVERIFY(f.line("storageClientSecret")->isEnabled());
+  const int beforeMicrosoft = browserCalls;
+  login->click();
+  QTRY_COMPARE(browserCalls, beforeMicrosoft + 1);
+  QCOMPARE(requestedClient, AppCredentials::Microsoft::clientId);
+  QCOMPARE(requestedPath, "/consumers/oauth2/v2.0/authorize");
+  f.button("cancelStorage")->click();
+  QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+  custom->click();
+  QVERIFY(f.line("storageClientId")->isVisible());
+  f.line("storageClientId")->setText("custom-microsoft");
+  login->click();
+  QTRY_COMPARE(browserCalls, beforeMicrosoft + 2);
+  QCOMPARE(requestedClient, "custom-microsoft");
+  QCOMPARE(requestedPath, "/common/oauth2/v2.0/authorize");
+  f.button("cancelStorage")->click();
+  QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+  auto *privacy = f.get<QLabel>("storagePrivacyPolicy");
+  QVERIFY(privacy && !privacy->isVisible());
+  f.selectProvider(Provider::GoogleDrive);
+  QVERIFY(privacy->isVisible() && privacy->openExternalLinks());
+  QVERIFY(privacy->textInteractionFlags().testFlag(Qt::LinksAccessibleByKeyboard));
+  QVERIFY(privacy->text().contains("https://zml.aaa000111.top/privacy/"));
+  QVERIFY(!custom->isChecked());
+  QVERIFY(!f.line("storageClientId")->isVisible());
+  QVERIFY(!f.line("storageClientSecret")->isVisible());
   const int beforeDefault = browserCalls;
   login->click();
   QTRY_COMPARE(browserCalls, beforeDefault + 1);
@@ -614,6 +637,9 @@ void CloudSettingsSectionTest::editorAndAuthorization() {
   QVERIFY(cleanUi(f.page, "fixture-google-secret"));
   f.button("cancelStorage")->click();
   QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+  custom->click();
+  QVERIFY(privacy->isVisible());
+  QVERIFY(f.line("storageClientSecret")->isVisible());
   f.line("storageClientId")->setText("example-desktop-app");
   login->click();
   QCOMPARE(f.section->state().error, Error::Validation);

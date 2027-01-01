@@ -1,5 +1,6 @@
 #include "Gui/AssistantSettingsSection.hpp"
 #include "AssistantProviderFields_p.hpp"
+#include "AssistantReasoningPicker_p.hpp"
 #include "Agent/AssistantSettings.hpp"
 #include "Agent/ModelFetcher.hpp"
 #include "AppContext/AppContext.hpp"
@@ -178,6 +179,8 @@ AssistantSettingsSection::AssistantSettingsSection(AppContext &context,
   modelFetchHint->setObjectName("assistantModelFetchHint");
   modelFetchHint->setVisible(false);
   form->addRow(QString{}, modelFetchHint);
+  reasoning = new AssistantReasoningPicker(fields);
+  form->addRow(reasoning->accessibleName(), reasoning);
   auto *address = new QHBoxLayout;
   url = new QLineEdit(fields);
   url->setObjectName("assistantBaseUrl");
@@ -289,9 +292,11 @@ AssistantSettingsSection::AssistantSettingsSection(AppContext &context,
             setModelSuggestions(models);
             if (Protocol(protocol->currentData().toInt()) ==
                     Protocol::ChatGpt &&
-                draftChatGpt.has_value() && name->text().trimmed().isEmpty() &&
+                draftChatGpt.explicitLogin && name->text().trimmed().isEmpty() &&
                 !models.isEmpty()) {
+              const QSignalBlocker blockName(name);
               name->setText(models.first());
+              updateControls();
             }
             modelFetchHint->setText(
                 models.isEmpty() ? tr("已获取模型列表，但未列出兼容模型。仍可手"
@@ -305,12 +310,12 @@ AssistantSettingsSection::AssistantSettingsSection(AppContext &context,
           [this](const Model &updated) {
             if (Protocol(protocol->currentData().toInt()) != Protocol::ChatGpt)
               return;
-            draftChatGpt = ChatGptTokens{updated.apiKey, updated.refreshToken,
-                                         updated.accountId,
-                                         updated.tokenExpiresAt,
-                                         updated.accountLabel};
+            // 后台续期只更新凭据，保留已有的手动登录和表单编辑状态。
+            draftChatGpt.tokens = ChatGptTokens{
+                updated.apiKey, updated.refreshToken, updated.accountId,
+                updated.tokenExpiresAt, updated.accountLabel};
             lastFetchSignature = fetchSignature(updated);
-            edited();
+            updateControls();
           });
   connect(modelFetcher, &ModelFetcher::failed, this,
           [this](const QString &reason) {
@@ -321,7 +326,7 @@ AssistantSettingsSection::AssistantSettingsSection(AppContext &context,
           });
   connect(chatgptAuth, &ChatGptAuth::authenticated, this,
           [this](const ChatGptTokens &tokens) {
-            draftChatGpt = tokens;
+            draftChatGpt = {.tokens = tokens, .explicitLogin = true};
             feedback = tr("ChatGPT 登录成功，正在自动获取可用模型…");
             failure = Error::None;
             edited();
@@ -369,7 +374,7 @@ AssistantSettingsSection::AssistantSettingsSection(AppContext &context,
           [this, resetAddress] {
             if (chatgptAuth->busy())
               chatgptAuth->cancel();
-            draftChatGpt.reset();
+            draftChatGpt = {};
             const QSignalBlocker blockUrl(url), blockModel(modelBox),
                 blockName(name), blockKey(key), blockChoice(noKey);
             resetAddress();
@@ -377,16 +382,23 @@ AssistantSettingsSection::AssistantSettingsSection(AppContext &context,
             name->setText({});
             key->setText({});
             noKey->setChecked(false);
+            reasoning->populate(candidate().model, {});
             edited();
             scheduleModelFetch();
           });
-  connect(url, &QLineEdit::textChanged, this, [this] {
+  // 输入模型 ID 或地址时保留仍可用的档位。
+  const auto refreshEffort = [this] {
+    reasoning->populate(candidate().model, reasoning->currentData().toString());
+    edited();
+  };
+  connect(name, &QLineEdit::textChanged, this, refreshEffort);
+  connect(url, &QLineEdit::textChanged, this, [this, refreshEffort] {
     // setText 同时重置撤销历史，不能带着草稿密钥切换地址。
-    draftChatGpt.reset();
+    draftChatGpt = {};
     const QSignalBlocker blockKey(key), blockChoice(noKey);
     key->setText({});
     noKey->setChecked(false);
-    edited();
+    refreshEffort();
     scheduleModelFetch();
   });
   connect(noKey, &QCheckBox::toggled, this, [this](bool checked) {
@@ -396,7 +408,7 @@ AssistantSettingsSection::AssistantSettingsSection(AppContext &context,
     edited();
     scheduleModelFetch();
   });
-  connect(name, &QLineEdit::textChanged, this,
+  connect(reasoning, &QComboBox::currentIndexChanged, this,
           &AssistantSettingsSection::edited);
   connect(key, &QLineEdit::textChanged, this, [this] {
     edited();
@@ -462,6 +474,7 @@ AssistantSettingsSection::Baseline AssistantSettingsSection::snapshot() const {
           settings.hasSavedConfig(),
           settings.missingKey(),
           current.limits,
+          current.reasoningEffort,
           settings.activeProfileId()};
 }
 
@@ -473,7 +486,7 @@ void AssistantSettingsSection::setChatGptAuthEndpoints(
 void AssistantSettingsSection::populate() {
   if (chatgptAuth->busy())
     chatgptAuth->cancel();
-  draftChatGpt.reset();
+  draftChatGpt = {};
   cancelModelFetch(true);
   const auto &current = settings.current();
   const QSignalBlocker blockProtocol(protocol), blockUrl(url),
@@ -495,6 +508,7 @@ void AssistantSettingsSection::populate() {
   profiles->setToolTip(profiles->currentData(Qt::ToolTipRole).toString());
   profiles->setAccessibleDescription(profiles->currentText());
   advanced->populate(current.limits, current.model.toolMode);
+  reasoning->populate(current.model, current.reasoningEffort);
   protocol->setCurrentIndex(protocol->findData(int(current.model.protocol)));
   url->setText(current.model.baseUrl.toString(QUrl::FullyEncoded));
   modelBox->clear();
@@ -517,12 +531,12 @@ AssistantConfig AssistantSettingsSection::candidate() const {
   model.baseUrl = model.normalizedBaseUrl();
   const auto &old = settings.current().model;
   if (proto == Protocol::ChatGpt) {
-    if (draftChatGpt.has_value()) {
-      model.apiKey = draftChatGpt->accessToken;
-      model.refreshToken = draftChatGpt->refreshToken;
-      model.accountId = draftChatGpt->accountId;
-      model.tokenExpiresAt = draftChatGpt->expiresAt;
-      model.accountLabel = draftChatGpt->email;
+    if (const auto &tokens = draftChatGpt.tokens) {
+      model.apiKey = tokens->accessToken;
+      model.refreshToken = tokens->refreshToken;
+      model.accountId = tokens->accountId;
+      model.tokenExpiresAt = tokens->expiresAt;
+      model.accountLabel = tokens->email;
     } else if (sameService(model, old) && baseline == snapshot()) {
       model.apiKey = old.apiKey;
       model.refreshToken = old.refreshToken;
@@ -536,7 +550,7 @@ AssistantConfig AssistantSettingsSection::candidate() const {
   }
   model.toolMode = advanced->toolMode();
   return {std::move(model), stream->isChecked(), timeout->value(),
-          advanced->limits()};
+          advanced->limits(), reasoning->currentData().toString()};
 }
 
 void AssistantSettingsSection::edited() {
@@ -547,10 +561,11 @@ void AssistantSettingsSection::edited() {
           protocol->currentData().toInt() != int(model.protocol) ||
           url->text() != model.baseUrl.toString(QUrl::FullyEncoded) ||
           name->text() != model.name || !key->text().isEmpty() ||
-          noKey->isChecked() || draftChatGpt.has_value() ||
+          noKey->isChecked() || draftChatGpt.explicitLogin ||
           stream->isChecked() != baseline.stream ||
           timeout->value() != baseline.timeout ||
           advanced->limits() != baseline.limits ||
+          reasoning->currentData().toString() != baseline.reasoningEffort ||
           advanced->toolMode() != model.toolMode;
   feedback.clear();
   failure = Error::None;
@@ -641,6 +656,7 @@ void AssistantSettingsSection::updateControls() {
 
   protocol->setEnabled(editable);
   modelBox->setEnabled(editable);
+  reasoning->setEnabled(editable && reasoning->count() > 1);
   url->setEnabled(editable);
   defaults->setEnabled(editable &&
                        draft.model.baseUrl !=

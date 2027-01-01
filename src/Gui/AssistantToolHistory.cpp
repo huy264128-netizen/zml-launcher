@@ -1,6 +1,5 @@
 #include "Gui/AssistantTranscript.hpp"
-#include <QClipboard>
-#include <QGuiApplication>
+#include "Gui/Clipboard.hpp"
 #include <QHeaderView>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -258,7 +257,7 @@ private:
     copy->setObjectName("copyToolResult");
     copy->setText(AssistantTranscript::tr("复制结果（JSON）"));
     connect(copy, &QToolButton::clicked, this, [this] {
-      QGuiApplication::clipboard()->setText(
+      zml::copyTextToClipboard(
           QString::fromUtf8(result->toJson(QJsonDocument::Compact)));
     });
     row->addWidget(copy);

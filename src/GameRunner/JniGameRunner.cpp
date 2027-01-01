@@ -1,6 +1,7 @@
 #include "GameRunner/JniGameRunner.hpp"
 #include "ZmlJniBootstrapBytes.hpp"
 #include "JvmtiSnapshot_p.hpp"
+#include <QCoreApplication>
 #include <QJsonDocument>
 #include <QJsonObject>
 
@@ -416,6 +417,9 @@ JniGameRunner::JniGameRunner(AppContext &context, DotMinecraft &directory, Insta
                              const LaunchPlan &launchPlan, QObject *parent)
     : AbstractGameRunner(context, directory, gameInstance, parent),
       runtime(launchPlan) {
+    connect(&runtime, &JniRuntime::workerStarted, this, [this] {
+        emit processStarted(QCoreApplication::applicationPid());
+    });
     connect(&runtime, &JniRuntime::sendLog, this, &AbstractGameRunner::sendLog);
     connect(&runtime, &JniRuntime::streamFinished, this, &AbstractGameRunner::streamFinished);
 }
@@ -490,6 +494,7 @@ void JniRuntime::launch() {
     connect(worker, &QThread::finished, this, &JniRuntime::poll);
     pollTimer.start();
     worker->start();
+    emit workerStarted();
 }
 
 void JniRuntime::requestThreadSnapshot() {

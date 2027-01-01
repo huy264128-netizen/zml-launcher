@@ -10,10 +10,12 @@
 #include "Gui/RunSessionsWidget.hpp"
 #include "Gui/TabManager.hpp"
 #include "InstallVersion/GameInstaller.hpp"
+#include "Main/JniHostCli.hpp"
 #include "../player-services/TestHttpServer.hpp"
 #include <QTabWidget>
 
 #include <QApplication>
+#include <QClipboard>
 #include <QComboBox>
 #include <QCryptographicHash>
 #include <QLabel>
@@ -24,6 +26,8 @@
 #include <QPlainTextEdit>
 #include <QPushButton>
 #include <QSaveFile>
+#include <QScrollArea>
+#include <QScrollBar>
 #include <QStackedWidget>
 #include <QTabBar>
 #include <QTemporaryDir>
@@ -207,7 +211,7 @@ private slots:
     void init() {
         room = std::make_unique<QTemporaryDir>();
         QVERIFY(room->isValid());
-        context = std::make_unique<AppContext>(QDir(room->filePath("config")));
+        context = std::make_unique<AppContext>(QDir(room->filePath("ZML Launcher")));
         context->settings.scanJavaOnStartup = false;
         context->settings.autoInstallJava = false;
         context->settings.checkLauncherUpdates = false;
@@ -227,6 +231,79 @@ private slots:
         downloads.reset();
         context.reset();
         room.reset();
+    }
+
+    void exportLaunchCommands() {
+        const auto root = game->dotMinecraftDirectory;
+        const auto special = QStringLiteral("玩家's $World & Co");
+        for (const auto &name : {special, QStringLiteral("--invalid")})
+            QVERIFY(write(root.filePath("instances/" + name + "/zml/config.json"), R"({"minecraftVersion":"base"})"));
+        context->initializeInstances(context->minecraftDirs.first());
+        TabManager navigation;
+        auto *home = new HomePage(*context, *downloads);
+        navigation.createTab("首页", home);
+        MainWindow window(navigation);
+        window.show();
+        auto *versions = home->findChild<QComboBox *>("versionSelector");
+        auto *shell = home->findChild<QPushButton *>("exportLaunchCommand");
+        auto *status = home->findChild<QLabel *>("launchSettingsStatus");
+        auto *tabs = home->findChild<QTabBar *>("homeTabs");
+        QVERIFY(versions && shell && status && tabs);
+        for (int i = 0; i < tabs->count(); ++i)
+            if (tabs->tabText(i) == "启动设置") tabs->setCurrentIndex(i);
+        QTRY_VERIFY(shell->isVisible());
+        QVERIFY(!shell->isEnabled());
+        versions->setCurrentIndex(versions->findData("Beta"));
+        QTRY_VERIFY(shell->isEnabled());
+        auto *clipboard = QApplication::clipboard();
+        auto *java = home->findChild<QComboBox *>("javaSelector");
+        java->setEditText("unsaved-java");
+        const auto path = instance("Beta", *game).config;
+        const auto saved = read(path);
+        QTest::mouseClick(shell, Qt::LeftButton);
+        QVERIFY(clipboard->text().contains(" --launch --instance 'Beta' --root "));
+        QVERIFY(status->text().contains("已复制启动命令"));
+        for (auto size : {QSize(1200, 800), QSize(720, 480)}) {
+            window.resize(size);
+            QTest::qWait(40);
+            // 整个实例管理面板在窄窗下可横向滚动，先把右侧设置移入视野。
+            for (auto *parent = shell->parentWidget(); parent; parent = parent->parentWidget())
+                if (auto *scroll = qobject_cast<QScrollArea *>(parent))
+                    scroll->horizontalScrollBar()->setValue(scroll->horizontalScrollBar()->maximum());
+            shell->click();
+            QTest::qWait(30);
+            QVERIFY(shell->width() >= shell->minimumSizeHint().width());
+            QVERIFY(!shell->visibleRegion().isEmpty());
+            QVERIFY(!status->visibleRegion().isEmpty());
+            if (const auto file = qEnvironmentVariable("ZML_COMMAND_SCREENSHOT"); !file.isEmpty())
+                QVERIFY(window.grab().save(file + QString::number(size.width()) + ".png"));
+        }
+        versions->setCurrentIndex(versions->findData(special));
+        QCOMPARE(versions->currentData().toString(), special);
+        QTest::mouseClick(shell, Qt::LeftButton);
+        const auto command = clipboard->text();
+        QVERIFY(!command.contains("fixture-token") && !command.contains("FirstUser"));
+#ifdef Q_OS_LINUX
+        // 用本地 shell 检查引用规则，只打印 argv，不执行导出的命令。
+        QProcess split;
+        split.start("/bin/sh", {"-c", "printf '%s\\0' " + command});
+        QVERIFY(split.waitForFinished());
+        QCOMPARE(split.exitCode(), 0);
+        const QList<QByteArray> expected{QCoreApplication::applicationFilePath().toUtf8(), "--launch",
+                                        "--instance", special.toUtf8(), "--root", root.absolutePath().toUtf8(), ""};
+        QCOMPARE(split.readAllStandardOutput().split('\0'), expected);
+#else
+        QVERIFY(command.startsWith("& '") && command.contains("玩家''s"));
+#endif
+        versions->setCurrentIndex(versions->findData("--invalid"));
+        QCOMPARE(versions->currentData().toString(), QStringLiteral("--invalid"));
+        shell->click();
+        QCOMPARE(clipboard->text(), command);
+        QVERIFY(status->text().contains("剪贴板未更改"));
+        QCOMPARE(read(path), saved);
+        QCOMPARE(home->runSessions().activeCount(), 0);
+        versions->setCurrentIndex(-1);
+        QVERIFY(!shell->isEnabled());
     }
 
     void parallelUi_data() {
@@ -825,7 +902,16 @@ private slots:
     }
 
 #ifdef Q_OS_LINUX
+    void accountKeychain_data() {
+        QTest::addColumn<bool>("cli");
+        QTest::newRow("gui") << false;
+        if (qEnvironmentVariable("ZML_ACCOUNT_KEYCHAIN") == "isolated")
+            QTest::newRow("cli") << true;
+    }
+
     void accountKeychain() {
+        QFETCH(bool, cli);
+        if (cli) return checkCli();
         const bool isolated = qEnvironmentVariable("ZML_ACCOUNT_KEYCHAIN") == "isolated";
         if (isolated) QVERIFY(QFileInfo::exists(QDir::home().filePath("zml-test-home")));
         TestHttpServer service;
@@ -884,6 +970,123 @@ private slots:
         sessions.stopAll();
         QTRY_COMPARE_WITH_TIMEOUT(sessions.activeCount(), 0, 8000);
     }
+
+private:
+    void checkCli() {
+        TestHttpServer service;
+        QVERIFY(service.listen(QHostAddress::LocalHost));
+        mockService(service, beta.username, beta.uuid);
+        const auto root = game->dotMinecraftDirectory.absolutePath();
+        context->settings.defaultDirectory = root;
+        context->settings.defaultAccount = alpha.uuid.toString(QUuid::Id128);
+        context->settings.preferredJava = javaHome();
+        QVERIFY(context->saveLauncherSettings(context->settings));
+        QVERIFY(context->saveGameDirectories());
+        auto target = instance("Beta", *game);
+        target.selectedJvm.clear();
+        target.selectedOnlineAccount = beta.uuid.toString(QUuid::Id128);
+        target.useGraalVM = true;
+        QVERIFY(target.saveConfig());
+        const auto before = read(target.config);
+        QVERIFY(write(target.directory.filePath("exit"), "23"));
+        context->OnlineProfiles[0].refreshToken = "first-refresh";
+        context->OnlineProfiles[1].refreshToken = "second-refresh";
+        std::optional<bool> saved;
+        context->saveOnlineProfiles([&](bool ok, const QString &) { saved = ok; });
+        QTRY_VERIFY(saved.has_value());
+        QVERIFY(*saved);
+
+        QProcess child;
+        auto env = QProcessEnvironment::systemEnvironment();
+        env.insert("XDG_CONFIG_HOME", room->path());
+        env.insert("ZML_TEST_AUTH_PORT", QString::number(service.serverPort()));
+        env.remove("DISPLAY");
+        env.remove("WAYLAND_DISPLAY");
+        child.setProcessEnvironment(env);
+        auto run = [&](QStringList args, int expected) {
+            child.start(QCoreApplication::applicationFilePath(), QStringList{"--launch"} + args);
+            QVERIFY(child.waitForStarted());
+            const auto hostPid = child.processId();
+            QTRY_COMPARE_WITH_TIMEOUT(child.state(), QProcess::NotRunning, 12000);
+            const auto output = child.readAllStandardOutput();
+            const auto diagnostics = child.readAllStandardError();
+            for (const auto *secret : {"fixture-token-", "rotated-test", "first-refresh", "second-refresh"})
+                QVERIFY(!output.contains(secret) && !diagnostics.contains(secret));
+            QCOMPARE(child.exitStatus(), QProcess::NormalExit);
+            QVERIFY2(child.exitCode() == expected, diagnostics.constData());
+            if (args == QStringList{"--help"}) QVERIFY(output.contains("zml --launch --instance"));
+            if (expected == 23) {
+                QVERIFY(output.contains("Beta:READY SecondUser"));
+                QVERIFY(output.contains("Beta:JVM=" + QByteArray::number(hostPid) + "@"));
+                QVERIFY(output.contains("secret=[redacted]"));
+            } else if (expected != 0) QVERIFY(!output.contains(":READY"));
+        };
+        run({"--help"}, 0);
+        run({"--instance", "Beta", "--accessToken", "first-refresh"}, 2);
+        run({"--instance", "Beta", "--instance", "Alpha"}, 2);
+        run({"--instance", "missing"}, 1);
+        run({"--instance", "Beta", "--root", room->path()}, 1);
+        QVERIFY(service.requests.isEmpty());
+        run({"--instance", "Beta"}, 23);
+        QCOMPARE(service.requests.size(), 6);
+        QVERIFY(service.requests.first().body.contains("refresh_token=second-refresh"));
+        QCOMPARE(read(target.config), before);
+        const auto online = read(context->launcherProfileDir.filePath("onlineProfiles.json"));
+        QVERIFY(!online.contains("fixture-token-") && !online.contains("rotated-test"));
+        QVERIFY(context->reloadOnlineProfiles());
+        std::optional<bool> loaded;
+        context->whenOnlineProfilesReady([&](bool ok, const QString &) { loaded = ok; });
+        QTRY_VERIFY(loaded.has_value());
+        QVERIFY(*loaded);
+        QCOMPARE(context->OnlineProfiles.at(0).refreshToken, QString("first-refresh"));
+        QCOMPARE(context->OnlineProfiles.at(1).refreshToken, QString("rotated-test"));
+        service.requests.clear();
+        mockService(service, alpha.username, alpha.uuid);
+        run({"--root", root, "--instance", "Beta"}, 1);
+        QVERIFY(!service.requests.isEmpty());
+        QVERIFY(service.requests.first().body.contains("refresh_token=rotated-test"));
+        target.selectedOnlineAccount = QUuid::createUuid().toString(QUuid::Id128);
+        QVERIFY(target.saveConfig());
+        service.requests.clear();
+        run({"--instance", "Beta"}, 1);
+        QVERIFY(service.requests.isEmpty());
+        target.selectedOnlineAccount.clear();
+        QVERIFY(target.saveConfig());
+        QVERIFY(write(target.directory.filePath("exit"), "0"));
+        run({"--root", root, "--instance", "Beta"}, 0);
+        QVERIFY(!service.requests.isEmpty());
+        QVERIFY(service.requests.first().body.contains("refresh_token=first-refresh"));
+        context->settings.defaultAccount.clear();
+        QVERIFY(context->saveLauncherSettings(context->settings));
+        service.requests.clear();
+        run({"--instance", "Beta"}, 1);
+        QVERIFY(service.requests.isEmpty()); // 多账号且没有选择，不能猜测。
+
+        target.selectedOnlineAccount = alpha.uuid.toString(QUuid::Id128);
+        QVERIFY(target.saveConfig());
+        QVERIFY(QFile::remove(target.directory.filePath("exit")));
+        child.start(QCoreApplication::applicationFilePath(), {"--launch", "--instance", "Beta"});
+        QByteArray log;
+        QTRY_VERIFY_WITH_TIMEOUT((log += child.readAllStandardOutput()).contains("Beta:READY FirstUser"), 8000);
+        child.terminate();
+        QTRY_COMPARE_WITH_TIMEOUT(child.state(), QProcess::NotRunning, 6000);
+        QCOMPARE(child.exitStatus(), QProcess::NormalExit);
+        QCOMPARE(child.exitCode(), 143);
+        QVERIFY(RunSessionManager::reserve(game->dotMinecraftDirectory, target.directory));
+
+        // 模拟认证过程中另一个进程删除账号。旧快照不能重新写回，也不能启动。
+        const auto path = context->launcherProfileDir.filePath("onlineProfiles.json");
+        const auto respond = service.respond;
+        service.respond = [respond, path](const ApiRequest &request) {
+            if (request.path == "/profile") write(path, "[]");
+            return respond(request);
+        };
+        QVERIFY(write(target.directory.filePath("exit"), "0"));
+        run({"--instance", "Beta"}, 1);
+        QCOMPARE(read(path), QByteArray("[]"));
+    }
+
+private slots:
 #endif
 
     void cancelPromptsAndCloseWindow() {
@@ -1033,6 +1236,18 @@ int main(int argc, char **argv) {
     const bool privateService = qEnvironmentVariable("ZML_ACCOUNT_KEYCHAIN") == "isolated" &&
         QFileInfo::exists(QDir::home().filePath("zml-test-home")) &&
         qEnvironmentVariable("XDG_RUNTIME_DIR") == QDir::homePath();
+    if (JniHostCli::requested(argc, argv)) {
+        const auto port = qEnvironmentVariable("ZML_TEST_AUTH_PORT").toUShort();
+        if (!privateService || !port) return 2;
+        QCoreApplication app(argc, argv);
+        QNetworkProxy::setApplicationProxy(QNetworkProxy::NoProxy);
+        Downloads downloads;
+        MinecraftAuthSession auth;
+        const auto base = QString("http://127.0.0.1:%1").arg(port);
+        auth.setEndpoints({QUrl(base + "/token"), QUrl(base + "/xbl"), QUrl(base + "/xsts"),
+                           QUrl(base + "/login"), QUrl(base + "/entitlements"), QUrl(base + "/profile")});
+        return JniHostCli::run(app, downloads, auth);
+    }
     if (!privateService) {
         qunsetenv("ZML_ACCOUNT_KEYCHAIN");
         qputenv("HOME", home.path().toUtf8());
