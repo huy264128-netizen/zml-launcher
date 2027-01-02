@@ -23,31 +23,38 @@ namespace {
 // 其余字节原样交给每个会话自己的 UTF-8 解码器，不缓存整行或命令行。
 class LaunchLogFilter {
 public:
-    explicit LaunchLogFilter(const QString &token) : token(token.toUtf8()) {}
+    explicit LaunchLogFilter(const QStringList &values) {
+        for (const auto &value : values)
+            if (!value.isEmpty()) tokens.append(value.toUtf8());
+    }
 
     QByteArray append(const QByteArray &chunk) {
         auto bytes = std::exchange(prefix, QByteArray{});
         bytes += chunk;
-        if (token.isEmpty()) return bytes;
-        bytes.replace(token, "[redacted]");
-        const qsizetype start = std::max<qsizetype>(0, bytes.size() - token.size() + 1);
-        for (auto i = bytes.indexOf(token.front(), start); i >= 0; i = bytes.indexOf(token.front(), i + 1)) {
-            if (QByteArrayView(token).startsWith(QByteArrayView(bytes).sliced(i))) {
-                prefix = bytes.sliced(i);
-                bytes.truncate(i);
-                break;
+        for (const auto &token : tokens) bytes.replace(token, "[redacted]");
+        auto keep = bytes.size();
+        for (const auto &token : tokens) {
+            const auto start = std::max<qsizetype>(0, bytes.size() - token.size() + 1);
+            for (auto i = bytes.indexOf(token.front(), start); i >= 0 && i < keep;
+                 i = bytes.indexOf(token.front(), i + 1)) {
+                if (QByteArrayView(token).startsWith(QByteArrayView(bytes).sliced(i))) {
+                    keep = i;
+                    break;
+                }
             }
         }
+        prefix = bytes.mid(keep);
+        bytes.truncate(keep);
         return bytes;
     }
 
     QByteArray finish() {
-        token.clear();
+        tokens.clear();
         return std::exchange(prefix, QByteArray{});
     }
 
 private:
-    QByteArray token;
+    QList<QByteArray> tokens;
     QByteArray prefix;
 };
 
@@ -139,6 +146,17 @@ void OfflineLaunchController::start(const DotMinecraft &minecraft, const Instanc
 
 void OfflineLaunchController::startPrepared(const DotMinecraft &minecraft, const Instance &instance,
                                            const LaunchAccount &account, Backend backend, bool retried) {
+#ifdef ZML_SANDBOX
+    const bool supportsSandbox = !instance.useGraalVM && !hostJniHere;
+#else
+    constexpr bool supportsSandbox = false;
+#endif
+    if (instance.useSandbox && !supportsSandbox) {
+        setPhase(Phase::Idle);
+        emit failed(tr("此启动方式或构建不支持沙盒，已停止启动。"), {});
+        emit finished(-1);
+        return;
+    }
     auto job = std::make_shared<OfflinePreparation>();
     job->minecraft = std::make_shared<DotMinecraft>(minecraft);
     job->instance = std::make_shared<Instance>(instance);
@@ -148,22 +166,33 @@ void OfflineLaunchController::startPrepared(const DotMinecraft &minecraft, const
     if (instance.useGraalVM) {
         job->graal.emplace(context, instance.selectedJvm);
     } else if (job->instance->selectedJvm.isEmpty() && instance.usingVersion) {
-        const int minimum = std::max(8, instance.usingVersion->requiredJavaMajorVersion());
+        const auto requirement = instance.usingVersion->javaRequirement();
         if (context.jvmList.isEmpty() && context.settings.scanJavaOnStartup) context.scanJvm();
-        const auto runtime = context.findCompatibleJvm(minimum);
+        const auto runtime = context.findCompatibleJvm(requirement);
         if ((!runtime || zml::java::updateDue(context, *runtime)) &&
             isSignalConnected(QMetaMethod::fromSignal(&OfflineLaunchController::javaRequired))) {
+            int major = runtime ? JvmScanner::parseMajorVersion(runtime->version) : requirement.first();
+            if (!runtime && requirement.exact()) {
+                const auto target = zml::java::targetFor(context, requirement);
+                if (!target) {
+                    setPhase(Phase::Idle);
+                    emit failed(target.error(), {});
+                    emit finished(-1);
+                    return;
+                }
+                major = target->major;
+            }
             preparation = job;
             setPhase(Phase::InstallingJava);
             if (preparation == job)
-                emit statusChanged(runtime ? tr("正在检查托管 Java 更新…") : tr("此实例需要 Java %1 或更高版本。").arg(minimum));
+                emit statusChanged(runtime ? tr("正在检查托管 Java 更新…") : tr("此实例需要 Java %1。").arg(requirement.label()));
             if (preparation == job)
-                emit javaRequired(runtime ? JvmScanner::parseMajorVersion(runtime->version) : minimum, runtime.has_value());
+                emit javaRequired(major, runtime.has_value());
             return;
         }
         if (!runtime) {
             setPhase(Phase::Idle);
-            emit failed(tr("未找到适合本机架构的 Java %1 或更高版本。请在“设置 → Java 运行时”中添加。").arg(minimum), {});
+            emit failed(tr("未找到适合本机架构的 Java %1。请在“设置 → Java 运行时”中添加。").arg(requirement.label()), {});
             emit finished(-1);
             return;
         }
@@ -175,7 +204,7 @@ void OfflineLaunchController::startPrepared(const DotMinecraft &minecraft, const
 void OfflineLaunchController::resumeAfterJava(const QString &error) {
     if (currentPhase != Phase::InstallingJava || !preparation) return;
     const auto job = std::move(preparation);
-    const auto runtime = context.findCompatibleJvm(job->instance->usingVersion->requiredJavaMajorVersion());
+    const auto runtime = context.findCompatibleJvm(job->instance->usingVersion->javaRequirement());
     if (runtime && !error.isEmpty()) {
         const auto target = zml::java::targetFor(context, JvmScanner::parseMajorVersion(runtime->version));
         if (target) job->fallbackJava = *target;
@@ -271,7 +300,19 @@ void OfflineLaunchController::completePreparation(const std::shared_ptr<OfflineP
         emit finished(-1);
         return;
     }
-    const auto &plan = result->value();
+    auto plan = result->value();
+    QStringList redactions{job->account.accessToken};
+#ifdef ZML_SANDBOX
+    if (job->instance->useSandbox) {
+        if (auto prepared = prepareSandbox(plan, context, *job->instance, job->account, redactions); !prepared) {
+            setPhase(Phase::Idle);
+            emit failed(tr("沙盒准备失败。%1").arg(prepared.error()), {});
+            emit finished(-1);
+            return;
+        }
+        emit statusChanged(tr("正在沙盒内启动游戏…"));
+    }
+#endif
     AbstractGameRunner *game;
     const bool build = job->image && job->image->firstLaunch();
     const bool nativeRun = job->image && !build;
@@ -294,8 +335,9 @@ void OfflineLaunchController::completePreparation(const std::shared_ptr<OfflineP
         auto *jni = new JniProcessGameRunner(context, *job->minecraft, *job->instance, plan, this);
         connect(jni, &JniProcessGameRunner::metricsUpdated, this, &OfflineLaunchController::metricsUpdated);
         connect(jni, &JniProcessGameRunner::threadSnapshotReady, this,
-                [this, token = job->account.accessToken](const QJsonObject &snapshot) {
-            emit threadSnapshotReady(filteredSnapshot(snapshot, token));
+                [this, redactions](QJsonObject snapshot) {
+            for (const auto &token : redactions) snapshot = filteredSnapshot(std::move(snapshot), token);
+            emit threadSnapshotReady(snapshot);
         });
         game = jni;
     } else
@@ -304,12 +346,13 @@ void OfflineLaunchController::completePreparation(const std::shared_ptr<OfflineP
     // 即使下次启动替换快照或 controller 正在析构，也保持引用对象有效到 Runner 销毁。
     connect(game, &QObject::destroyed,
             [minecraft = job->minecraft, instance = job->instance] {});
-    connect(game, &AbstractGameRunner::processStarted, this, [this, nativeRun](qint64 pid) {
+    connect(game, &AbstractGameRunner::processStarted, this, [this, nativeRun, instance = job->instance](qint64 pid) {
         processStartMs = QDateTime::currentMSecsSinceEpoch();
+        if (pid > 0) instance->recordOpened(processStartMs);
         nativeStarted = nativeRun;
         emit processStarted(pid);
     });
-    auto filter = std::make_shared<LaunchLogFilter>(job->account.accessToken);
+    auto filter = std::make_shared<LaunchLogFilter>(redactions);
     connect(game, &AbstractGameRunner::sendLog, this, [this, filter](const QByteArray &bytes) {
         const auto safe = filter->append(bytes);
         if (!safe.isEmpty()) emit sendLog(safe);
@@ -332,7 +375,8 @@ void OfflineLaunchController::completePreparation(const std::shared_ptr<OfflineP
     connect(game, &AbstractGameRunner::streamFinished, this, finish);
     setPhase(Phase::Running);
     if (currentPhase == Phase::Running) emit statusChanged(build ? tr("首次启动模式：正在用 GraalVM 采集，正常退出游戏后将开始构建…")
-                             : nativeRun ? tr("正在运行原生镜像…") : tr("正在运行游戏…"));
+                             : nativeRun ? tr("正在运行原生镜像…")
+                             : plan.sandbox ? tr("正在沙盒内运行游戏…") : tr("正在运行游戏…"));
     if (!nativeLog.isEmpty()) emit sendLog(nativeLog.toUtf8());
     // phaseChanged/statusChanged 的同步接收者可能已取消，未启动的 runner 无法自行发出结束信号。
     if (currentPhase == Phase::Stopping) finish(-1);

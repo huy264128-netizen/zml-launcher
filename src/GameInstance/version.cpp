@@ -1,7 +1,10 @@
 #include "VersionData_p.hpp"
+#include "JvmArgManager/JvmArgParser.hpp"
 #include <QCoreApplication>
 
 #include <QFile>
+#include <QCryptographicHash>
+#include <QDirIterator>
 #include <QFileInfo>
 #include <QJsonDocument>
 #include <QRegularExpression>
@@ -108,6 +111,49 @@ QString libraryKey(const QJsonObject &library) {
     return parts.value(0) + ':' + parts.value(1) + ':' + parts.value(3) + '@' + extension;
 }
 
+std::expected<void, VersionError> applyLibraryDenyList(VersionData &data, const QString &path) {
+    const QFileInfo info(path);
+    if (!info.exists() && !info.isSymLink()) return {};
+    QFile file(path);
+    if (!info.isFile() || info.isSymLink() || !file.open(QIODevice::ReadOnly) || file.size() > 1024 * 1024)
+        return std::unexpected(VersionError{VersionErrorCode::Io, path,
+            QCoreApplication::translate("GameInstance", "无法读取版本依赖排除列表。")});
+    const auto document = QJsonDocument::fromJson(file.readAll());
+    if (!document.isArray())
+        return invalid(path, QCoreApplication::translate("GameInstance", "denyLibraries.json 必须是 Maven 坐标数组。"));
+    static const QRegularExpression coordinate(
+        R"(\A[A-Za-z0-9_+-]+(?:\.[A-Za-z0-9_+-]+)*(?::[A-Za-z0-9_+.-]+){2,3}(?:@[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)*)?\z)");
+    data.denyDocument = document.array();
+    for (const auto &entry : data.denyDocument) {
+        const auto name = entry.toString();
+        const auto relative = VersionDetail::mavenPath(name);
+        if (!coordinate.match(name).hasMatch() || !relative || relative->contains("//"))
+            return invalid(path, QCoreApplication::translate("GameInstance", "denyLibraries.json 中存在无效的 Maven 坐标。"));
+        data.denyList.denyLibrary(name);
+        data.denyList.denyLibraryPath(*relative);
+    }
+    if (data.denyDocument.isEmpty()) return {};
+    // 在继承覆盖完成后排除整条声明，同时记住非标准下载路径供显式模块路径使用。
+    data.libraries.removeIf([&](const QJsonObject &lib) {
+        const auto name = lib["name"].toString();
+        const bool denied = data.denyList.deniesLibrary(name);
+        const auto downloads = lib["downloads"].toObject();
+        const auto remember = [&](const QJsonObject &descriptor, const QString &classifier) {
+            if (const auto relative = VersionDetail::mavenPath(name, classifier))
+                data.denyList.denyLibraryPath(*relative);
+            if (const auto custom = descriptor["path"].toString(); VersionDetail::safeRelativePath(custom))
+                data.denyList.denyLibraryPath(QDir::cleanPath(custom));
+        };
+        if (denied) remember(downloads["artifact"].toObject(), {});
+        const auto classifiers = downloads["classifiers"].toObject();
+        for (auto it = classifiers.begin(); it != classifiers.end(); ++it)
+            if (denied || data.denyList.deniesNative(name, it.key()))
+                remember(it.value().toObject(), it.key());
+        return denied;
+    });
+    return {};
+}
+
 Result readVersion(const QDir &directory, QSet<QString> &stack, int depth, bool parent) {
     const auto path = directory.absoluteFilePath(directory.dirName() + ".json");
     const QFileInfo fileInfo(path);
@@ -149,6 +195,14 @@ Result readVersion(const QDir &directory, QSet<QString> &stack, int depth, bool 
         result.clientJar = directory.absoluteFilePath(directory.dirName() + ".jar");
     }
     stack.remove(identity);
+    if (object.contains("zmlMmcComponents") && !parent) {
+        result.mmcMetadata = object;
+        result.mmcParentDigest = result.metadataDigest;
+    }
+    auto canonical = object;
+    canonical.remove("inheritsFrom");
+    result.metadataDigest = QCryptographicHash::hash(result.metadataDigest +
+        QJsonDocument(canonical).toJson(QJsonDocument::Compact), QCryptographicHash::Sha256).toHex();
     result.id = object["id"].toString();
     for (const auto &key : {"mainClass", "type", "assets", "minecraftArguments", "jar"})
         if (object.contains(key) && !object[key].isString())
@@ -184,7 +238,7 @@ Result readVersion(const QDir &directory, QSet<QString> &stack, int depth, bool 
         const auto major = java["majorVersion"].toInt(-1);
         if (major < 1 || java["majorVersion"].toDouble() != major)
             return invalid(path, QCoreApplication::translate("GameInstance", "游戏要求的 Java 主版本号无效。"));
-        result.javaMajorVersion = major;
+        result.java.minimum = major;
     }
     if (object.contains("assetIndex")) {
         if (!downloadValid(object["assetIndex"]) ||
@@ -288,6 +342,24 @@ Result readVersion(const QDir &directory, QSet<QString> &stack, int depth, bool 
 }
 }
 
+std::expected<QString, VersionError> VersionDetail::mavenPath(const QString &coordinate, const QString &classifier) {
+    const auto parts = coordinate.section('@', 0, 0).split(':');
+    const auto extension = coordinate.contains('@') ? coordinate.section('@', 1) : QStringLiteral("jar");
+    if (parts.size() < 3 || parts.size() > 4 || extension.isEmpty())
+        return invalid({}, QCoreApplication::translate("GameInstance", "版本信息中的 Maven 依赖名称或版本无效。"));
+    for (const auto &part : parts)
+        if (part.isEmpty() || part.contains('/') || part.contains('\\') || part.contains(QChar::Null))
+            return invalid({}, QCoreApplication::translate("GameInstance", "版本信息中的 Maven 依赖名称或版本无效。"));
+    auto group = parts[0];
+    group.replace('.', '/');
+    const auto selected = classifier.isEmpty() ? parts.value(3) : classifier;
+    const auto path = group + '/' + parts[1] + '/' + parts[2] + '/' + parts[1] + '-' + parts[2] +
+                      (selected.isEmpty() ? QString{} : '-' + selected) + '.' + extension;
+    if (!VersionDetail::safeRelativePath(path))
+        return invalid({}, QCoreApplication::translate("GameInstance", "版本信息中的 Maven 依赖路径无效。"));
+    return path;
+}
+
 bool VersionDetail::safeRelativePath(const QString &path) {
     if (path.isEmpty() || path.contains('\\') || path.contains(':') || path.contains(QChar::Null) ||
         QDir::isAbsolutePath(path))
@@ -333,9 +405,73 @@ std::expected<QStringList, VersionError> VersionDetail::splitLegacy(const QStrin
     return tokens;
 }
 
-std::expected<void, VersionError> Version::loadJson() {
+std::expected<VersionData, VersionError> VersionDetail::readMetadata(const QDir &directory) {
     QSet<QString> stack;
-    auto loaded = readVersion(QDir(directory.absolutePath()), stack, 0, false);
+    return readVersion(QDir(directory.absolutePath()), stack, 0, false);
+}
+
+QString VersionDetail::mmcHash(QJsonObject runtime, QJsonObject config, const QJsonArray &deny,
+                               const QByteArray &parent) {
+    // 目录名不参与身份。父版本使用完整继承链的有序内容摘要。
+    runtime.remove("inheritsFrom");
+    config.remove("mmcPatchHash");
+    const QJsonArray identity{1, runtime, config, deny, QString::fromLatin1(parent)};
+    return QString::fromLatin1(QCryptographicHash::hash(QJsonDocument(identity).toJson(QJsonDocument::Compact),
+                                                       QCryptographicHash::Sha256).toHex());
+}
+
+namespace {
+bool verifyMmc(const VersionData &data, const QDir &directory, const QJsonObject &config) {
+    const auto hash = config["mmcPatchHash"].toString();
+    if (hash.isEmpty()) return data.mmcMetadata.isEmpty();
+    if (config["managed"] != true || data.mmcMetadata.isEmpty() ||
+        QFileInfo(directory.path()).isSymLink() || QFileInfo(directory.path()).isJunction() ||
+        QFileInfo(directory.filePath("zml")).isSymLink() || QFileInfo(directory.filePath("zml")).isJunction() ||
+        QFileInfo(directory.filePath("zml/version.json")).isSymLink() ||
+        QFileInfo(directory.filePath(directory.dirName() + ".json")).isSymLink() ||
+        VersionDetail::mmcHash(data.mmcMetadata, config, data.denyDocument, data.mmcParentDigest) != hash)
+        return false;
+    const auto matches = [](const QFileInfo &info, const QString &expected) {
+        QFile file(info.absoluteFilePath());
+        QCryptographicHash digest(QCryptographicHash::Sha256);
+        return info.isFile() && !info.isSymLink() && !info.isJunction() && file.open(QIODevice::ReadOnly) &&
+               digest.addData(&file) && file.error() == QFile::NoError && digest.result().toHex() == expected.toLatin1();
+    };
+    if (!data.mmcParentDigest.isEmpty() &&
+        !matches(QFileInfo(data.clientJar), data.mmcMetadata["zmlParentClientSha256"].toString())) return false;
+    if (!config["enableLibOverride"].toBool()) return true;
+    QMap<QString, QString> expected;
+    for (const auto &item : data.mmcMetadata["libraries"].toArray()) {
+        const auto artifact = item.toObject()["downloads"].toObject()["artifact"].toObject();
+        if (artifact.contains("sha256"))
+            expected.insert(artifact["path"].toString(), artifact["sha256"].toString());
+    }
+    const QDir root(directory.filePath("libraries"));
+    if (QFileInfo(root.path()).isSymLink() || QFileInfo(root.path()).isJunction()) return false;
+    QDirIterator it(root.path(), QDir::AllEntries | QDir::Hidden | QDir::System | QDir::NoDotAndDotDot,
+                    QDirIterator::Subdirectories);
+    while (it.hasNext()) {
+        const auto file = it.nextFileInfo();
+        if (file.isSymLink() || file.isJunction()) return false;
+        if (!file.isDir() && !matches(file, expected.take(root.relativeFilePath(file.absoluteFilePath()))))
+            return false;
+    }
+    return expected.isEmpty();
+}
+}
+
+bool VersionDetail::verifySharedMmc(const QDir &directory, const QString &hash) {
+    auto loaded = readMetadata(directory);
+    if (!loaded || loaded->mainClass.isEmpty() ||
+        !applyLibraryDenyList(*loaded, directory.filePath("zml/denyLibraries.json"))) return false;
+    QFile file(directory.filePath("zml/version.json"));
+    if (!file.open(QIODevice::ReadOnly) || file.size() > 64 * 1024) return false;
+    const auto config = QJsonDocument::fromJson(file.readAll()).object();
+    return !hash.isEmpty() && config["mmcPatchHash"] == hash && verifyMmc(*loaded, directory, config);
+}
+
+std::expected<void, VersionError> Version::loadJson() {
+    auto loaded = VersionDetail::readMetadata(directory);
     if (!loaded)
         return std::unexpected(loaded.error());
     if (loaded->mainClass.isEmpty())
@@ -348,12 +484,67 @@ std::expected<void, VersionError> Version::loadJson() {
         if (!file.open(QIODevice::ReadOnly) || file.size() > 64 * 1024)
             return std::unexpected(VersionError{VersionErrorCode::Io, configFile, QCoreApplication::translate("GameInstance", "无法读取游戏版本配置文件。")});
         const auto document = QJsonDocument::fromJson(file.readAll());
-        if (!document.isObject() || (document.object().contains("managed") && !document.object()["managed"].isBool()))
+        if (!document.isObject() || (document.object().contains("managed") && !document.object()["managed"].isBool()) ||
+            (document.object().contains("enableLibOverride") && !document.object()["enableLibOverride"].isBool()))
             return invalid(configFile, QCoreApplication::translate("GameInstance", "游戏版本配置格式无效。"));
         managed = document.object()["managed"].toBool(false);
         configuration = document.object();
     }
+    if (configuration.contains("requireJavaOverride")) {
+        const auto values = configuration.value("requireJavaOverride").toArray();
+        if (values.isEmpty())
+            return invalid(configFile, QCoreApplication::translate("GameInstance", "requireJavaOverride 必须是非空的正整数数组。"));
+        auto &allowed = loaded->java.allowedMajors;
+        for (const auto &value : values) {
+            const int major = value.toInt(-1);
+            if (major <= 0)
+                return invalid(configFile, QCoreApplication::translate("GameInstance", "requireJavaOverride 必须是正整数数组。"));
+            allowed.append(major);
+        }
+        std::ranges::sort(allowed);
+        if (std::adjacent_find(allowed.cbegin(), allowed.cend()) != allowed.cend())
+            return invalid(configFile, QCoreApplication::translate("GameInstance", "requireJavaOverride 不能包含重复的 Java 主版本。"));
+    }
+    const auto denyFile = QFileInfo(configFile).dir().filePath("denyLibraries.json");
+    if (const auto applied = applyLibraryDenyList(*loaded, denyFile); !applied)
+        return std::unexpected(applied.error());
+    if ((configuration.contains("mmcPatchHash") && !configuration["mmcPatchHash"].isString()) ||
+        !verifyMmc(*loaded, directory, configuration))
+        return invalid(configFile, QCoreApplication::translate("GameInstance", "MMC 版本或本地依赖校验失败，请重新导入原包。"));
+    const auto denied = configuration.value("jvmArgsDeny");
+    if (!denied.isUndefined()) {
+        if (!stringList(denied))
+            return invalid(configFile, QCoreApplication::translate("GameInstance", "jvmArgsDeny 必须是参数标识数组。"));
+        for (const auto &entry : denied.toArray()) {
+            const auto key = entry.toString();
+            if (key.trimmed().isEmpty() || key.contains(QChar::Null))
+                return invalid(configFile, QCoreApplication::translate("GameInstance", "JVM 参数标识不能为空或包含空字符。"));
+            loaded->denyList.denyArgument(key);
+        }
+    }
+    auto overrides = configuration.value("jvmArgsOverride");
+    // 旧共享 MMC 将补丁参数写在最外层游戏 JSON。先按原始内容校验，再移到覆盖层。
+    if (!loaded->mmcMetadata.isEmpty() && overrides.isUndefined() &&
+        loaded->mmcMetadata["arguments"].toObject().contains("jvm")) {
+        overrides = loaded->jvmArgumentLayers.takeLast();
+    }
+    if (!overrides.isUndefined()) {
+        if (!stringList(overrides))
+            return invalid(configFile, QCoreApplication::translate("GameInstance", "jvmArgsOverride 必须是字符串数组。"));
+        for (const auto &arg : overrides.toArray()) {
+            const auto token = arg.toString();
+            if (token.isEmpty() || token.contains(QChar::Null))
+                return invalid(configFile, QCoreApplication::translate("GameInstance", "JVM 覆盖参数不能为空或包含空字符。"));
+            loaded->jvmArgsOverride.append(token);
+        }
+        try {
+            (void)parseJvmArgList(loaded->jvmArgsOverride);
+        } catch (const std::invalid_argument &) {
+            return invalid(configFile, QCoreApplication::translate("GameInstance", "JVM 覆盖参数缺少对应的值。"));
+        }
+    }
     VersionSpec next;
+    next.mmcPatchHash = configuration["mmcPatchHash"].toString();
     next.minecraftVersion = loaded->baseId;
     for (const auto &key : {"minecraftVersion", "forgeVersion", "neoforgeVersion", "fabricVersion", "quiltVersion", "optifineVersion",
                            "liteloaderVersion", "riftVersion", "cleanroomLoaderVersion"})
@@ -371,14 +562,21 @@ std::expected<void, VersionError> Version::loadJson() {
     next.cleanroomLoaderVersion = configuration["cleanroomLoaderVersion"].toString();
     spec = std::move(next);
     spec.managed = managed;
+    enableLibOverride = configuration.value("enableLibOverride").toBool();
     IsManaged = managed;
     data = std::make_shared<VersionData>(std::move(*loaded));
     return {};
 }
 
 QString Version::id() const { return data ? data->id : QString{}; }
+JvmDenyList Version::jvmDenyList() const { return data ? data->denyList : JvmDenyList{}; }
+QStringList Version::jvmArgsOverride() const { return data ? data->jvmArgsOverride : QStringList{}; }
 QString Version::mainClassName() const { return data ? data->mainClass : QString{}; }
-int Version::requiredJavaMajorVersion() const { return data ? data->javaMajorVersion : 0; }
+JavaRequirement Version::javaRequirement() const { return data ? data->java : JavaRequirement{}; }
+int Version::requiredJavaMajorVersion() const {
+    const auto requirement = javaRequirement();
+    return requirement.exact() ? requirement.first() : requirement.minimum;
+}
 bool Version::canUseForIndependentInstance() const {
     return isLoaded() && IsManaged && spec.managed;
 }
@@ -395,6 +593,7 @@ QJsonObject Version::resolvedJson() const {
     QJsonArray jvm;
     for (const auto &layer : data->jvmArgumentLayers)
         for (const auto &arg : layer) jvm.append(arg);
+    for (const auto &arg : data->jvmArgsOverride) jvm.append(arg);
     if (!jvm.isEmpty()) arguments.insert("jvm", jvm);
     if (data->hasGameArguments) arguments.insert("game", data->gameArguments);
     else if (!data->legacyArguments.isEmpty()) json.insert("minecraftArguments", data->legacyArguments);
@@ -402,7 +601,7 @@ QJsonObject Version::resolvedJson() const {
     if (!data->assets.isEmpty()) json.insert("assets", data->assets);
     if (!data->assetIndex.isEmpty()) json.insert("assetIndex", data->assetIndex);
     if (!data->logging.isEmpty()) json.insert("logging", QJsonObject{{"client", data->logging}});
-    if (data->javaMajorVersion > 0) json.insert("javaVersion", QJsonObject{{"majorVersion", data->javaMajorVersion}});
+    if (data->java.minimum > 0) json.insert("javaVersion", QJsonObject{{"majorVersion", data->java.minimum}});
     return json;
 }
 
@@ -410,10 +609,11 @@ bool VersionSpec::operator==(const VersionSpec &v) const {
     return minecraftVersion == v.minecraftVersion && forgeVersion == v.forgeVersion &&
            fabricVersion == v.fabricVersion && quiltVersion == v.quiltVersion && optifineVersion == v.optifineVersion &&
            liteloaderVersion == v.liteloaderVersion && riftVersion == v.riftVersion &&
-           cleanroomLoaderVersion == v.cleanroomLoaderVersion && neoforgeVersion == v.neoforgeVersion && managed == v.managed;
+           cleanroomLoaderVersion == v.cleanroomLoaderVersion && neoforgeVersion == v.neoforgeVersion && managed == v.managed &&
+           mmcPatchHash == v.mmcPatchHash;
 }
 
 size_t qHash(const VersionSpec &v, size_t seed) {
     return qHashMulti(seed, v.minecraftVersion, v.forgeVersion, v.fabricVersion, v.quiltVersion, v.optifineVersion,
-                      v.liteloaderVersion, v.riftVersion, v.cleanroomLoaderVersion, v.neoforgeVersion, v.managed);
+                      v.liteloaderVersion, v.riftVersion, v.cleanroomLoaderVersion, v.neoforgeVersion, v.managed, v.mmcPatchHash);
 }

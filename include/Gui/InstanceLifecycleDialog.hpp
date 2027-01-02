@@ -24,6 +24,7 @@ public:
   QString completionMessage() const { return completion; }
   void reject() override;
   void showSnapshots();
+  void importInstance(const QString &path, const QString &requestedName = {});
 
 signals:
   void busyChanged(bool busy);
@@ -43,7 +44,6 @@ private:
   void updateActions();
   void snapshot(const QString &world = {}, bool configuration = false);
   void saveZip(zml::lifecycle::ArchiveKind kind, const QString &world = {});
-  void importInstance(bool prism);
   void importWorld(bool directory, const QString &copy = {});
   void recoverSnapshot(bool configuration = false);
   QString selectedWorld() const;

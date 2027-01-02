@@ -1,4 +1,6 @@
+#include "LauncherSpacing_p.hpp"
 #include "Gui/InstalledModsWidget.hpp"
+#include "CardStrip_p.hpp"
 #include "Gui/Clipboard.hpp"
 #include "GameInstance/LoaderDisplayName.hpp"
 #include "Gui/InstalledModsModel.hpp"
@@ -76,7 +78,7 @@ bool confirm(QWidget *parent, const QString &title, const QString &text,
 InstalledModsWidget::InstalledModsWidget(QWidget *parent) : QWidget(parent) {
   setAcceptDrops(true);
   auto *layout = new QVBoxLayout(this);
-  layout->setSpacing(8);
+  layout->setSpacing(LauncherSpacing::gap);
   auto *toolbar = new QHBoxLayout;
   auto button = [this](const QString &text, const char *name) {
     auto *b = new QPushButton(text, this);
@@ -99,7 +101,8 @@ InstalledModsWidget::InstalledModsWidget(QWidget *parent) : QWidget(parent) {
   toolbar->addStretch();
   toolbar->addWidget(open);
   toolbar->addWidget(refresh);
-  layout->addLayout(toolbar);
+  auto *tools = new QVBoxLayout;
+  tools->addLayout(toolbar);
   auto *filters = new QHBoxLayout;
   search = new QLineEdit(this);
   search->setObjectName("installedModsSearch");
@@ -113,7 +116,8 @@ InstalledModsWidget::InstalledModsWidget(QWidget *parent) : QWidget(parent) {
   filter->addItems({tr("全部模组"), tr("已启用"), tr("已禁用"), tr("有警告")});
   filters->addWidget(search, 1);
   filters->addWidget(filter);
-  layout->addLayout(filters);
+  tools->addLayout(filters);
+  layout->addWidget(cardStrip(tools));
 
   model = new InstalledModsModel(this);
   auto *filtered = new ModFilterModel(this);
@@ -130,7 +134,7 @@ InstalledModsWidget::InstalledModsWidget(QWidget *parent) : QWidget(parent) {
           index.data(Qt::DecorationRole).value<QImage>(),
           index.data(InstalledModsModel::BadgeRole).toString(),
           index.data(InstalledModsModel::SummaryRole).toString(),
-          QStringLiteral("M"), index.data(InstalledModsModel::WarningRole).toBool()};
+          ResourceKind::Mod, index.data(InstalledModsModel::WarningRole).toBool()};
       }, [this](const QModelIndex &state) {
         const bool enabled = state.data(InstalledModsModel::EnabledRole).toBool();
         proxy->setData(state, enabled ? Qt::Unchecked : Qt::Checked, Qt::CheckStateRole);
@@ -148,7 +152,7 @@ InstalledModsWidget::InstalledModsWidget(QWidget *parent) : QWidget(parent) {
   empty->setAlignment(Qt::AlignCenter);
   empty->setWordWrap(true);
   empty->setAttribute(Qt::WA_TransparentForMouseEvents);
-  overlay->addWidget(empty);
+  overlay->addWidget(empty, 0, Qt::AlignCenter);
   layout->addWidget(table, 1);
 
   auto *actions = new QHBoxLayout;
@@ -170,7 +174,8 @@ InstalledModsWidget::InstalledModsWidget(QWidget *parent) : QWidget(parent) {
     actions->addWidget(b);
   }
   counts->setMinimumHeight(preview->sizeHint().height());
-  layout->addLayout(actions);
+  auto *footer = new QVBoxLayout;
+  footer->addLayout(actions);
   status = new QLabel(this);
   status->setObjectName("installedModsStatus");
   status->setTextFormat(Qt::PlainText);
@@ -180,7 +185,8 @@ InstalledModsWidget::InstalledModsWidget(QWidget *parent) : QWidget(parent) {
   cancelCheck = button(tr("取消检查"), "cancelModDependencyCheck");
   cancelCheck->hide();
   progress->addWidget(cancelCheck);
-  layout->addLayout(progress);
+  footer->addLayout(progress);
+  layout->addWidget(cardStrip(footer));
 
   connect(search, &QLineEdit::textChanged, this, [this](const QString &text) {
     proxy->setFilterFixedString(text.trimmed());
@@ -342,7 +348,8 @@ void InstalledModsWidget::updateCounts() {
                        : tr(" · 筛选出 %1 个").arg(proxy->rowCount())));
   empty->setVisible(proxy->rowCount() == 0);
   empty->setText(
-      busy    ? tr("正在读取模组…")
+      !manager ? tr("请先在实例库中双击选择一个实例。")
+      : busy  ? tr("正在读取模组…")
       : total ? tr("没有匹配的模组")
               : tr("暂无模组，可拖入 JAR 文件"));
 }

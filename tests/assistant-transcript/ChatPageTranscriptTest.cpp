@@ -370,9 +370,9 @@ private slots:
     auto *body =
         ui.view->findChildren<QTextEdit *>("assistantMessageBody").last();
     auto *doc = body->document();
-    QTRY_COMPARE(
-        doc->find("renderDistance:12").blockFormat().background().color(),
-        dark.color(QPalette::AlternateBase));
+    auto codeFill = dark.color(QPalette::AlternateBase);
+    codeFill.setAlpha(156);
+    QTRY_COMPARE(doc->find("renderDistance:12").blockFormat().background().color(), codeFill);
     QVERIFY(doc->find("1.21").currentTable());
     QCOMPARE(doc->find("1.21").currentTable()->format().borderBrush().color(),
              dark.color(QPalette::Mid));

@@ -66,6 +66,8 @@ struct Tree {
   QString label;
   QDateTime created;
   QJsonObject versions;
+  QJsonObject prismDocument;
+  bool caseSensitiveConfig = false;
   QJsonObject runtime;
   QMap<QString, Entry> files;
   QHash<QString, QString> spellings;
@@ -112,8 +114,14 @@ QString saveSnapshot(const Location &loc, const Tree &tree, const QString &label
 Tree readLocalSnapshot(const Location &loc, const QString &path);
 Snapshot readLocalHeader(const Location &loc, const QString &path);
 Tree scanWorld(const QDir &directory, bool withHashes = true);
-Tree readPrism(const QDir &directory);
-QJsonObject prismVersions(const QJsonObject &document);
+bool caseSensitiveDirectory(const QDir &directory);
+Tree readPrism(const QDir &directory, bool sensitive);
+bool prismComponentFile(const QString &name);
+void parsePrismSettings(Tree &tree, const QByteArray &bytes);
+void parsePrism(Tree &tree, const QJsonObject &document);
+void convertPrism(Tree &tree, Tree &runtime, const Location &target, const QDir &workspace, QMap<QString, QByteArray> &dependencies);
+void validatePrismJar(const QString &path);
+void mergePrismJar(const QString &base, const QStringList &mods, const QString &output);
 QJsonObject prismManifest(const QJsonObject &versions);
 QString prismPath(const QString &relative);
 void copyFiles(const QDir &root, const Tree &tree, const QStringList &names, const QDir &output,

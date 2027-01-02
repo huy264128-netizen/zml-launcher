@@ -1,5 +1,5 @@
 #include "Gui/ModDependencyView.hpp"
-#include "Gui/ThemeColors.hpp"
+#include "ResourceItemStyle_p.hpp"
 #include "LauncherSpacing_p.hpp"
 #include <QCheckBox>
 #include <QComboBox>
@@ -26,26 +26,13 @@ constexpr int downloadWidth = 32;
 constexpr int columnSpacing = 16;
 constexpr int rowMargin = 18;
 
-QPixmap placeholder(const QString &name, const QPalette &palette,
-                    qreal pixelRatio) {
+QPixmap placeholder(const QPalette &palette, qreal pixelRatio) {
   QPixmap image(qRound(logoSize * pixelRatio), qRound(logoSize * pixelRatio));
   image.setDevicePixelRatio(pixelRatio);
   image.fill(Qt::transparent);
   QPainter painter(&image);
-  painter.setRenderHint(QPainter::Antialiasing);
-  const auto hue = int(qHash(name, 0) % 360);
-  const bool dark = palette.color(QPalette::Base).lightness() < 128;
-  painter.setPen(Qt::NoPen);
-  const auto *theme = ThemeColors::current();
-  painter.setBrush(theme ? theme->badge : QColor::fromHsl(hue, 108, dark ? 66 : 224));
-  painter.drawRoundedRect(QRectF(0, 0, logoSize, logoSize), 11, 11);
-  painter.setPen(theme ? theme->badgeText : QColor::fromHsl(hue, dark ? 137 : 144, dark ? 215 : 69));
-  auto font = painter.font();
-  font.setBold(true);
-  font.setPixelSize(21);
-  painter.setFont(font);
-  painter.drawText(QRect(0, 0, logoSize, logoSize), Qt::AlignCenter,
-                   name.left(1).toUpper());
+  ResourceItemStyle::drawFallback(painter, QRect(0, 0, logoSize, logoSize),
+                                  ResourceKind::Mod, palette);
   return image;
 }
 
@@ -91,7 +78,6 @@ ModDependencyView::ModDependencyView(const ModInstallPlan &plan,
 
   auto *list = new QWidget(scroll);
   list->setBackgroundRole(QPalette::Window);
-  list->setAutoFillBackground(true);
   auto *stack = new QVBoxLayout(list);
   stack->setContentsMargins(1, 1, 8, 1);
   stack->setSpacing(8);
@@ -116,7 +102,7 @@ ModDependencyView::ModDependencyView(const ModInstallPlan &plan,
     const auto pixmap = icons.value(iconKey);
     logo->setPixmap(
         pixmap.isNull()
-            ? placeholder(title, palette(), devicePixelRatioF())
+            ? placeholder(palette(), devicePixelRatioF())
             : QIcon(pixmap).pixmap({logoSize, logoSize}, devicePixelRatioF()));
     line->addWidget(logo);
 
@@ -234,6 +220,8 @@ ModDependencyView::ModDependencyView(const ModInstallPlan &plan,
                      item.existingFileName));
   stack->addStretch();
   scroll->setWidget(list);
+  list->setAutoFillBackground(false);
+  scroll->viewport()->setAutoFillBackground(false);
   layout->addWidget(scroll, 1);
 
   auto *footer = new QHBoxLayout;

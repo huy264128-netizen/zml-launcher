@@ -44,7 +44,7 @@ QString launcherStyleAsset(const QString &name, const QColor &color, int units,
 
 // 由当前平台配色派生层次，系统切换明暗主题时重新取色。
 // 约定：
-// - 输入控件与列表保持 palette(base)，确保暗色主题凹陷层次与调色板一致性；
+// - 只调整控件填充的透明度，文字、焦点框和弹出列表保留主题色；
 // - 按钮默认柔和填充，主操作设 primary=true（或语义 objectName），危险操作设
 //   danger=true；按钮形状和次要操作的底色由 material-buttons.qss 提供。
 QString launcherStyle(const QPalette &palette, const ThemeColors *colors = nullptr) {
@@ -142,12 +142,33 @@ QString launcherStyle(const QPalette &palette, const ThemeColors *colors = nullp
 
   const auto arrow = colors ? colors->icon : secondary;
   const auto disabledArrow = colors ? colors->iconDisabled : disabledInk;
+  const auto fill = [](QColor color, int alpha) {
+    color.setAlpha(alpha);
+    return color.name(QColor::HexArgb);
+  };
   const std::pair<const char *, QString> tokens[] = {
-      {"button", QStringLiteral("rgba(100, 128, 196, 38)")},
-      {"buttonHover", QStringLiteral("rgba(100, 128, 196, 58)")},
-      {"buttonPressed", QStringLiteral("rgba(100, 128, 196, 82)")},
-      {"buttonChecked", QStringLiteral("rgba(100, 128, 196, 68)")},
-      {"buttonDisabled", QStringLiteral("rgba(128, 136, 152, 28)")},
+      {"dialogFill", fill(colors ? colors->canvas : canvas, 226)},
+      {"panelFill", fill(colors ? colors->surface : surface, 183)},
+      {"assistantFill", fill(colors ? colors->chatAssistant : surface, 183)},
+      {"userFill", fill(colors ? colors->chatUser : tint, 183)},
+      {"noticeFill", fill(colors ? colors->chatNotice : subtle, 183)},
+      {"menuFill", fill(colors ? colors->menu : surface, 210)},
+      {"popupFill", fill(colors ? colors->surface : surface, 210)},
+      {"fieldFill", fill(colors ? colors->input : base, 156)},
+      {"mutedFill", fill(colors ? colors->subtle : subtle, 124)},
+      {"composerFill", fill(colors ? colors->composer : surface, 156)},
+      {"primaryFill", fill(colors ? colors->accent : accent, 204)},
+      {"primaryHover", fill(colors ? colors->accentHover : accentHover, 222)},
+      {"primaryPressed", fill(colors ? colors->accentPressed : accentPressed, 236)},
+      {"dangerFill", fill(colors ? colors->danger : dangerColor, 204)},
+      {"dangerHoverFill", fill(colors ? colors->dangerHover : dangerHoverColor, 222)},
+      {"dangerPressedFill", fill(colors ? colors->dangerPressed : dangerPressedColor, 236)},
+      {"dangerTintFill", fill(colors ? colors->dangerTint : dangerTintColor, 156)},
+      {"buttonFill", colors ? fill(colors->button, 148) : QStringLiteral("rgba(100, 128, 196, 38)")},
+      {"buttonHoverFill", colors ? fill(colors->buttonHover, 184) : QStringLiteral("rgba(100, 128, 196, 58)")},
+      {"buttonPressedFill", colors ? fill(colors->buttonPressed, 218) : QStringLiteral("rgba(100, 128, 196, 82)")},
+      {"buttonCheckedFill", colors ? fill(colors->buttonChecked, 198) : QStringLiteral("rgba(100, 128, 196, 68)")},
+      {"buttonDisabledFill", colors ? fill(colors->buttonDisabled, 108) : QStringLiteral("rgba(128, 136, 152, 28)")},
       {"buttonFocus", QStringLiteral("palette(highlight)")},
       {"onDanger", QStringLiteral("#ffffff")},
       {"dangerWhite", QStringLiteral("white")},
@@ -176,7 +197,6 @@ QString launcherStyle(const QPalette &palette, const ThemeColors *colors = nullp
       {"danger", dangerColor.name()},
       {"navBorder", dark ? QStringLiteral("none")
                          : QStringLiteral("1px solid %1").arg(colors ? colors->line.name() : line.name())},
-      {"navPadding", dark ? QStringLiteral("6px") : QStringLiteral("8px")},
       {"checkImage", check},
       {"menuCheckImage", menuCheck},
       {"partialImage", partial},
@@ -195,7 +215,8 @@ QString launcherStyle(const QPalette &palette, const ThemeColors *colors = nullp
 
   QString sheet = QStringLiteral(R"(
     /* ---------- 画布、滚动区与分割线 ---------- */
-    QWidget#launcherWindow, QDialog, QWidget#launcherPages { background: @canvas@; }
+    /* 主窗由壁纸绘制，避免透明 QSS 将调色板的 Window 角色重置为透明黑。 */
+    QDialog { background: @dialogFill@; }
     QScrollArea { background: transparent; border: none; }
     QScrollArea > QWidget#qt_scrollarea_viewport { background: transparent; }
     QScrollArea > QWidget#qt_scrollarea_viewport > QWidget { background: transparent; }
@@ -208,15 +229,29 @@ QString launcherStyle(const QPalette &palette, const ThemeColors *colors = nullp
     QSizeGrip { background: transparent; width: 14px; height: 14px; }
 
     /* ---------- 卡片与容器 ---------- */
-    QWidget#launcherBar, QFrame#downloadListCard,
+    QFrame#cardStrip, QFrame#downloadOverview, QFrame#resourceSearchPanel, QFrame#resourceActions,
+    QFrame#themeHeading, QFrame#themeSamplePanel, QWidget#launcherBar,
     QFrame#settingsPanel, QTabWidget::pane {
-      background: @surface@; border: 1px solid @line@; border-radius: 12px;
+      background: @panelFill@; border: 1px solid @line@; border-radius: 12px;
     }
     QWidget#launcherBar { border-width: 0 0 1px 0; border-radius: 0; }
+    QTabBar#managementTabBar, QTabBar#homeTabs {
+      background: @panelFill@; border-radius: 9px;
+    }
+    QScrollArea#manageInstanceLifecycle, QScrollArea#packMigration,
+    QScrollArea#launchSettingsScroll, QScrollArea#manageInstanceLifecycle QTabWidget::pane,
+    QScrollArea#packMigration QTabWidget::pane {
+      background: transparent; border-radius: 10px;
+    }
+    QLabel#instanceLoaderTitle, QLabel#instanceLoaderHint, QLabel#instanceManagementStatus,
+    QLabel#installedModsEmpty, QLabel#instanceResourceHint, QLabel#instanceResourceEmpty,
+    QLabel#downloadTaskCount, QLabel#downloadEmpty, QLabel#themeStatus {
+      background: @panelFill@; border-radius: 7px; padding: 4px 9px;
+    }
     QTabWidget::tab-bar { left: 2px; }
     QTabWidget::pane { margin-top: 6px; padding: 8px; }
     QFrame#downloadTaskCard {
-      background: @canvas@; border: 1px solid @line@; border-radius: 10px;
+      background: @panelFill@; border: 1px solid @line@; border-radius: 10px;
     }
     QFrame#downloadTaskCard:hover { border-color: @lineStrong@; }
     QFrame#downloadTaskCard QLabel { border: none; background: transparent; }
@@ -224,7 +259,7 @@ QString launcherStyle(const QPalette &palette, const ThemeColors *colors = nullp
       background: @tint@; border: 1px solid @tintStrong@; border-radius: 10px;
     }
     QLabel#guideProgress {
-      background: @surface@; color: @accentText@; border-radius: 8px;
+      background: @panelFill@; color: @accentText@; border-radius: 8px;
       padding: 9px 13px; font-weight: 600;
     }
     QLabel#guideTitle { font-size: 15px; font-weight: 600; }
@@ -236,10 +271,10 @@ QString launcherStyle(const QPalette &palette, const ThemeColors *colors = nullp
     QLabel#setupDeferHint { color: @secondary@; }
     QToolButton#showGettingStarted, QToolButton#hideGettingStarted { color: @accentText@; }
     QFrame#approvalCard, QFrame#questionCard {
-      background: @surface@; border: 1px solid @line@; border-radius: 14px;
+      background: @panelFill@; border: 1px solid @line@; border-radius: 14px;
     }
     QFrame#resourceProjectCard {
-      background: @surface@; border: 1px solid @line@; border-radius: 10px;
+      background: @panelFill@; border: 1px solid @line@; border-radius: 10px;
     }
     QFrame#resourceProjectCard QLabel { border: none; background: transparent; }
     QLabel#resourceProjectTitle { font-size: 14px; font-weight: 600; }
@@ -282,13 +317,13 @@ QString launcherStyle(const QPalette &palette, const ThemeColors *colors = nullp
     }
     QPushButton[modAction="true"] { min-width: 0; padding: 8px 11px; }
     QPushButton[modAction="true"]:focus { padding: 7px 10px; }
-    QPushButton#uninstallMods:enabled, QPushButton#instanceResourceRemove:enabled { color: @dangerText@; background: @dangerTint@; }
-    QPushButton#uninstallMods:enabled:hover { color: @dangerWhite@; background: @danger@; }
+    QPushButton#uninstallMods:enabled, QPushButton#instanceResourceRemove:enabled { color: @dangerText@; background: @dangerTintFill@; }
+    QPushButton#uninstallMods:enabled:hover { color: @dangerWhite@; background: @dangerFill@; }
     QListWidget#resourceProjects::item, QListWidget#resourceVersions::item {
       padding: 0px; border-radius: 8px;
     }
     QLabel#currentSkin, QLabel#localSkin {
-      background: @subtle@; border: 1px solid @line@; border-radius: 10px;
+      background: @mutedFill@; border: 1px solid @line@; border-radius: 10px;
       color: @secondary@;
     }
 
@@ -319,11 +354,11 @@ QString launcherStyle(const QPalette &palette, const ThemeColors *colors = nullp
     QWidget#launcherBar > QToolButton {
       border: 2px solid transparent; border-radius: 8px; background: transparent;
     }
-    QWidget#launcherBar > QToolButton:hover { background: @subtleHover@; }
-    QWidget#launcherBar > QToolButton:pressed { background: @subtlePressed@; }
+    QWidget#launcherBar > QToolButton:hover { background: @buttonHoverFill@; }
+    QWidget#launcherBar > QToolButton:pressed { background: @buttonPressedFill@; }
     QWidget#launcherBar > QToolButton:focus { border-color: @accent@; }
-    QWidget#launcherBar > QToolButton#windowCloseButton:hover { background: @danger@; }
-    QWidget#launcherBar > QToolButton#windowCloseButton:pressed { background: @dangerPressed@; }
+    QWidget#launcherBar > QToolButton#windowCloseButton:hover { background: @dangerFill@; }
+    QWidget#launcherBar > QToolButton#windowCloseButton:pressed { background: @dangerPressedFill@; }
 
     /* ---------- 导航与标签 ---------- */
     QTabBar { qproperty-drawBase: 0; background: transparent; }
@@ -337,15 +372,14 @@ QString launcherStyle(const QPalette &palette, const ThemeColors *colors = nullp
     QTabBar::tab:selected:focus { border-color: @accent@; }
     QTabBar::tab:disabled { color: @disabledInk@; background: transparent; }
     QTabBar#launcherTabs::tab { font-weight: 600; }
-    QTabBar#managementTabBar::tab { padding: 8px 6px; }
-    QTabBar#homeTabs::tab { padding: 7px 14px; margin-top: 4px; margin-right: 3px; }
+    QTabBar#managementTabBar::tab, QTabBar#homeTabs::tab { padding: 8px 10px; margin-right: 3px; }
     QTabBar#mirrorServices::tab { padding: 8px; margin-right: 1px; }
     QTabBar::scroller { width: 44px; }
     QTabBar QToolButton {
-      background: @subtle@; border: 1px solid @line@; border-radius: 6px;
+      background: @buttonFill@; border: 1px solid @line@; border-radius: 6px;
       margin: 2px 1px; padding: 3px;
     }
-    QTabBar QToolButton:hover { background: @subtleHover@; border-color: @lineStrong@; }
+    QTabBar QToolButton:hover { background: @buttonHoverFill@; border-color: @lineStrong@; }
     QToolButton::left-arrow { image: url("@leftImage@"); width: 10px; height: 10px; }
     QToolButton::right-arrow { image: url("@rightImage@"); width: 10px; height: 10px; }
     QToolButton::up-arrow { image: url("@upImage@"); width: 10px; height: 10px; }
@@ -363,16 +397,16 @@ QString launcherStyle(const QPalette &palette, const ThemeColors *colors = nullp
 
     /* ---------- 按钮 ---------- */
     QPushButton {
-      background: @subtle@; color: palette(button-text); border: 1px solid @line@;
+      background: @buttonFill@; color: palette(button-text); border: 1px solid @line@;
       padding: 8px 18px; border-radius: 8px;
     }
-    QPushButton:enabled:hover { background: @subtleHover@; border-color: @lineStrong@; }
-    QPushButton:enabled:pressed { background: @subtlePressed@; }
+    QPushButton:enabled:hover { background: @buttonHoverFill@; border-color: @lineStrong@; }
+    QPushButton:enabled:pressed { background: @buttonPressedFill@; }
     QPushButton:checked {
-      background: @tint@; color: @accentText@; border-color: @tintStrong@;
+      background: @buttonCheckedFill@; color: @accentText@; border-color: @tintStrong@;
     }
     QPushButton:flat { background: transparent; border-color: transparent; }
-    QPushButton:flat:enabled:hover { background: @subtleHover@; }
+    QPushButton:flat:enabled:hover { background: @buttonHoverFill@; }
     QPushButton::menu-indicator {
       subcontrol-origin: padding; subcontrol-position: center right;
       image: url("@downImage@"); width: 10px; height: 10px; right: 2px;
@@ -396,7 +430,7 @@ QString launcherStyle(const QPalette &palette, const ThemeColors *colors = nullp
     QPushButton[objectName="saveAssistantSettings"]:enabled,
     QPushButton[objectName="saveStartupCheck"]:enabled,
     QPushButton[objectName="settingsApply"]:enabled {
-      background: @accent@; color: @onAccent@; border-color: @accent@; font-weight: 600;
+      background: @primaryFill@; color: @onAccent@; border-color: @accent@; font-weight: 600;
     }
     QPushButton[primary="true"]:enabled:hover,
     QPushButton[objectName="launchGame"]:enabled:hover,
@@ -415,7 +449,7 @@ QString launcherStyle(const QPalette &palette, const ThemeColors *colors = nullp
     QPushButton[objectName="saveAssistantSettings"]:enabled:hover,
     QPushButton[objectName="saveStartupCheck"]:enabled:hover,
     QPushButton[objectName="settingsApply"]:enabled:hover {
-      background: @accentHover@; border-color: @accentHover@;
+      background: @primaryHover@; border-color: @accentHover@;
     }
     QPushButton[primary="true"]:enabled:pressed,
     QPushButton[objectName="launchGame"]:enabled:pressed,
@@ -434,42 +468,42 @@ QString launcherStyle(const QPalette &palette, const ThemeColors *colors = nullp
     QPushButton[objectName="saveAssistantSettings"]:enabled:pressed,
     QPushButton[objectName="saveStartupCheck"]:enabled:pressed,
     QPushButton[objectName="settingsApply"]:enabled:pressed {
-      background: @accentPressed@; border-color: @accentPressed@;
+      background: @primaryPressed@; border-color: @accentPressed@;
     }
 
     /* 强危险与悬停危险按钮 */
     QPushButton[danger="true"]:enabled,
     QPushButton#launchGame[stopMode="true"]:enabled {
-      background: @danger@; color: @onDanger@; border-color: @danger@; font-weight: 600;
+      background: @dangerFill@; color: @onDanger@; border-color: @danger@; font-weight: 600;
     }
     QPushButton[danger="true"]:enabled:hover,
     QPushButton#launchGame[stopMode="true"]:enabled:hover {
-      background: @dangerHover@; border-color: @dangerHover@;
+      background: @dangerHoverFill@; border-color: @dangerHover@;
     }
     QPushButton[danger="true"]:enabled:pressed,
     QPushButton#launchGame[stopMode="true"]:enabled:pressed {
-      background: @dangerPressed@; border-color: @dangerPressed@;
+      background: @dangerPressedFill@; border-color: @dangerPressed@;
     }
     QPushButton#removeMicrosoft:enabled:hover, QPushButton#removeRuntime:enabled:hover,
     QPushButton#removeStorage:enabled:hover, QPushButton#instanceResourceRemove:enabled:hover,
     QPushButton#clearAssistantSettings:enabled:hover, QPushButton#downloadsClearKey:enabled:hover,
     QPushButton#downloadCancel:enabled:hover, QPushButton#downloadCancelAll:enabled:hover,
     QPushButton#clearGameLog:enabled:hover, QPushButton#resetSkin:enabled:hover {
-      background: @dangerTint@; color: @dangerText@; border-color: @danger@;
+      background: @dangerTintFill@; color: @dangerText@; border-color: @danger@;
     }
     QPushButton#removeMicrosoft:enabled:pressed, QPushButton#removeRuntime:enabled:pressed,
     QPushButton#removeStorage:enabled:pressed, QPushButton#instanceResourceRemove:enabled:pressed,
     QPushButton#clearAssistantSettings:enabled:pressed, QPushButton#downloadsClearKey:enabled:pressed,
     QPushButton#downloadCancel:enabled:pressed, QPushButton#downloadCancelAll:enabled:pressed,
     QPushButton#clearGameLog:enabled:pressed, QPushButton#resetSkin:enabled:pressed {
-      background: @danger@; color: @onDanger@; border-color: @danger@;
+      background: @dangerFill@; color: @onDanger@; border-color: @danger@;
     }
 
     QPushButton#launchGame {
       padding: 12px 20px; border-radius: 10px; font-size: 14px; font-weight: 700;
     }
     QPushButton:disabled {
-      background: @subtle@; color: @disabledInk@; border-color: @subtle@;
+      background: @buttonDisabledFill@; color: @disabledInk@; border-color: @subtle@;
     }
     QPushButton:focus { border: 2px solid @accent@; padding: 7px 17px; }
     QPushButton[primary="true"]:enabled:focus, QPushButton[danger="true"]:enabled:focus,
@@ -479,13 +513,14 @@ QString launcherStyle(const QPalette &palette, const ThemeColors *colors = nullp
     QToolButton {
       background: transparent; border: 2px solid transparent; border-radius: 8px; padding: 5px;
     }
-    QToolButton:enabled:hover { background: @subtleHover@; }
-    QToolButton:enabled:pressed, QToolButton:checked { background: @tint@; }
+    QToolButton:enabled:hover { background: @buttonHoverFill@; }
+    QToolButton:enabled:pressed { background: @buttonPressedFill@; }
+    QToolButton:checked { background: @buttonCheckedFill@; }
     QToolButton:focus { border-color: @accent@; }
 
     /* ---------- 输入控件 ---------- */
     QLineEdit, QComboBox, QSpinBox, QDoubleSpinBox, QDateTimeEdit, QTimeEdit, QDateEdit {
-      background: palette(base); color: palette(text);
+      background: @fieldFill@; color: palette(text);
       placeholder-text-color: @placeholder@;
       border: 1px solid @line@; border-radius: 8px; padding: 8px 13px;
       selection-background-color: @accent@; selection-color: @onAccent@;
@@ -496,10 +531,10 @@ QString launcherStyle(const QPalette &palette, const ThemeColors *colors = nullp
     }
     QLineEdit:focus, QComboBox:focus, QSpinBox:focus, QDoubleSpinBox:focus,
     QDateTimeEdit:focus { border: 2px solid @accent@; padding: 7px 12px; }
-    QLineEdit:read-only { background: @subtle@; }
+    QLineEdit:read-only { background: @mutedFill@; }
     QLineEdit:disabled, QComboBox:disabled, QSpinBox:disabled, QDoubleSpinBox:disabled,
     QDateTimeEdit:disabled {
-      background: @subtle@; color: @disabledInk@; border-color: @subtle@;
+      background: @mutedFill@; color: @disabledInk@; border-color: @subtle@;
     }
 
     /* 统一用列表绘制下拉项，让 Fusion 也能应用 ::item 的外边距。 */
@@ -515,8 +550,9 @@ QString launcherStyle(const QPalette &palette, const ThemeColors *colors = nullp
     QComboBox QLineEdit, QComboBox QLineEdit:focus, QComboBox QLineEdit:hover {
       border: none; padding: 0; background: transparent;
     }
+    QComboBox > QFrame { background: transparent; border: none; }
     QComboBox QAbstractItemView {
-      background: @surface@; color: @ink@; border: 1px solid @lineStrong@;
+      background: @popupFill@; color: @ink@; border: 1px solid @lineStrong@;
       padding: 8px 6px; outline: none;
       selection-background-color: @tint@; selection-color: @ink@;
     }
@@ -592,7 +628,7 @@ QString launcherStyle(const QPalette &palette, const ThemeColors *colors = nullp
 
     /* ---------- 列表、树、表格与文本视图 ---------- */
     QTreeView, QListView, QTableView {
-      background: palette(base); color: palette(text);
+      background: @fieldFill@; color: palette(text);
       border: 1px solid @line@; border-radius: 10px; outline: none; padding: 6px;
       selection-background-color: @tintStrong@; selection-color: @ink@;
     }
@@ -619,10 +655,10 @@ QString launcherStyle(const QPalette &palette, const ThemeColors *colors = nullp
     QTreeView::branch:open:has-children:has-siblings:hover {
       image: url("@downInkImage@");
     }
-    QTreeView::item { margin: 3px 0; padding: 7px 9px; }
-    QListView::item { margin: 3px 0; padding: 8px 11px; border-radius: 6px; }
-    QTableView { gridline-color: @line@; alternate-background-color: @subtle@; }
-    QTableView::item { padding: 6px 11px; }
+    QTreeView::item { margin: 4px 0; padding: 9px 12px; }
+    QListView::item { margin: 4px 0; padding: 10px 14px; border-radius: 6px; }
+    QTableView { gridline-color: @line@; alternate-background-color: @mutedFill@; }
+    QTableView::item { padding: 8px 14px; }
     QTreeView::item:hover:!selected, QListView::item:hover:!selected,
     QTableView::item:hover:!selected { background: @subtleHover@; }
     QTreeView::item:selected, QListView::item:selected, QTableView::item:selected {
@@ -632,7 +668,7 @@ QString launcherStyle(const QPalette &palette, const ThemeColors *colors = nullp
     QTableView::item:selected:active { background: @tintStrong@; color: @ink@; }
 
     QPlainTextEdit, QTextEdit, QTextBrowser {
-      background: palette(base); color: palette(text);
+      background: @fieldFill@; color: palette(text);
       placeholder-text-color: @placeholder@;
       border: 1px solid @line@; border-radius: 10px; padding: 4px 6px;
       selection-background-color: @accent@; selection-color: @onAccent@;
@@ -645,15 +681,17 @@ QString launcherStyle(const QPalette &palette, const ThemeColors *colors = nullp
     QTextEdit[frameShape="NoFrame"]:focus, QPlainTextEdit[frameShape="NoFrame"]:focus {
       border: none;
     }
-    QTreeView:disabled, QListView:disabled, QTableView:disabled,
+    QTreeView:disabled, QListView:disabled, QTableView:disabled {
+      color: @disabledInk@; background: @mutedFill@;
+    }
     QPlainTextEdit:disabled, QTextEdit:disabled {
-      color: @disabledInk@; background: @subtle@;
+      color: @disabledInk@; background: @mutedFill@;
     }
 
     QHeaderView { background: transparent; border: none; }
     QHeaderView::section {
       border: none; border-bottom: 1px solid @line@; border-radius: 0;
-      padding: 9px 11px; background: transparent; color: @secondary@; font-weight: 600;
+      padding: 11px 14px; background: transparent; color: @secondary@; font-weight: 600;
     }
     QHeaderView::section:hover { background: @subtle@; color: @ink@; }
     QHeaderView::up-arrow { image: url("@upImage@"); width: 10px; height: 10px; subcontrol-position: center right; right: 6px; }
@@ -662,13 +700,13 @@ QString launcherStyle(const QPalette &palette, const ThemeColors *colors = nullp
     QTreeView:focus, QListView:focus, QTableView:focus,
     QPlainTextEdit:focus, QTextEdit:focus { border: 1px solid @accent@; }
 
-    /* 设置页侧边导航：保持 palette(base) 以兼容主题检测，选中态使用强调色浅底。 */
+    /* 设置页顶部导航：选中态使用强调色浅底。 */
     QListView#settingsNavigation {
-      background: palette(base); border: @navBorder@; border-radius: 12px;
-      padding: @navPadding@;
+      background: @fieldFill@; border: @navBorder@; border-radius: 12px;
+      padding: 2px;
     }
     QListView#settingsNavigation::item {
-      margin: 1px 0; padding: 10px; border-radius: 8px; color: @secondary@;
+      margin: 0; padding: 7px 10px; border-radius: 8px; color: @secondary@;
     }
     QListView#settingsNavigation::item:hover:!selected {
       background: @subtleHover@; color: @ink@;
@@ -724,7 +762,7 @@ QString launcherStyle(const QPalette &palette, const ThemeColors *colors = nullp
 
     /* ---------- 菜单与提示 ---------- */
     QMenu {
-      background: @surface@; color: @ink@; border: 1px solid @lineStrong@; padding: 9px 7px;
+      background: @menuFill@; color: @ink@; border: 1px solid @lineStrong@; padding: 9px 7px;
     }
     QMenu::item {
       margin: 3px 0; padding: 8px 30px 8px 16px; border-radius: 6px; background: transparent;
@@ -763,10 +801,11 @@ QString launcherStyle(const QPalette &palette, const ThemeColors *colors = nullp
     /* ---------- 助手对话与审批卡片 ---------- */
     QFrame#chatUserMessage, QFrame#chatAssistantMessage,
     QFrame#chatNoticeMessage, QFrame#toolHistory {
-      background: @surface@; border: 1px solid @line@; border-radius: 12px;
+      background: @panelFill@; border: 1px solid @line@; border-radius: 12px;
     }
-    QFrame#chatUserMessage { background: @tint@; border-color: @tintStrong@; }
-    QFrame#chatNoticeMessage { background: @subtle@; }
+    QFrame#chatAssistantMessage { background: @assistantFill@; }
+    QFrame#chatUserMessage { background: @userFill@; border-color: @tintStrong@; }
+    QFrame#chatNoticeMessage { background: @noticeFill@; }
     QLabel#chatSpeaker { font-weight: 600; color: @accentText@; }
     QLabel#toolHistorySummary, QToolButton#copyChatMessage,
     QToolButton#copyToolResult { color: @secondary@; }
@@ -776,12 +815,12 @@ QString launcherStyle(const QPalette &palette, const ThemeColors *colors = nullp
       image: url("@downImage@"); width: 10px; height: 10px; right: 4px;
     }
     QToolButton#openToolDestination { color: @accentText@; padding: 5px 10px; }
-    QToolButton#openToolDestination:hover { background: @tint@; }
+    QToolButton#openToolDestination:hover { background: @buttonCheckedFill@; }
     QToolButton#chatJumpToLatest {
-      background: @surface@; border: 1px solid @lineStrong@; border-radius: 16px;
+      background: @fieldFill@; border: 1px solid @lineStrong@; border-radius: 16px;
     }
     QToolButton#chatJumpToLatest:hover, QToolButton#chatJumpToLatest:focus {
-      border-color: @accent@; background: @tint@;
+      border-color: @accent@; background: @buttonCheckedFill@;
     }
     QToolButton#toggleToolHistory:checked { background: transparent; }
     QToolButton#toggleToolHistory:checked:hover { background: @subtleHover@; }
@@ -796,25 +835,25 @@ QString launcherStyle(const QPalette &palette, const ThemeColors *colors = nullp
       background: transparent; border: none; font-size: 15px; padding: 0;
     }
     QFrame#composer {
-      background: @surface@; border: 1px solid @line@; border-radius: 18px;
+      background: @composerFill@; border: 1px solid @line@; border-radius: 18px;
     }
     QFrame#composer QPlainTextEdit {
       background: transparent; border: none; font-size: 15px; padding: 0 6px;
     }
     QFrame#composer QPlainTextEdit:focus { border: none; }
     QFrame#composer QPushButton {
-      border: 2px solid transparent; border-radius: 16px; background: @subtle@;
+      border: 2px solid transparent; border-radius: 16px; background: @buttonFill@;
       padding: 8px 19px; font-weight: 600;
     }
     QFrame#composer QPushButton:enabled:hover {
-      background: @subtleHover@; border-color: transparent;
+      background: @buttonHoverFill@; border-color: transparent;
     }
     QFrame#composer QPushButton:focus { border-color: @accent@; padding: 8px 19px; }
-    QFrame#composer QPushButton#send:enabled { background: @accent@; color: @onAccent@; }
-    QFrame#composer QPushButton#send:enabled:hover { background: @accentHover@; }
-    QFrame#composer QPushButton#send:enabled:pressed { background: @accentPressed@; }
+    QFrame#composer QPushButton#send:enabled { background: @primaryFill@; color: @onAccent@; }
+    QFrame#composer QPushButton#send:enabled:hover { background: @primaryHover@; }
+    QFrame#composer QPushButton#send:enabled:pressed { background: @primaryPressed@; }
     QFrame#composer QPushButton#send:focus { border-color: @ink@; }
-    QFrame#composer QPushButton:disabled { background: @subtle@; color: @disabledInk@; }
+    QFrame#composer QPushButton:disabled { background: @buttonDisabledFill@; color: @disabledInk@; }
     QFrame#composer QLabel { color: @secondary@; font-size: 12px; }
 
     QLabel#approvalTitle { font-size: 15px; font-weight: 600; }
@@ -827,7 +866,7 @@ QString launcherStyle(const QPalette &palette, const ThemeColors *colors = nullp
       border: none; background: transparent; padding: 0; color: @secondary@;
     }
     QFrame#approvalCard QPlainTextEdit, QFrame#questionCard QPlainTextEdit {
-      background: @subtle@; border: 1px solid @line@; padding: 8px 11px;
+      background: @mutedFill@; border: 1px solid @line@; padding: 8px 11px;
       border-radius: 9px; font-size: 13px;
     }
     QFrame#approvalCard QPushButton, QFrame#questionCard QPushButton {
@@ -854,23 +893,21 @@ QString launcherStyle(const QPalette &palette, const ThemeColors *colors = nullp
     }
     QFrame#dependencyCard:hover { border-color: %5; }
     QPushButton#dependencyConfirm:enabled {
-      background: %6;
+      background: @primaryFill@;
       color: %7;
       border: 1px solid %6;
       padding: 8px 18px;
     }
-    QPushButton#dependencyConfirm:hover { background: %8; }
-    QPushButton#dependencyConfirm:pressed { background: %9; color: %7; }
+    QPushButton#dependencyConfirm:hover { background: @primaryHover@; }
+    QPushButton#dependencyConfirm:pressed { background: @primaryPressed@; color: %7; }
   )")
-      .arg(colors ? colors->instanceCard.name() : mix(window, windowText, 0.042f).name(),
+      .arg(fill(colors ? colors->instanceCard : mix(window, windowText, 0.042f), 183),
            colors ? colors->line.name() : mix(window, windowText, 0.12f).name(),
-           colors ? colors->instanceSelected.name() : mix(window, rawAccent, 0.11f).name(),
+           fill(colors ? colors->instanceSelected : mix(window, rawAccent, 0.11f), 230),
            colors ? colors->focus.name() : mix(window, rawAccent, 0.46f).name(),
            colors ? colors->lineStrong.name() : mix(window, rawAccent, 0.64f).name(),
            colors ? colors->accent.name() : rawAccent.name(),
-           colors ? colors->onAccent.name() : palette.color(QPalette::HighlightedText).name(),
-           colors ? colors->accentHover.name() : mix(rawAccent, windowText, 0.13f).name(),
-           colors ? colors->accentPressed.name() : mix(window, rawAccent, 0.46f).name());
+           colors ? colors->onAccent.name() : palette.color(QPalette::HighlightedText).name());
   QFile buttons(QStringLiteral(":/assets/material-buttons.qss"));
   if (buttons.open(QIODevice::ReadOnly))
     sheet += QString::fromUtf8(buttons.readAll());
@@ -885,29 +922,29 @@ QString launcherStyle(const QPalette &palette, const ThemeColors *colors = nullp
       QWidget#launcherWindow, QWidget#launcherPages { border: none; outline: none; }
       QToolButton#themeButton { color: @buttonText@; }
       QWidget:disabled { color: @disabledInk@; }
-      QDialog, QMessageBox, QWidget#themePage { background: @canvas@; color: @ink@; }
+      QDialog, QMessageBox { background: @dialogFill@; color: @ink@; }
       QListWidget#themeLibrary, QListWidget#themeLibrary:focus {
-        background: @canvas@; color: @ink@; border: none; padding: 0;
+        background: transparent; color: @ink@; border: none; padding: 0;
       }
       QLabel#themeCurrent, QLabel#themeStatus, QLabel#themeDescription { color: @secondary@; }
       QPushButton#importTheme:enabled, QPushButton#restoreDefaultTheme:enabled,
       QPushButton#cancelTheme:enabled {
-        background: @button@; color: @buttonText@; border-color: @line@;
+        background: @buttonFill@; color: @buttonText@; border-color: @line@;
       }
       QPushButton#importTheme:enabled:hover, QPushButton#restoreDefaultTheme:enabled:hover,
-      QPushButton#cancelTheme:enabled:hover { background: @buttonHover@; color: @buttonText@; }
+      QPushButton#cancelTheme:enabled:hover { background: @buttonHoverFill@; color: @buttonText@; }
       QPushButton#importTheme:enabled:pressed, QPushButton#restoreDefaultTheme:enabled:pressed,
-      QPushButton#cancelTheme:enabled:pressed { background: @buttonPressed@; color: @buttonText@; }
-      QPushButton#applyTheme:enabled { background: @accent@; color: @onAccent@; }
-      QPushButton#applyTheme:enabled:hover { background: @accentHover@; color: @onAccent@; }
-      QPushButton#applyTheme:enabled:pressed { background: @accentPressed@; color: @onAccent@; }
+      QPushButton#cancelTheme:enabled:pressed { background: @buttonPressedFill@; color: @buttonText@; }
+      QPushButton#applyTheme:enabled { background: @primaryFill@; color: @onAccent@; }
+      QPushButton#applyTheme:enabled:hover { background: @primaryHover@; color: @onAccent@; }
+      QPushButton#applyTheme:enabled:pressed { background: @primaryPressed@; color: @onAccent@; }
       QPushButton#importTheme:enabled:focus, QPushButton#restoreDefaultTheme:enabled:focus,
       QPushButton#cancelTheme:enabled:focus, QPushButton#applyTheme:enabled:focus {
         border-color: @focus@;
       }
       QPushButton#importTheme:disabled, QPushButton#restoreDefaultTheme:disabled,
       QPushButton#cancelTheme:disabled, QPushButton#applyTheme:disabled {
-        background: @buttonDisabled@; color: @disabledInk@; border-color: @line@;
+        background: @buttonDisabledFill@; color: @disabledInk@; border-color: @line@;
       }
       QLineEdit:focus, QComboBox:focus, QSpinBox:focus, QDoubleSpinBox:focus,
       QDateTimeEdit:focus, QTreeView:focus, QListView:focus, QTableView:focus,
@@ -950,17 +987,13 @@ QString launcherStyle(const QPalette &palette, const ThemeColors *colors = nullp
       QProgressBar { background: @progressTrack@; color: @progressText@; }
       QProgressBar::chunk { background: @progressFill@; }
       QProgressBar[textVisible="false"]::chunk { background: @progressBar@; }
-      QMenu { background: @menu@; color: @menuText@; }
+      QMenu { color: @menuText@; }
       QMenu::item:selected { background: @menuSelection@; color: @menuSelectionText@; }
       QToolTip { background: @tooltip@; color: @tooltipText@; }
       QScrollBar::handle { background: @scrollHandle@; }
       QScrollBar::handle:hover { background: @scrollHover@; }
       QScrollBar::handle:pressed { background: @scrollPressed@; }
-      QFrame#chatAssistantMessage { background: @chatAssistant@; }
-      QFrame#chatUserMessage { background: @chatUser@; }
-      QFrame#chatNoticeMessage { background: @chatNotice@; }
       QLabel#chatSpeaker { color: @chatSpeaker@; }
-      QFrame#composer { background: @composer@; }
       QFrame#downloadTaskCard { background: @downloadCard@; }
       QLabel#downloadTaskStatus { background: @downloadStatus@; color: @downloadStatusText@; }
     )");

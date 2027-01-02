@@ -1,3 +1,4 @@
+#include "LauncherSpacing_p.hpp"
 #include "Gui/StorageSettingsSection.hpp"
 #include "AppContext/AppContext.hpp"
 
@@ -294,7 +295,7 @@ struct StorageSettingsSection::Private {
       : q(section), context(app), services(std::move(input)) {
     auto *layout = new QVBoxLayout(q);
     layout->setContentsMargins(0, 0, 0, 0);
-    layout->setSpacing(9);
+    layout->setSpacing(LauncherSpacing::gap);
     auto *heading = new QHBoxLayout;
     heading->addWidget(summary, 1);
     heading->addWidget(refresh);

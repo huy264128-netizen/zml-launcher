@@ -16,27 +16,7 @@
 #include <functional>
 
 namespace InstalledCards {
-inline QColor drawPanel(QPainter &p, const QRect &rect, const QPalette &palette,
-                        bool selected, bool hover, bool focus = false) {
-  using ResourceItemStyle::mixColor;
-  const auto base = palette.base().color();
-  const auto ink = palette.text().color();
-  const auto accent = palette.highlight().color();
-  const bool dark = base.lightness() < ink.lightness();
-  const auto *theme = ThemeColors::current();
-  const auto border = theme ? (selected || focus ? theme->focus
-                               : hover ? theme->lineStrong : theme->line)
-                            : selected || focus ? accent : mixColor(base, ink, hover ? 0.26 : 0.13);
-  const auto fill = theme ? (selected ? theme->instanceSelected
-                              : hover ? theme->instanceHover : theme->instanceCard)
-                   : selected ? mixColor(base, accent, dark ? 0.25 : 0.09)
-                             : mixColor(base, ink, hover ? 0.055 : 0.015);
-  p.setRenderHint(QPainter::Antialiasing);
-  p.setPen(QPen(border, focus ? 2 : 1));
-  p.setBrush(fill);
-  p.drawRoundedRect(QRectF(rect), 10, 10);
-  return fill;
-}
+using ResourceItemStyle::drawPanel;
 
 inline void drawIcon(QPainter &p, const QRect &rect, const QImage &image,
                      Qt::TransformationMode mode = Qt::SmoothTransformation) {
@@ -55,7 +35,7 @@ struct Content {
   QImage image;
   QString badge;
   QString summary;
-  QString fallback;
+  ResourceKind kind;
   bool warning = false;
 };
 
@@ -79,6 +59,8 @@ public:
         describe(std::move(describe)), toggleRow(std::move(toggle)) {
     table->setItemDelegate(this);
     table->setShowGrid(false);
+    table->setFrameShape(QFrame::NoFrame);
+    table->viewport()->setAutoFillBackground(false);
     table->setWordWrap(false);
     table->setVerticalScrollMode(QAbstractItemView::ScrollPerPixel);
     table->setMouseTracking(true);
@@ -116,8 +98,8 @@ public:
     const auto muted = theme ? (selected ? theme->selectionText : theme->secondary)
                              : mixColor(base, ink, dark ? 0.70 : 0.64);
     p->save();
-    p->fillRect(opt.rect, base);
-    const QRect card = opt.rect.adjusted(1, 4, -1, -4);
+
+    const QRect card = opt.rect.adjusted(1, 5, -1, -5);
     const auto fill = drawPanel(*p, card, palette, selected, hover, focus);
 
     const QString name = index.data().toString();
@@ -125,8 +107,7 @@ public:
                      card.center().y() - iconSize / 2 + 1, iconSize, iconSize);
     const auto &image = content.image;
     if (image.isNull()) {
-      ResourceItemStyle::drawInitial(*p, icon, name, content.fallback, palette,
-                                     opt.font);
+      ResourceItemStyle::drawFallback(*p, icon, content.kind, palette);
     } else {
       drawIcon(*p, icon, image);
     }
@@ -241,7 +222,7 @@ protected:
 private:
   void updateHeight() {
     table->verticalHeader()->setDefaultSectionSize(
-        std::max(80, table->fontMetrics().height() * 2 + 38));
+        std::max(88, table->fontMetrics().height() * 2 + 46));
   }
 
   QModelIndex switchAt(const QPoint &point) const {

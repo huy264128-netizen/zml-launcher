@@ -22,10 +22,9 @@ public:
     [[nodiscard]] static QString canonicalArch(QString arch);
     // 读取 release 文件中的 OS_ARCH 并规范化（x86_64 / aarch64 / x86 / ...）。
     [[nodiscard]] static QString readOsArch(const QDir &javaHome);
-    // 按所需最低 Java 主版本与目标架构择优选择最匹配的可用 Java：
-    // 优先精确匹配 requiredMajor，其次选择 >= requiredMajor 中最接近的主版本，同主版本选更高补丁版。
+    // 按要求和架构筛选，优先最小的兼容主版本，同主版本选更高补丁版。
     [[nodiscard]] static std::optional<jvmInfo>
-    selectBest(const QList<jvmInfo> &candidates, int requiredMajor,
+    selectBest(const QList<jvmInfo> &candidates, const JavaRequirement &requirement,
                const QString &targetArch = QSysInfo::currentCpuArchitecture());
 };
 
@@ -33,7 +32,7 @@ public:
 class GraalVMSearch {
 public:
     GraalVMSearch(const AppContext &context, const QString &instanceJava);
-    [[nodiscard]] std::optional<jvmInfo> find(int requiredMajor) const;
+    [[nodiscard]] std::optional<jvmInfo> find(const JavaRequirement &requirement) const;
 private:
     QStringList preferred;
     QList<jvmInfo> candidates;

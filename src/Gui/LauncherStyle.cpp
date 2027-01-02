@@ -1,5 +1,14 @@
 #include "Gui/LauncherStyle.hpp"
 #include "LauncherIcon_p.hpp"
+#include "LauncherSpacing_p.hpp"
+
+int LauncherStyle::pixelMetric(PixelMetric metric, const QStyleOption *option,
+                               const QWidget *widget) const {
+  const int value = QProxyStyle::pixelMetric(metric, option, widget);
+  if (metric == PM_LayoutHorizontalSpacing || metric == PM_LayoutVerticalSpacing)
+    return qMax(value, LauncherSpacing::gap);
+  return value;
+}
 
 // Qt 会为输入框和对话框自行请求图标。保留平台是否显示按钮图标的偏好，
 // 仅替换启动器使用的图形，文件选择等其余请求仍交给平台样式。

@@ -238,8 +238,10 @@ ZML 使用 C++23 和 Qt 6 Widgets 开发，由 [huy264128-netizen](https://githu
 在 Linux 上构建前，请先安装以下依赖。
 
 - CMake 3.20+ 和支持 C++23 的编译器
-- Qt 6.9+（含 Concurrent、NetworkAuth、Widgets 和 LinguistTools）、Qt6Keychain 和 LibArchive
+- Qt 6.9+（含 Concurrent、NetworkAuth、Widgets 和 LinguistTools）、Qt6Keychain、LibArchive 和 zlib
 - JDK 17+（含 JNI 头文件和 `javac`）
+- Linux 原生构建默认包含[实验性沙盒](docs/Sandbox.md)，需要 Rust 1.89+、Cargo、Python 3、pkg-config、OpenSSL 和 libseccomp 开发文件。首次构建会下载 Cargo 和 Maven 依赖。无需沙盒时可在配置命令后添加 `-DZML_SANDBOX=OFF`。
+- 可选的壁纸加速需要 Qt GuiPrivate 和与 Qt 主次版本一致的 `qsb`。缺少时使用 CPU 渲染。
 
 以上是编译启动器所需的环境。运行游戏时，请按 Minecraft 版本选择对应的 Java。
 

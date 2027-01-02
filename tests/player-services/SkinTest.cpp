@@ -69,6 +69,21 @@ private slots:
         QVERIFY(player.launchAccount());
     }
 
+    void loginTexture() {
+        TestHttpServer api;
+        QVERIFY(api.listen(QHostAddress::LocalHost));
+        api.respond = [](const ApiRequest &) -> ApiResponse { return {200, png(), "image/png"}; };
+        SkinService service;
+        service.useLoopback(api.serverPort());
+        QSignalSpy loaded(&service, &SkinService::loaded);
+        service.loadTexture(player.skins);
+        QTRY_COMPARE(loaded.size(), 1);
+        QCOMPARE(loaded.first().first().value<QImage>().size(), QSize(64, 64));
+        QCOMPARE(api.requests.size(), 1);
+        QVERIFY(api.requests.first().path.startsWith("/texture/"));
+        QVERIFY(!api.requests.first().headers.toLower().contains("authorization"));
+    }
+
     void validation() {
         QVERIFY(SkinService::decode(png(32)));
         QVERIFY(SkinService::decode(png(64)));

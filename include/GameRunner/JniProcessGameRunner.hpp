@@ -3,7 +3,7 @@
 
 #include "GameRunner/AbstractGameRunner.hpp"
 #include "IO/PacketStream.hpp"
-#include <QProcess>
+#include "GameRunner/GameProcess.hpp"
 #include <QTimer>
 
 // 每次启动由当前可执行文件的新进程持有一个 JVM。
@@ -27,7 +27,7 @@ signals:
 private:
     void drainOutput();
     const LaunchPlan plan;
-    QProcess process;
+    GameProcess process;
     QTimer killTimer;
     zml::io::PacketStream replies{2 * 1024 * 1024 + 1};
     std::optional<qint32> result;

@@ -30,6 +30,7 @@ public:
   void setChangeGuards(ModChangeGuards guards) { protection = std::move(guards); }
   [[nodiscard]] bool hasActiveWork() const { return working; }
   void reloadInstances();
+  void followInstance(const QString &directory);
   void sourceChanged(const QString &id);
   bool selectInstance(const QString &gameDirectory);
   bool selectResource(const QString &gameDirectory, ResourceKind selected,
@@ -64,7 +65,7 @@ private:
   void requestProjectIcon(const QUrl &url);
   void fetchIcon(const QUrl &url, QStringList candidates);
   void applyLoadedIcon(const QUrl &url, const QPixmap &pixmap);
-  QPixmap fallbackIcon(const QString &name, ResourceKind resourceKind) const;
+  QPixmap fallbackIcon(ResourceKind resourceKind) const;
   ResourceKind kind() const;
   void resetQuery();
   void reloadWorlds();
@@ -140,6 +141,7 @@ private:
   QPushButton *moreVersions;
   QPushButton *installButton;
   QCheckBox *confirmModDependencies;
+  QString preferredDirectory;
   QList<InstanceTarget> instanceTargets;
   ModSearchQuery currentSearch;
   QList<ModSummary> projectResults;

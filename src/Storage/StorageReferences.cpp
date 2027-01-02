@@ -10,12 +10,12 @@ namespace zml::storage::detail {
 namespace {
 const QStringList fields{"minecraftVersion",  "forgeVersion", "neoforgeVersion",
                          "fabricVersion",     "quiltVersion", "optifineVersion",
-                         "liteloaderVersion", "riftVersion",  "cleanroomLoaderVersion"};
+                         "liteloaderVersion", "riftVersion",  "cleanroomLoaderVersion", "mmcPatchHash"};
 
 QByteArray cloudSpec(const QJsonObject &cloud) {
   QJsonObject converted;
   for (auto it = cloud.begin(); it != cloud.end(); ++it) {
-    const QString field = it.key() == "cleanroom" ? "cleanroomLoaderVersion" : it.key() + "Version";
+    const QString field = it.key() == "mmcPatchHash" ? it.key() : it.key() == "cleanroom" ? "cleanroomLoaderVersion" : it.key() + "Version";
     require(fields.contains(field), QCoreApplication::translate("Storage", "本机同步副本的版本字段无法识别。"));
     converted.insert(field, it.value());
   }
@@ -33,10 +33,12 @@ QByteArray spec(const QJsonObject &object) {
     const auto value = object[field].toString();
     require(object[field].isString() && (value.isEmpty() || safeName(value)),
             QCoreApplication::translate("Storage", "版本要求字段无效：%1").arg(field));
+    if (field == "mmcPatchHash" && !value.isEmpty())
+      require(validHash(value), QCoreApplication::translate("GameInstance", "MMC 补丁哈希无效。"));
     if (!value.isEmpty())
       normalized.insert(field, value);
   }
-  require(normalized.contains("minecraftVersion") && normalized.size() <= 2,
+  require(normalized.contains("minecraftVersion") && normalized.size() - normalized.contains("mmcPatchHash") <= 2,
           QCoreApplication::translate("Storage", "缺少 Minecraft 版本，或指定了多个加载器，无法判断需要保留哪个托管版本。"));
   return QJsonDocument(normalized).toJson(QJsonDocument::Compact);
 }

@@ -9,6 +9,7 @@
 #include <functional>
 
 class AppContext;
+struct JavaRequirement;
 class DownloadManager;
 struct jvmInfo;
 
@@ -25,6 +26,7 @@ struct Target {
 // 使用与 JvmScanner 相同的架构别名。优先选择满足最低要求的长期支持版。
 [[nodiscard]] std::expected<Target, QString> targetFor(int minimum, QString os, const QString &arch);
 [[nodiscard]] std::expected<Target, QString> targetFor(const AppContext &context, int minimum);
+[[nodiscard]] std::expected<Target, QString> targetFor(const AppContext &context, const JavaRequirement &requirement);
 [[nodiscard]] QDir runtimeRoot(const AppContext &context);
 // 仅在自动匹配命中托管 Java 时检查更新。显式实例和 GraalVM 由启动控制器跳过。
 [[nodiscard]] bool updateDue(const AppContext &context, const jvmInfo &runtime);

@@ -100,6 +100,25 @@ private slots:
         QVERIFY(!targetFor(21, "linux", ""));
     }
 
+    void exactTargets() {
+        AppContext local;
+        local.osType = "linux";
+        local.cpuArch = "x86_64";
+        JavaRequirement requirement(25);
+        requirement.allowedMajors = {16, 21, 26};
+        QCOMPARE(targetFor(local, requirement)->major, 21);
+        requirement.allowedMajors = {16, 18};
+        QVERIFY(!targetFor(local, requirement));
+        requirement.allowedMajors = {26};
+        QCOMPARE(targetFor(local, requirement)->major, 26);
+        local.osType = "winnt";
+        local.cpuArch = "arm64";
+        requirement.allowedMajors = {17, 25};
+        QCOMPARE(targetFor(local, requirement)->major, 25);
+        requirement.allowedMajors = {17};
+        QVERIFY(!targetFor(local, requirement));
+    }
+
     void manifests() {
         for (const auto &platform : QList<Target>{{"linux","x64",8}, {"linux","aarch64",17},
                                                   {"windows","aarch64",21}, {"windows","x64",25}}) {

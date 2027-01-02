@@ -12,6 +12,8 @@ public:
                    QObject *receiver);
     // 为尚未落盘的新实例预留名称。
     void start(const QString &instanceName = {});
+    // 仅补齐已匹配的托管 MMC 运行时，保留导入的补丁清单。
+    void repairMmc(const Version &version);
 
 signals:
     void installing(const QString &description);
@@ -35,5 +37,5 @@ private:
     QString loaderName;
     QString reservedName;
     QString name;
-    enum class Stage { Manifest, Vanilla, Loader, Done } stage = Stage::Manifest;
+    enum class Stage { Manifest, Vanilla, Loader, Repair, Done } stage = Stage::Manifest;
 };

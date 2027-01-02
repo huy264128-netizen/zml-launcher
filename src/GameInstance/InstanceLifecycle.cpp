@@ -1,4 +1,5 @@
 #include "InstanceLifecycle_p.hpp"
+#include "VersionData_p.hpp"
 #include <QCoreApplication>
 #include <QCryptographicHash>
 #include <QFile>
@@ -66,7 +67,7 @@ QByteArray configBytes(const Tree &source, const Tree &before, const Location &l
       config.insert(it.key(), it.value());
   }
   if (source.localSnapshot())
-    for (const auto *key : {"selectedJvm", "useGraalVM", "usePrimeRun"})
+    for (const auto *key : {"selectedJvm", "useGraalVM", "useSandbox", "usePrimeRun"})
       config.insert(key, source.runtime.value(key));
   return QJsonDocument(config).toJson();
 }
@@ -180,6 +181,9 @@ struct PreparedChange {
   QByteArray archiveHash;
   std::shared_ptr<QTemporaryDir> workspace;
   Tree source, before;
+  std::shared_ptr<QTemporaryDir> conversion;
+  Tree originalPrism, runtime;
+  QMap<QString, QByteArray> dependencies;
   QStringList added, changed, removed;
   bool create = false;
 
@@ -199,6 +203,11 @@ struct PreparedChange {
   }
 
   void verifySource() const {
+    for (auto it = dependencies.cbegin(); it != dependencies.cend(); ++it) {
+      checkParents(target.root, it.key());
+      require(digest(target.root.filePath(it.key())) == it.value(),
+              QCoreApplication::translate("GameInstance", "本地版本或依赖已更改，请重新预览。"));
+    }
     if (workspace) {
       require(digest(path) == archiveHash, QCoreApplication::translate("GameInstance", "ZIP 已更改，请重新预览。"));
       return;
@@ -209,7 +218,7 @@ struct PreparedChange {
       current = capture(locate(QDir(path)));
       break;
     case Origin::Prism:
-      current = readPrism(QDir(path));
+      current = readPrism(QDir(path), originalPrism.caseSensitiveConfig);
       break;
     case Origin::WorldDirectory:
       current = scanWorld(QDir(path));
@@ -220,7 +229,7 @@ struct PreparedChange {
     default:
       throw Failure{QCoreApplication::translate("GameInstance", "缺少预览来源。")};
     }
-    require(current.matches(source), QCoreApplication::translate("GameInstance", "来源内容已变化，请重新预览。"));
+    require(current.matches(conversion ? originalPrism : source), QCoreApplication::translate("GameInstance", "来源内容已变化，请重新预览。"));
   }
 
   void verifyTarget() const {
@@ -260,7 +269,9 @@ struct PreparedChange {
           auto prefix = it.key();
           while (!prefix.isEmpty()) {
             const auto alias =
-                before.spellings.value(prefix.normalized(QString::NormalizationForm_C).toCaseFolded());
+                before.spellings.value(before.caseSensitiveConfig && prefix.startsWith("config/")
+                    ? prefix.normalized(QString::NormalizationForm_C)
+                    : prefix.normalized(QString::NormalizationForm_C).toCaseFolded());
             require(alias.isEmpty() || alias == prefix, QCoreApplication::translate("GameInstance", "文件名大小写冲突：%1").arg(prefix));
             if (!prefix.contains('/'))
               break;
@@ -280,11 +291,12 @@ struct PreparedChange {
     if (world.isEmpty()) {
       const bool javaChanged = source.localSnapshot() &&
                                (source.runtime.value("selectedJvm") != before.runtime.value("selectedJvm") ||
+                                source.runtime.value("useSandbox") != before.runtime.value("useSandbox") ||
                                 source.runtime.value("usePrimeRun") != before.runtime.value("usePrimeRun") ||
                                 source.runtime.value("useGraalVM") != before.runtime.value("useGraalVM"));
-      if (source.versions != before.versions || javaChanged)
+      if ((!conversion || !target.version) && (source.versions != before.versions || javaChanged))
         (create || (target.version && before.runtimeHash.isEmpty()) ? added : changed).append(configName);
-      if (source.localSnapshot() &&
+      if ((source.localSnapshot() || source.kind == "prism") &&
           source.runtime.value("jvmArguments") != before.runtime.value("jvmArguments")) {
         if (!source.runtime.contains("jvmArguments"))
           removed.append(jvmName);
@@ -305,6 +317,7 @@ QStringList RestorePreview::added() const { return data->added; }
 QStringList RestorePreview::changed() const { return data->changed; }
 QStringList RestorePreview::removed() const { return data->removed; }
 qint64 RestorePreview::bytes() const { return data->source.bytes; }
+bool RestorePreview::createsVersion() const { return data->conversion && data->target.version; }
 bool RestorePreview::createsTarget() const { return data->create; }
 bool RestorePreview::configurationOnly() const { return data->source.kind == versionKind; }
 
@@ -377,9 +390,24 @@ Result<RestorePreview> previewImport(const QDir &root, const QString &path, cons
     if (QFileInfo(path).isDir()) {
       plan.origin = Origin::Prism;
       plan.description = QStringLiteral("Prism Launcher / MultiMC");
-      plan.source = readPrism(QDir(path));
+      plan.source = readPrism(QDir(path), caseSensitiveDirectory(root));
     } else {
       plan.unpack(false);
+    }
+    if (plan.source.runtime.contains("jvmArguments"))
+      plan.description += QCoreApplication::translate("GameInstance", "（含实例 JVM 参数，可能执行代码，请仅导入可信来源）");
+    if (plan.source.kind == "prism" && std::ranges::any_of(plan.source.files.keys(), prismComponentFile)) {
+
+      plan.conversion = std::make_shared<QTemporaryDir>(root.filePath(".zml-prism-XXXXXX"));
+      require(plan.conversion->isValid(), QCoreApplication::translate("GameInstance", "无法暂存 Prism 组件。"));
+      plan.originalPrism = plan.source;
+      convertPrism(plan.source, plan.runtime, plan.target, QDir(plan.conversion->path()), plan.dependencies);
+      if (plan.runtime.files.isEmpty()) {
+        plan.target = {plan.target.root, QDir(root.absoluteFilePath("versions/" + newName)), true};
+        plan.description += QCoreApplication::translate("GameInstance", "（版本绑定实例，含自定义客户端）");
+      } else {
+        plan.description += QCoreApplication::translate("GameInstance", "（共享托管 MMC 版本）");
+      }
     }
     return std::move(plan).prepare();
   });
@@ -400,7 +428,7 @@ Result<RestorePreview> previewRestore(const QDir &game, const QString &path, Res
     } else {
       plan.unpack(false);
       require(plan.source.kind == "backup" && plan.source.instance == plan.target.name(),
-              QCoreApplication::translate("GameInstance", "只有同名实例的完整备份才能覆盖当前实例。要创建副本，请选择「导入实例 ZIP」。"));
+              QCoreApplication::translate("GameInstance", "只有同名实例的完整备份才能覆盖当前实例。要创建副本，请选择「导入整合包」。"));
     }
     return std::move(plan).prepare();
   });
@@ -456,7 +484,7 @@ Result<QString> restore(const RestorePreview &preview, Reservation reservation) 
     auto payload = install;
     if (plan.world.isEmpty() && payload.removeAll(configName))
       writeNew(next.filePath(configName), configBytes(plan.source, plan.before, target));
-    if (plan.source.localSnapshot() && payload.removeAll(jvmName))
+    if ((plan.source.localSnapshot() || plan.source.kind == "prism") && payload.removeAll(jvmName))
       writeNew(next.filePath(jvmName), QJsonDocument(plan.source.runtime["jvmArguments"].toArray()).toJson());
     copyFiles(target.root, plan.source, payload, next,
               plan.workspace || plan.origin == Origin::Prism || plan.source.localSnapshot());
@@ -466,7 +494,42 @@ Result<QString> restore(const RestorePreview &preview, Reservation reservation) 
       const auto destination = plan.destination();
       require(QDir().mkpath(QFileInfo(destination.absolutePath()).absolutePath()),
               QCoreApplication::translate("GameInstance", "无法创建目标父目录。"));
-      moveDirectory(next.path(), destination.absolutePath());
+      // 共享版本与实例均在发布锁内以不覆盖方式移动。复用时逐项复核本次转换的结果。
+      QString published;
+      if (!plan.runtime.files.isEmpty()) {
+        const auto &runtime = plan.runtime;
+        const auto name = runtime.instance;
+        const auto relative = "versions/" + name;
+        const QDir version(target.root.filePath(relative));
+        checkDirectory(QDir(target.root.filePath("versions")), true);
+        if (occupied(QFileInfo(version.path()))) {
+          checkDirectory(version);
+          for (auto it = runtime.files.cbegin(); it != runtime.files.cend(); ++it) {
+            checkParents(version, it.key());
+            require(digest(version.filePath(it.key())) == it->sha256,
+                    QCoreApplication::translate("GameInstance", "共享 MMC 版本已更改或损坏，拒绝复用。"));
+          }
+        } else {
+          require(target.name().compare(name, Qt::CaseInsensitive) != 0, QCoreApplication::translate("GameInstance", "实例名称与托管版本冲突。"));
+          (void)newLocation(target.root, name);
+          const QDir staged(stage.filePath("runtime"));
+          copyFiles(target.root, runtime, runtime.files.keys(), staged);
+          require(QDir().mkpath(target.root.filePath("versions")), QCoreApplication::translate("GameInstance", "无法创建版本目录。"));
+          moveDirectory(staged.path(), version.path());
+          published = version.path();
+        }
+      }
+      try {
+        if (!plan.runtime.files.isEmpty()) {
+          const QDir version(target.root.filePath("versions/" + plan.runtime.instance));
+          require(VersionDetail::verifySharedMmc(version, plan.source.versions["mmcPatchHash"].toString()),
+                  QCoreApplication::translate("GameInstance", "共享 MMC 版本校验失败，未发布实例。"));
+        }
+        moveDirectory(next.path(), destination.absolutePath());
+      } catch (...) {
+        if (!published.isEmpty()) moveDirectory(published, stage.filePath("runtime"));
+        throw;
+      }
       return QString{};
     }
 

@@ -14,7 +14,7 @@ class RunSession;
 class RunSessionManager;
 
 // 顶部会话选择器与首页已有的日志、运行监控标签共用一个选中项。
-// 查看其他会话不更改左侧实例、账号、运行方式或 Quick Play 目标。
+// 查看其他会话不更改右侧选中的实例、账号、运行方式或 Quick Play 目标。
 class RunSessionsWidget final : public QWidget {
     Q_OBJECT
 public:

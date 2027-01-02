@@ -498,11 +498,12 @@ inline void resourceCards(AppContext &context, DotMinecraft &root, const QDir &t
     service.completedManifests.set();
     TabManager tabs;
     context.settings.checkLauncherUpdates = false;
-    auto *home = registerLauncherPages(tabs, context, downloads, service);
+    registerLauncherPages(tabs, context, downloads, service);
     MainWindow window(tabs);
     window.resize(1200, 800);
     window.show();
-    auto *sub = home->findChild<QTabWidget *>("managementTabs");
+    auto *sub = window.findChild<QTabWidget *>("resourceManagementTabs");
+    tabs.selectTab(sub);
     auto *widget = resourceTab(sub, Kind::ResourcePack);
     QVERIFY(widget && sub);
     sub->setCurrentWidget(widget);
@@ -710,7 +711,7 @@ inline void modpackSearch(AppContext &context, const QDir &game, const QJsonObje
     const QDir target(game.filePath("instances/" + suggested));
     downloads.responses[url] = QByteArray(pack.size(), 'x');
     install->click();
-    QTRY_VERIFY(home->isVisible() && !manager->hasActiveWork());
+    QTRY_VERIFY(manager->isVisible() && !manager->hasActiveWork());
     QVERIFY(progress->text().contains("校验") && !target.exists());
     QCOMPARE(downloads.requests, QStringList{url});
     QCOMPARE(downloads.tasks().first()->category(), DownloadTask::Category::Resource);

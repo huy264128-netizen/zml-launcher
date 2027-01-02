@@ -106,7 +106,7 @@ Result<PackImport> PackImport::open(const QString &path, const QDir &root) {
           QCoreApplication::translate("InstallVersion", "无法读取 CurseForge 清单或文件过大。"));
     manifest = input.read(16 * 1024 * 1024);
     curse = true;
-  } else if (!path.endsWith(".mrpack", Qt::CaseInsensitive)) {
+  } else {
     auto read = ResourceZip::visit(
         path, [&](const QString &name) -> Result<ResourceZip::Output> {
           if (name == "manifest.json") {

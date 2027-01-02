@@ -27,10 +27,8 @@ static void assistantDownloads(Scenario &app, bool english) {
   QVERIFY(app.open());
   QVERIFY(app.visit(app.manage));
   QVERIFY(app.select(app.manage, "Solo"));
-  auto *tabs = app.manage->findChild<QTabWidget *>("managementTabs");
-  QVERIFY(tabs);
-  tabs->setCurrentIndex(2);
-  auto *go = app.button(app.manage, "downloadMods");
+  QVERIFY(app.visit(app.localResources));
+  auto *go = app.button(app.localResources, "downloadMods");
   QTRY_VERIFY(go->isVisible() && go->isEnabled());
   go->click();
   QTRY_VERIFY(app.resources->isVisible());

@@ -12,7 +12,7 @@ case "$target" in
         if [[ $action == build ]]; then
             pacman -S --needed --noconfirm base-devel cmake ninja jdk17-openjdk libglvnd \
                 qt6-base qt6-tools qt6-networkauth qtkeychain-qt6 libarchive libsecret \
-                openssl ca-certificates ttf-dejavu
+                openssl ca-certificates ttf-dejavu rust python libseccomp qt6-shadertools bubblewrap xdg-dbus-proxy
         else
             # Container images may skip documentation. Test the complete installed package.
             sed '/^[[:space:]]*NoExtract[[:space:]]*=/d' /etc/pacman.conf >/tmp/zml-pacman.conf
@@ -35,7 +35,8 @@ case "$target" in
         if [[ $action == build ]]; then
             dnf -y install rpm-build redhat-rpm-config gcc-c++ cmake ninja-build "$jdk" \
                 qt6-qtbase-devel qt6-qtnetworkauth-devel qt6-qttools-devel qt6-linguist \
-                qtkeychain-qt6-devel libarchive-devel tar gzip
+                qtkeychain-qt6-devel libarchive-devel tar gzip cargo rust python3 pkgconf-pkg-config \
+                openssl-devel libseccomp-devel
         else
             dnf -y --setopt=install_weak_deps=False --setopt=tsflags= install "/dist/zml-$version-1.$dist.x86_64.rpm"
             rpm -q zml
@@ -58,6 +59,10 @@ if [[ $action == build ]]; then
 else
     set -x
     test -x /usr/bin/zml
+    test -s /usr/bin/SandboxAgent.jar
+    for notice in LICENSE-MIT LICENSE-APACHE ASM-LICENSE Gson-LICENSE; do
+        test -s "/usr/share/zml/modrinth-sandbox/$notice"
+    done
     test -s /usr/share/applications/zml.desktop
     test -s /usr/share/icons/hicolor/256x256/apps/zml.png
     test -s /usr/share/zml/LICENSE

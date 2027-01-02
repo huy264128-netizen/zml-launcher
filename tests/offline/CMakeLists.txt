@@ -56,7 +56,7 @@ add_executable(offline_test OfflineTest.cpp ${storage_sources}
     ../../src/Agent/ConfigPlan.cpp ../../src/Agent/ConfigTransaction.cpp
     ../../src/Agent/InstanceFiles.cpp ../../src/Agent/ToolSpec.cpp
      ../../src/Gui/InstanceSyncDialog.cpp
-    ../../src/Gui/JvmArgumentsDialog.cpp
+    ../../src/Gui/JvmArgumentsPage.cpp ../../src/Gui/JvmArgumentViews.cpp ../../src/JvmArgManager/JvmProbe.cpp
     ${game_log_sources}
     ../../src/GameInstance/DotMinecraftLaunch.cpp ../../src/GameRunner/InstanceLaunch.cpp
     ../../src/GameInstance/InstanceNodes.cpp
@@ -107,6 +107,7 @@ add_executable(offline_test OfflineTest.cpp ${storage_sources}
     ../../src/InstallVersion/PackExportModrinth.cpp
     ../../src/Gui/InstanceSnapshotDiff.cpp
     ../../src/GameInstance/InstanceLifecycle.cpp ../../src/GameInstance/InstanceLifecycleFiles.cpp
+    ../../src/GameInstance/InstanceLifecyclePrism.cpp
     ../../src/GameInstance/InstanceLifecycleArchive.cpp
     ../../src/GameInstance/InstanceSnapshots.cpp ../../src/GameInstance/InstanceSnapshotSettings.cpp
     ../../src/Gui/RuntimeMonitorWidget.cpp ../../include/Gui/RuntimeMonitorWidget.hpp
@@ -199,7 +200,7 @@ foreach(case integrationInstances integrationStorage integrationDownloads integr
     assistantVersionBound assistantVersionCustomClient assistantVersionClientRace
     assistantVersionInterrupt assistantVersionDrift assistantVersionAssets assistantVersionLoaders
     integrationPinnedMigration integrationPacks integrationSources integrationSettings integrationSettingsDrafts modpackSearch
-    resourceStorage resourcePage resourceCards modDependencyCards curseModPage quiltInstall cursePackImport modpackImport installedMods modHashIndex microsoftAuthChain autoJavaSelection instanceManagement managementInstallation managedVersions homeLayout runtimeMonitor nestedTabs instanceTreeDragDrop instanceTreeSelection instanceTreeWidget instanceTreeDialogs instanceNodeEdits instanceFolders invalidInstanceFolders launchInstance accountsAndInstances settingsPersistence controllerLifecycle cancelPreparation preparationErrors
+    resourceStorage resourcePage resourceCards modDependencyCards curseModPage quiltInstall cursePackImport prismImport mmcLaunchRepair modpackImport installedMods modHashIndex microsoftAuthChain javaOverrideSelection autoJavaSelection instanceManagement managementInstallation managedVersions homeLayout runtimeMonitor nestedTabs instanceTreeDragDrop instanceTreeSelection instanceTreeFilters instanceTreeWidget instanceTreeDialogs instanceNodeEdits instanceFolders invalidInstanceFolders launchInstance accountsAndInstances settingsPersistence controllerLifecycle cancelPreparation preparationErrors
     instanceLifecycleUi instanceLifecycleCopyUi instanceSyncUi uiLaunch uiMissingFiles uiInstanceDirectory windowControls jniLaunch serverBookmarks quickPlay launchDiagnostics
     launcherSettings gettingStarted assistantSettings assistantDiagnostics assistantInstances assistantRuntime assistantMods
     assistantSessions assistantWorkflow assistantNavigation assistantTaskResults assistantModrinth assistantResources assistantDownloads
@@ -218,7 +219,7 @@ set_tests_properties(offline_integrationInstances offline_integrationStorage off
     offline_integrationSettings offline_integrationSettingsDrafts offline_assistantMods offline_assistantSessions
     offline_assistantWorkflow offline_assistantNavigation offline_assistantTaskResults offline_assistantModrinth offline_assistantResources offline_assistantDownloads
     PROPERTIES TIMEOUT 90 LABELS "integration")
-set_property(TEST offline_nativeImageErrors offline_instanceGraalVM APPEND PROPERTY ENVIRONMENT "GRAALVM_HOME=" "JAVA_HOME=")
+set_property(TEST offline_nativeImageErrors offline_nativeImageModes offline_instanceGraalVM APPEND PROPERTY ENVIRONMENT "GRAALVM_HOME=" "JAVA_HOME=")
 set_tests_properties(offline_javaRuntimeLaunch PROPERTIES TIMEOUT 120)
 option(ZML_TEST_KEYCHAIN "Use an isolated Linux Secret Service for Microsoft account tests" OFF)
 if(ZML_TEST_KEYCHAIN)

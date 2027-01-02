@@ -1,7 +1,7 @@
 #pragma once
 
 #include "GameRunner/AbstractGameRunner.hpp"
-#include <QProcess>
+#include "GameRunner/GameProcess.hpp"
 #include <QTimer>
 
 // 运行准备完成的启动计划；持有计划快照和 natives 目录租约。
@@ -20,7 +20,7 @@ public:
 
 private:
     void finish(int exitCode);
-    QProcess process;
+    GameProcess process;
     QTimer killTimer;
     const LaunchPlan plan;
     bool active = false;

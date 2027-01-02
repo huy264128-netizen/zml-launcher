@@ -277,6 +277,15 @@ std::expected<Theme, QString> load(const QDir &profile, const QString &key) {
         "LauncherTheme", "使用 ZML 原始样式，跟随系统明暗配色。");
     return theme;
   }
+  if (key == lightKey || key == darkKey) {
+    theme.key = key;
+    theme.name = key == lightKey
+        ? QCoreApplication::translate("LauncherTheme", "默认主题 · 强制浅色")
+        : QCoreApplication::translate("LauncherTheme", "默认主题 · 强制深色");
+    theme.description = QCoreApplication::translate(
+        "LauncherTheme", "保留 ZML 默认样式，配色不随系统明暗变化。");
+    return theme;
+  }
   if (key == nativeKey) {
     theme.key = key;
     theme.source = Source::BuiltIn;

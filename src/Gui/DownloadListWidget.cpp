@@ -1,5 +1,4 @@
 #include "Gui/DownloadListWidget.hpp"
-#include "LauncherSpacing_p.hpp"
 #include "Gui/DownloadTaskWidget.hpp"
 
 #include <QHBoxLayout>
@@ -13,9 +12,9 @@ DownloadListWidget::DownloadListWidget(DownloadManager *manager,
                                        QWidget *parent)
     : QFrame(parent), refreshTimer_(this) {
   setObjectName(QStringLiteral("downloadListCard"));
-  setFrameShape(QFrame::StyledPanel);
+  setFrameShape(QFrame::NoFrame);
   auto *layout = new QVBoxLayout(this);
-  layout->setContentsMargins(LauncherSpacing::panel);
+  layout->setContentsMargins(0, 0, 0, 0);
   layout->setSpacing(12);
   count_ = new QLabel(this);
   count_->setObjectName(QStringLiteral("downloadTaskCount"));
@@ -25,7 +24,7 @@ DownloadListWidget::DownloadListWidget(DownloadManager *manager,
   empty_->setObjectName("downloadEmpty");
   empty_->setWordWrap(true);
   empty_->setAlignment(Qt::AlignCenter);
-  layout->addWidget(empty_, 1);
+  layout->addWidget(empty_, 1, Qt::AlignCenter);
   scroll_ = new QScrollArea(this);
   scroll_->setWidgetResizable(true);
   scroll_->setFrameShape(QFrame::NoFrame);
@@ -38,6 +37,8 @@ DownloadListWidget::DownloadListWidget(DownloadManager *manager,
   cardsLayout_->setSpacing(10);
   cardsLayout_->setAlignment(Qt::AlignTop);
   scroll_->setWidget(contents);
+  contents->setAutoFillBackground(false);
+  scroll_->viewport()->setAutoFillBackground(false);
   layout->addWidget(scroll_, 1);
 
   refreshTimer_.setInterval(1000);

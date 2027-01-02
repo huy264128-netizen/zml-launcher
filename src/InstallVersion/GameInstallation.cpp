@@ -769,7 +769,7 @@ private:
         const auto extracted = QDir(workspace->path()).filePath("extracted");
         const auto java = loaderType == GameInstaller::OptiFine
             ? ForgeInstall::javaExecutable(loaderJava, loaderBase->appContext.get(),
-                std::max(8, loaderBase->requiredJavaMajorVersion())) : QString{};
+                loaderBase->javaRequirement()) : QString{};
         const auto client = loaderBase->resolvedJson()["downloads"].toObject()["client"].toObject();
         background([archive = loaderArchive, extracted, minecraft = loaderBase->spec.minecraftVersion,
                     type = loaderType, id = loaderId, url = loaderUrl, lite = liteBuild,
@@ -932,12 +932,12 @@ private:
             if ((!p.contains("sides") || p["sides"].toArray().contains("client")) &&
                 !p["args"].toArray().contains("DOWNLOAD_MOJMAPS")) needsJava = true;
         }
-        const auto minimumJava = std::max(8, loaderBase->requiredJavaMajorVersion());
-        const auto java = needsJava ? ForgeInstall::javaExecutable(loaderJava, loaderBase->appContext.get(), minimumJava)
+        const auto javaRequirement = loaderBase->javaRequirement();
+        const auto java = needsJava ? ForgeInstall::javaExecutable(loaderJava, loaderBase->appContext.get(), javaRequirement)
                                     : QString{};
         if (needsJava && java.isEmpty()) {
-            failure(tr("安装此加载器需要 Java %1 或更高版本。请在「设置 → Java 运行时」中添加或安装兼容的 Java，然后重试。")
-                        .arg(minimumJava));
+            failure(tr("安装此加载器需要 Java %1。请在「设置 → Java 运行时」中添加或安装兼容的 Java，然后重试。")
+                        .arg(javaRequirement.label()));
             return;
         }
         const auto files = knownPaths.values();

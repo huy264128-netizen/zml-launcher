@@ -24,7 +24,7 @@ QString inventoryId(const QList<InstalledModRecord> &records) {
 
 QString runtimeId(const Target &target) {
   const auto &s = target.spec;
-  return signature({{"game", s.minecraftVersion},
+  QJsonObject runtime{{"game", s.minecraftVersion},
                     {"loader", target.loader},
                     {"forge", s.forgeVersion},
                     {"fabric", s.fabricVersion},
@@ -33,7 +33,9 @@ QString runtimeId(const Target &target) {
                     {"optifine", s.optifineVersion},
                     {"cleanroom", s.cleanroomLoaderVersion},
                     {"rift", s.riftVersion},
-                    {"liteloader", s.liteloaderVersion}});
+                    {"liteloader", s.liteloaderVersion}};
+  if (!s.mmcPatchHash.isEmpty()) runtime.insert("mmcPatchHash", s.mmcPatchHash);
+  return signature(runtime);
 }
 
 Result<History> readHistory(const Target &target) {

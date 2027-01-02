@@ -55,7 +55,7 @@ QJsonObject local(const Scope &scope, const QJsonObject &args,
     QJsonObject row = describe(item.spec);
     const auto version = inspectVersion(scope, item);
     row["verifiedMetadata"] = version.has_value();
-    row["requiredMajor"] = item.requiredJavaMajorVersion();
+    item.javaRequirement().describe(row);
     row["current"] = !scope.asVersion && scope.current &&
                      item.directory.absolutePath() == scope.current->directory.absolutePath() &&
                      sameSpec(item.spec, scope.required);
@@ -177,12 +177,12 @@ Review makePlan(Bound scope, bool runtime, const QJsonObject &args,
       plan.details += QCoreApplication::translate(
           "Agent", "\n仅使用本地版本，不联网。缺少依赖时请另行检查和修复。");
       const int required = plan.dependency->version.requiredJavaMajorVersion();
-      plan.summary["requiredMajor"] = required;
+      plan.dependency->version.javaRequirement().describe(plan.summary);
       if (required > 0)
         plan.details +=
             QCoreApplication::translate(
-                "Agent", "\n需要 Java %1 或更高版本。当前 Java 选择保持不变。")
-                .arg(required);
+                "Agent", "\n需要 Java %1。当前 Java 选择保持不变。")
+                .arg(plan.dependency->version.javaRequirement().label());
     }
   } else {
     return std::unexpected(invalid());
@@ -300,7 +300,7 @@ QList<ToolSpec> versionTools(const InstanceTarget &target,
       profile.isAbsolute() && !profile.isRoot() &&
       context.javaConfig == profile.filePath("java.json"))
     if (auto platform =
-            java::targetFor(context, version->requiredJavaMajorVersion()))
+            java::targetFor(context, version->javaRequirement()))
       recommended = *platform;
   Bound scope = std::make_shared<Scope>(
       Scope{Folder(target),

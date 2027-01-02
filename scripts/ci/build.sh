@@ -27,8 +27,10 @@ case "$target" in
             bash scripts/ci/test-linux.sh "$group"
             exit 0
         fi
-        cmake -S . -B build/linux-x64 -G Ninja -DCMAKE_BUILD_TYPE=Release -DZML_RELEASE_VERSION="$version"
+        cmake -S . -B build/linux-x64 -G Ninja -DCMAKE_BUILD_TYPE=Release -DZML_RELEASE_VERSION="$version" -DZML_SANDBOX=ON
         cmake --build build/linux-x64 --parallel "$JOBS"
+        ZML_AGENT_JAR="$PWD/build/linux-x64/SandboxAgent.jar" CARGO_PROFILE_DEV_DEBUG=0 \
+            cargo test --locked --manifest-path sandbox/Cargo.toml --target-dir build/linux-x64/sbox-target
         bash scripts/ci/test-linux.sh "$group"
         python3 scripts/ci/packages.py linux "$version"
         build/tests/player-services/running_update --verify-package "$PWD/build/linux-x64"

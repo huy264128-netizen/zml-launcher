@@ -72,6 +72,7 @@ struct LaunchContext {
     LaunchTarget target = LaunchTarget::Jvm; // 已构建的原生镜像不需要本机安装 Java。
 };
 
+struct SandboxSession;
 struct LaunchPlan {
     QString javaHome;
     QDir workingDirectory;
@@ -81,6 +82,7 @@ struct LaunchPlan {
     QDir nativesDirectory;
     // 副本共享目录生命周期；JNI 工作线程也必须持有它。
     std::shared_ptr<QTemporaryDir> nativeWorkspace;
+    std::shared_ptr<SandboxSession> sandbox;
 
     [[nodiscard]] QStringList commandArguments() const {
         QStringList result = jvmArguments;

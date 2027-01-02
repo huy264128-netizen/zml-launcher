@@ -11,6 +11,7 @@ trap cleanup EXIT
 export HOME="$dir" XDG_RUNTIME_DIR="$dir" QT_QPA_PLATFORM=xcb
 unzip -q "$1" -d "$dir"
 cmp /usr/bin/zml "$dir/zml-linux-x64/zml"
+cmp /usr/bin/SandboxAgent.jar "$dir/zml-linux-x64/SandboxAgent.jar"
 for exe in /usr/bin/zml "$dir/zml-linux-x64/zml"; do
     "$exe" &
     pid=$!

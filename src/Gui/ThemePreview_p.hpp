@@ -171,8 +171,13 @@ public:
       button->setAutoDefault(false);
   }
 
+  void setBackdrop(QColor color) {
+    backdrop = color;
+    update();
+  }
+
   void setIconTheme(const ThemeColors *colors) {
-    const auto icon = LauncherIcon::preview(LauncherIcon::Instance, colors);
+    const auto icon = LauncherIcon::preview(LauncherIcon::Instance, colors, this);
     for (int row = 0; row < instances->count(); ++row)
       instances->item(row)->setIcon(icon);
     // 候选样式的行距、图标尺寸和平台字体都会影响列表的实际高度。
@@ -183,6 +188,13 @@ public:
   }
 
 private:
+  QColor backdrop;
+  void paintEvent(QPaintEvent *event) override {
+    QWidget::paintEvent(event);
+    if (backdrop.isValid())
+      QPainter(this).fillRect(rect(), backdrop);
+  }
+
   QListWidget *instances = nullptr;
 
   static QLabel *label(const QString &text, const QString &name = {}) {

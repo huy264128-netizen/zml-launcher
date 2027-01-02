@@ -1,3 +1,4 @@
+#include "LauncherSpacing_p.hpp"
 #include "Gui/GeneralSettingsSection.hpp"
 #include "AppContext/AppContext.hpp"
 #include "Gui/LaunchModeSelector.hpp"
@@ -86,7 +87,7 @@ GeneralSettingsSection::GeneralSettingsSection(AppContext &context,
   setObjectName("generalSettingsSection");
   auto *form = new QVBoxLayout(this);
   form->setContentsMargins(2, 0, 6, 0);
-  form->setSpacing(6);
+  form->setSpacing(LauncherSpacing::gap);
   welcome = label(tr("1 / 4　欢迎使用 ZML！先选游戏目录，再回到首页创建实例、登录并启动游戏。"), this);
   welcome->setObjectName("firstSetupWelcome");
   form->addWidget(welcome);
@@ -167,16 +168,16 @@ GeneralSettingsSection::GeneralSettingsSection(AppContext &context,
   preferences->addWidget(label(tr("界面语言（重启生效）"), preferencesPanel, language), 0, 1);
   preferences->addWidget(launchMode, 1, 0);
   preferences->addWidget(language, 1, 1);
-  launchMode->setToolTip(tr("只对新添加的目录生效。已有目录请在「首页 → 启动与运行 → 启动设置」中更改。"));
+  launchMode->setToolTip(tr("只对新添加的目录生效。已有目录请在「实例管理 → 启动设置」中更改。"));
   launchModeHint = label({}, preferencesPanel);
   launchModeHint->setObjectName("defaultLaunchModeHint");
   preferences->addWidget(launchModeHint, 2, 0, 1, 2);
   options->addLayout(preferences);
 
   auto *appearance = new QHBoxLayout;
-  openThemes = new QPushButton(tr("主题中心…"), preferencesPanel);
+  openThemes = new QPushButton(tr("外观设置中心…"), preferencesPanel);
   openThemes->setObjectName("openThemeCenter");
-  openThemes->setToolTip(tr("预览、导入和应用主题。不会提交本页的其他更改。"));
+  openThemes->setToolTip(tr("管理主题和外观特效。不会提交本页的其他更改。"));
   themeInfo = label({}, preferencesPanel);
   themeInfo->setObjectName("currentLauncherTheme");
   themeInfo->setMinimumWidth(0);
@@ -398,8 +399,8 @@ void GeneralSettingsSection::updateForm() {
   const auto known = registeredMode(context, path);
   if (known) {
     const auto index = launchMode->findData(*known);
-    directoryInfo->setText(index < 0 ? tr("可在首页的「启动设置」中更改此目录的运行方式。")
-                                     : tr("此目录使用「%1」。要更改，请在首页打开「启动设置」。")
+    directoryInfo->setText(index < 0 ? tr("可在「实例管理 → 启动设置」中更改此目录的运行方式。")
+                                     : tr("此目录使用「%1」。可在「实例管理 → 启动设置」中更改。")
                                            .arg(launchMode->itemText(index)));
   } else if (firstSetup && directory->currentText() == initialText) {
     directoryInfo->setText(tr("可以保留默认位置，也可以选择已有的 .minecraft。保存时会创建缺少的目录。"));

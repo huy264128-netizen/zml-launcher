@@ -1,3 +1,4 @@
+#include "../FieldFill.hpp"
 #include "Gui/AssistantSettingsSection.hpp"
 #include "../agent/Server.hpp"
 #include "Agent/ChatGptAuth.hpp"
@@ -778,6 +779,8 @@ private slots:
     QTRY_VERIFY(area->verticalScrollBar()->maximum() > 0);
     QTRY_COMPARE(area->horizontalScrollBar()->maximum(), 0);
     QVERIFY(ui.save->isEnabled());
+    // Let the compact navigation layout settle before measuring scroll movement.
+    QTest::qWait(1);
     const auto positionBefore = ui.save->mapTo(&window, QPoint{});
     for (const auto value : {0, area->verticalScrollBar()->maximum()}) {
       area->verticalScrollBar()->setValue(value);
@@ -791,7 +794,7 @@ private slots:
       }
     }
     auto *outer =
-        qobject_cast<QScrollArea *>(window.layout()->itemAt(1)->widget());
+        window.findChild<QScrollArea *>("workspace");
     QVERIFY(outer);
     QTRY_COMPARE(outer->horizontalScrollBar()->maximum(), 0);
     QCoreApplication::processEvents();
@@ -808,7 +811,7 @@ private slots:
     const auto sheet = window.styleSheet();
     QApplication::setPalette(dark);
     QTRY_VERIFY(window.styleSheet() != sheet);
-    QTRY_COMPARE(ui.key->palette().base().color(), dark.base().color());
+    QTRY_COMPARE(ui.key->palette().base().color(), zml::test::fieldFill(dark));
     QTRY_VERIFY(ui.key->palette().placeholderText().color().lightness() > 160);
     QVERIFY(ui.name->palette().placeholderText().color().lightness() > 160);
     QTRY_COMPARE(area->horizontalScrollBar()->maximum(), 0);

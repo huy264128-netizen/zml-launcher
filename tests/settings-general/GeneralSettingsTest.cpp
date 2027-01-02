@@ -1,3 +1,4 @@
+#include "../FieldFill.hpp"
 #include "AppContext/AppContext.hpp"
 #include "Gui/GeneralSettingsSection.hpp"
 #include "Gui/LauncherTranslations.hpp"
@@ -146,7 +147,7 @@ void GeneralSettingsTest::themePreference() {
   QVERIFY(!settings->findChild<QComboBox *>("launcherTheme"));
   QVERIFY(entry->isEnabled() && top->isVisible() && !top->icon().isNull());
   QVERIFY(top->accessibleName().contains("默认主题"));
-  QCOMPARE(top->toolButtonStyle(), Qt::ToolButtonTextBesideIcon);
+  QCOMPARE(top->toolButtonStyle(), Qt::ToolButtonIconOnly);
   const auto draft = f.work.filePath("draft-directory");
   directory->setEditText(draft);
   language->setCurrentIndex(language->findData("en"));
@@ -167,7 +168,7 @@ void GeneralSettingsTest::themePreference() {
   QCOMPARE(list->currentItem()->text(), "默认主题");
   const auto neutral = page->styleSheet();
   ThemeFixture::importFile(page, {});
-  QCOMPARE(list->count(), 3); // 此目标未链接配色包，仍有默认、内置分组和系统原生。
+  QCOMPARE(list->count(), 5); // 此目标未链接配色包，仍有三种默认配色、内置分组和系统原生。
   ThemeFixture::importFile(page, path);
   QCOMPARE(list->currentItem()->text(), "测试主题");
   QCOMPARE(list->currentItem()->data(Qt::AccessibleDescriptionRole).toString(),
@@ -180,7 +181,7 @@ void GeneralSettingsTest::themePreference() {
   QCOMPARE(list->currentItem()->data(Qt::UserRole).toString(), key);
   QCOMPARE(host.styleSheet(), initial);
   QCOMPARE(page->styleSheet(), neutral);
-  QCOMPARE(area->widget()->styleSheet(), initial + '\n' + ThemeFixture::sheet);
+  QCOMPARE(area->widget()->styleSheet(), MainWindow::composedStyle(ThemeFixture::sheet));
   QCOMPARE(readFile(f.context.launcherConfig), json);
   auto *launcher = area->findChild<QPushButton *>("launchGame");
   auto *progress = area->findChild<QProgressBar *>();
@@ -213,8 +214,10 @@ void GeneralSettingsTest::themePreference() {
   page = ThemeFixture::page();
   list = page->findChild<QListWidget *>("themeLibrary");
   QCOMPARE(list->currentRow(), 0);
-  QTest::keyClick(list, Qt::Key_Down);
-  QCOMPARE(list->currentItem()->data(Qt::UserRole).toString(), "builtin:zml.native");
+  for (const auto *choice : {"default:light", "default:dark", "builtin:zml.native"}) {
+    QTest::keyClick(list, Qt::Key_Down);
+    QCOMPARE(list->currentItem()->data(Qt::UserRole).toString(), QString::fromLatin1(choice));
+  }
   QCOMPARE(list->currentItem()->text(), "系统原生");
   QCOMPARE(host.styleSheet(), initial);
   QTest::keyClick(list, Qt::Key_Down);
@@ -246,7 +249,7 @@ void GeneralSettingsTest::themePreference() {
   QCOMPARE(committed.size(), 1);
   QCOMPARE(center->current().key, key);
   QCOMPARE(f.context.settings.theme, key);
-  QCOMPARE(host.styleSheet(), initial + '\n' + ThemeFixture::sheet);
+  QCOMPARE(host.styleSheet(), MainWindow::composedStyle(ThemeFixture::sheet));
   QCOMPARE(settings->findChild<QLabel *>("settingsTitle")->palette().windowText().color(),
            QColor("#128674"));
   QVERIFY(top->accessibleName().contains("测试主题"));
@@ -300,16 +303,16 @@ void GeneralSettingsTest::themePreference() {
   page->findChild<QPushButton *>("applyTheme")->click();
   QCOMPARE(f.context.settings.theme, "海 风");
   QCOMPARE(AppContext(f.context.launcherProfileDir).settings.theme, "海 风");
-  QCOMPARE(host.styleSheet(), initial + '\n' + ThemeFixture::sheet);
+  QCOMPARE(host.styleSheet(), MainWindow::composedStyle(ThemeFixture::sheet));
   ThemeFixture::select(list, "builtin:zml.native");
-  QCOMPARE(host.styleSheet(), initial + '\n' + ThemeFixture::sheet);
+  QCOMPARE(host.styleSheet(), MainWindow::composedStyle(ThemeFixture::sheet));
   apply->click();
   QCOMPARE(AppContext(f.context.launcherProfileDir).settings.theme, "builtin:zml.native");
   QVERIFY(host.styleSheet().isEmpty());
   QVERIFY(page->styleSheet().isEmpty());
   QVERIFY(area->widget()->styleSheet().isEmpty());
   ThemeFixture::select(list, "海 风");
-  QCOMPARE(area->widget()->styleSheet(), initial + '\n' + ThemeFixture::sheet);
+  QCOMPARE(area->widget()->styleSheet(), MainWindow::composedStyle(ThemeFixture::sheet));
   QVERIFY(host.styleSheet().isEmpty());
   page->findChild<QPushButton *>("cancelTheme")->click();
   QVERIFY(area->widget()->styleSheet().isEmpty());
@@ -1424,7 +1427,7 @@ void GeneralSettingsTest::hostLayoutAndClose() {
   auto *stack = settings->findChild<QStackedWidget *>("settingsContent");
   auto *area = qobject_cast<QScrollArea *>(stack->currentWidget());
   QVERIFY(area);
-  auto *outer = qobject_cast<QScrollArea *>(host.layout()->itemAt(1)->widget());
+  auto *outer = host.findChild<QScrollArea *>("workspace");
   QVERIFY(outer);
   const auto checkLayout = [&] {
     QTRY_COMPARE(outer->horizontalScrollBar()->maximum(), 0);
@@ -1443,12 +1446,19 @@ void GeneralSettingsTest::hostLayoutAndClose() {
   host.resize(720, 480);
   checkLayout();
   preview("general-narrow");
-  QTRY_COMPARE(area->verticalScrollBar()->maximum(), 0);
+  // The top category bar leaves less height. Only the section should scroll.
+  const auto reveal = [area](QWidget *field) {
+    QVERIFY(field);
+    area->ensureWidgetVisible(field, 0, 4);
+    QTRY_VERIFY(area->viewport()->rect().contains(
+        QRect(field->mapTo(area->viewport(), QPoint{}), field->size())));
+  };
+  reveal(directory);
   directory->setEditText("relative");
   QTRY_COMPARE(f.section->state().error, Error::Validation);
   QTRY_COMPARE(area->horizontalScrollBar()->maximum(), 0);
+  reveal(f.section->findChild<QLabel *>("generalSettingsStatus"));
   preview("general-error");
-  QTRY_COMPARE(area->verticalScrollBar()->maximum(), 0);
   QVERIFY(!f.section->findChild<QLabel *>("gameDirectoryInfo")->isVisible());
   QVERIFY(f.section->findChild<QLabel *>("generalSettingsStatus")->isVisible());
   directory->setEditText(draft);
@@ -1464,7 +1474,7 @@ void GeneralSettingsTest::hostLayoutAndClose() {
   const auto style = host.styleSheet();
   QApplication::setPalette(dark);
   QTRY_VERIFY(host.styleSheet() != style);
-  QTRY_COMPARE(directory->palette().base().color(), dark.base().color());
+  QTRY_VERIFY(zml::test::hasFieldFill(directory, dark));
   checkLayout();
   preview("general-dark");
   auto *top = host.findChild<TopBar *>();

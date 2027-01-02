@@ -148,17 +148,10 @@ InstanceLifecycleDialog::InstanceLifecycleDialog(QDir directory, std::optional<Q
     source->setEnabled(false);
     source->hide();
   }
-  auto *imports = new QGroupBox(tr("导入为新实例"));
-  auto *choices = form(imports);
-  auto *openZip = button(tr("导入实例 ZIP…"), "lifecycleImport", [this] { importInstance(false); });
-  choices->addRow(openZip, button(tr("迁移 Prism / MultiMC 目录…"), "lifecycleMigrate", [this] { importInstance(true); }));
-  choices->addRow(label(tr("从文件夹迁移时，请选择含 mmc-pack.json 的实例目录。")));
-  stack->addWidget(imports);
-  stack->addWidget(label(
-      selected ? tr("支持 ZML、Prism 和 MultiMC。不会导入账号、Java 路径、JVM 参数和自定义客户端。")
-               : tr("这里可以导入新实例。要管理现有实例，请先在首页双击选择该实例。")));
+  if (!selected)
+    stack->addWidget(label(tr("请先双击选择要管理的实例。要创建新实例，请点击「导入整合包」。")));
   stack->addStretch();
-  // 复制与导入的表单较长，让它单独滚动，保持子标签和底部状态可见。
+  // 复制与导出的表单较长，让它单独滚动，保持子标签和底部状态可见。
   auto *actionScroll = new QScrollArea;
   actionScroll->setFrameShape(QFrame::NoFrame);
   actionScroll->setWidgetResizable(true);
@@ -322,6 +315,7 @@ void InstanceLifecycleDialog::embedIn(QScrollArea *page) {
   closeButton->hide();
   layout()->setContentsMargins(6, 6, 6, 6);
   page->setWidget(this);
+  setAutoFillBackground(false);
 }
 
 void InstanceLifecycleDialog::showSnapshots() {
@@ -560,14 +554,15 @@ void InstanceLifecycleDialog::saveZip(lc::ArchiveKind kind, const QString &world
       [this, path](const auto &) { status->setText(tr("已保存到 %1").arg(QDir::toNativeSeparators(path))); });
 }
 
-void InstanceLifecycleDialog::importInstance(bool prism) {
-  const auto path =
-      prism ? QFileDialog::getExistingDirectory(this, tr("选择含 mmc-pack.json 的目录"))
-            : QFileDialog::getOpenFileName(this, tr("导入实例"), {}, tr("ZML / Prism / MultiMC (*.zip)"));
-  if (path.isEmpty())
+void InstanceLifecycleDialog::importInstance(const QString &path, const QString &requestedName) {
+  if (busy || path.isEmpty())
     return;
-  const auto name = requestName(this, tr("导入实例"), tr("新的独立实例名称"),
-                                prism ? QDir(path).dirName() : QFileInfo(path).completeBaseName());
+  tabs->setCurrentIndex(0);
+  const QFileInfo file(path);
+  const auto suggested = file.isDir() ? file.fileName() : file.completeBaseName();
+  const auto name = requestedName.isEmpty()
+      ? requestName(this, tr("导入整合包"), tr("新实例名称"), suggested)
+      : requestedName.trimmed();
   if (!name.isEmpty())
     preview([root = root, path, name] { return lc::previewImport(root, path, name); });
 }
@@ -645,10 +640,18 @@ void InstanceLifecycleDialog::confirm(const Preview &plan) {
     for (auto it = versions.begin(); it != versions.end(); ++it) {
       if (it.key() == "minecraftVersion" || it.value().toString().isEmpty())
         continue;
+      if (it.key() == "mmcPatchHash") {
+        items.append("MMC " + it.value().toString().left(12));
+        continue;
+      }
       const auto loader = it.key().chopped(7);
       items.append(zml::loaderDisplayName(loader) + ' ' + it.value().toString());
     }
-    layout->addWidget(label(items.join(" · ") + tr("。启动时会尝试补装缺少的版本和加载器。")));
+    layout->addWidget(label(items.join(" · ") + (versions.contains("mmcPatchHash")
+        ? tr("。需要匹配的托管 MMC 版本。仅导入可信来源的自定义组件。")
+        : plan.createsVersion()
+        ? tr("。将写入 versions 目录。自定义入口和客户端可能执行代码，请仅导入可信来源。")
+        : tr("。启动时会尝试补装缺少的版本和加载器。"))));
   }
   auto *files = new QTabWidget;
   auto addList = [files](const QString &title, const QStringList &values) {

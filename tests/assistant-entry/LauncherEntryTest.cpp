@@ -43,16 +43,16 @@ class LauncherEntryTest final : public QObject {
       darkPalette();
     window->resize(720, 480);
     window->activateWindow();
-    auto *settings = window->findChild<SettingsPage *>();
+    auto *settings = window->findChild<SettingsPage *>("settingsPage");
     auto *home = window->findChild<HomePage *>();
     QVERIFY(home && settings);
     QTRY_VERIFY(settings->isVisible());
     QCOMPARE(settings->currentPageKey(), "general");
     auto *directory = settings->findChild<QComboBox *>("defaultGameDirectory");
     auto *finish = settings->findChild<QPushButton *>("saveLauncherSettings");
-    auto *next = home->findChild<QPushButton *>("guideAction");
-    auto *hide = home->findChild<QToolButton *>("hideGettingStarted");
-    auto *open = home->findChild<QToolButton *>("showGettingStarted");
+    auto *next = window->findChild<QPushButton *>("guideAction");
+    auto *hide = window->findChild<QToolButton *>("hideGettingStarted");
+    auto *open = window->findChild<QToolButton *>("showGettingStarted");
     QVERIFY(directory && finish && next && open && hide);
     const auto visible = [window](QWidget *control) {
       return inWindow(window, control) && control->isEnabled();
@@ -88,6 +88,7 @@ class LauncherEntryTest final : public QObject {
     focus(hide, "collapse");
     if (QTest::currentTestFailed()) return;
     QTest::keyClick(hide, Qt::Key_Space);
+    window->findChild<QToolButton *>("sidebarToggle")->click();
     QTRY_VERIFY(open->isVisible() && !next->isVisible());
     home->reloadDirectory(root + "/game");
     focus(open, "reopen");
@@ -98,7 +99,7 @@ class LauncherEntryTest final : public QObject {
     focus(next, "choose");
     if (QTest::currentTestFailed()) return;
     QTest::keyClick(next, Qt::Key_Space);
-    auto *versions = home->findChild<QComboBox *>("versionSelector");
+    auto *versions = window->findChild<QComboBox *>("versionSelector");
     QVERIFY(versions && versions->isVisible() && versions->hasFocus());
     QCOMPARE(versions->currentIndex(), -1);
     QCOMPARE(versions->count(), 1);
@@ -122,7 +123,7 @@ private slots:
     window->resize(1280, 820);
     auto *tabs = window->findChild<QTabBar *>("launcherTabs");
     auto *page = window->findChild<ChatPage *>();
-    auto *settings = window->findChild<SettingsPage *>();
+    auto *settings = window->findChild<SettingsPage *>("settingsPage");
     QVERIFY(tabs && page && settings);
     QVERIFY(!page->isVisible());
     int index = -1;
@@ -131,8 +132,7 @@ private slots:
         index = i;
     QVERIFY(index >= 0);
     auto visit = [tabs, index] {
-      QTest::mouseClick(tabs, Qt::LeftButton, Qt::NoModifier,
-                        tabs->tabRect(index).center());
+      QTest::mouseClick(tabs->window()->findChildren<QToolButton *>("dockButton").at(index), Qt::LeftButton);
     };
     visit();
     QTRY_VERIFY(page->isVisible());
@@ -201,7 +201,7 @@ private slots:
               QString("entry-%1-%2.png").arg(english ? "en" : "zh", step))));
       };
       window->resize(720, 480);
-      auto *outer = qobject_cast<QScrollArea *>(window->layout()->itemAt(1)->widget());
+      auto *outer = window->findChild<QScrollArea *>("workspace");
       auto *categories = page->findChild<QToolButton *>("approvalCategories");
       auto *scope = page->findChild<QLabel *>("assistantScope");
       auto *mode = page->findChild<QComboBox *>("approvalMode");

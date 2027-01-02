@@ -65,6 +65,7 @@ QString fieldName(const lc::SnapshotChange &change) {
   const auto &name = change.key;
   if (change.area == lc::ChangeArea::File || change.area == lc::ChangeArea::Mod)
     return name;
+  if (name == "mmcPatchHash") return QStringLiteral("MMC");
   if (name == "minecraftVersion")
     return QObject::tr("Minecraft 版本");
   if (change.area == lc::ChangeArea::Version && name.endsWith("Version")) {
@@ -73,6 +74,8 @@ QString fieldName(const lc::SnapshotChange &change) {
   }
   if (name == "selectedJvm")
     return QObject::tr("Java 路径");
+  if (name == "useSandbox")
+    return QObject::tr("使用操作系统沙盒");
   if (name == "usePrimeRun")
     return QStringLiteral("prime-run");
   if (name == "useGraalVM")
@@ -100,7 +103,11 @@ public:
   QVariant data(const QModelIndex &index, int role) const override {
     if (!index.isValid() || (role != Qt::DisplayRole && role != Qt::UserRole))
       return {};
-    const auto &change = changes.at(index.row());
+    auto change = changes.at(index.row());
+    if (change.key == "mmcPatchHash") {
+      if (change.before.isString()) change.before = change.before.toString().left(12);
+      if (change.after.isString()) change.after = change.after.toString().left(12);
+    }
     if (role == Qt::UserRole) {
       auto description =
           tr("%1\n原内容    %2\n新内容    %3")

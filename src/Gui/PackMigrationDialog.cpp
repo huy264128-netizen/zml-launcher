@@ -383,6 +383,7 @@ void PackMigrationDialog::embedIn(QScrollArea *page) {
   layout()->setContentsMargins(6, 6, 6, 6);
   layout()->setSpacing(6);
   page->setWidget(this);
+  setAutoFillBackground(false);
   updateActions();
 }
 
@@ -606,8 +607,7 @@ void PackMigrationDialog::apply() {
                     ? tr("使用已安装的版本 · %1").arg(result.managedVersion)
                     : tr("已安装游戏版本 · %1").arg(result.managedVersion)};
             if (result.javaMajor > 0)
-              lines << tr("需要 Java %1 或更高版本。")
-                           .arg(result.javaMajor);
+              lines << tr("需要 Java %1。").arg(result.javaRequirementLabel);
             lines << tr("原实例配置修订版 · %1").arg(QDir::toNativeSeparators(result.configurationVersion))
                   << (isWindow() ? tr("只能在关闭此窗口前撤销迁移。")
                                  : tr("点击「完成」或切换实例、游戏目录前，可以撤销本次迁移。"));

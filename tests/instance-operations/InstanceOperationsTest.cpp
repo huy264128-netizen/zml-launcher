@@ -54,7 +54,7 @@ static QDir historyDir(const QDir &root, const QString &name) {
 }
 
 static bool chooseAction(QTreeWidget *view, QTreeWidgetItem *row, const QString &id) {
-    const auto pos = view->visualItemRect(row).center();
+    const auto pos = row ? view->visualItemRect(row).center() : QPoint(10, view->viewport()->height() - 5);
     bool found = false;
     QTimer::singleShot(0, view, [&] {
         auto *menu = qobject_cast<QMenu *>(QApplication::activePopupWidget());
@@ -995,6 +995,44 @@ private slots:
 #endif
     }
 
+    void instanceIcons() {
+        QTemporaryDir temp;
+        QVERIFY(temp.isValid());
+        AppContext context(QDir(temp.filePath("profile")));
+        QDir root(temp.filePath("game"));
+        QVERIFY(independent(QDir(root.filePath("instances/A"))));
+        auto directory = DotMinecraft::create(root, context);
+        QCOMPARE(directory.instances.size(), 1);
+        InstanceTreeWidget widget(directory);
+        auto *tree = widget.findChild<QTreeWidget *>("instanceTree");
+        QVERIFY(tree);
+        auto &instance = directory.instances.first();
+        const auto rendered = [&] {
+            widget.refresh();
+            return tree->topLevelItem(0)->icon(0).pixmap(16, 16).toImage();
+        };
+        const auto vanilla = rendered();
+        QVERIFY(!vanilla.isNull());
+        QList<QImage> images{vanilla};
+        for (auto field : {&VersionSpec::forgeVersion, &VersionSpec::neoforgeVersion,
+                           &VersionSpec::fabricVersion, &VersionSpec::quiltVersion,
+                           &VersionSpec::optifineVersion, &VersionSpec::liteloaderVersion,
+                           &VersionSpec::riftVersion, &VersionSpec::cleanroomLoaderVersion}) {
+            instance.requiredVersion.*field = "1";
+            const auto icon = rendered();
+            QVERIFY(!icon.isNull());
+            QVERIFY(!images.contains(icon));
+            images.append(icon);
+            (instance.requiredVersion.*field).clear();
+        }
+        instance.requiredVersion = {};
+        QVERIFY(!images.contains(rendered()));
+        auto version = std::make_shared<Version>(context);
+        version->spec.forgeVersion = "1";
+        instance.usingVersion = version;
+        QCOMPARE(rendered(), images.at(1));
+    }
+
     void removeEmptyFolder() {
         QTemporaryDir temp;
         QVERIFY(temp.isValid());
@@ -1019,7 +1057,7 @@ private slots:
         QSignalSpy failed(&widget, &InstanceTreeWidget::operationFailed);
         const auto saved = get(directory.instanceNodesConfigPath());
         for (const auto &name : QStringList{"", "组", "游戏", "A"}) {
-            tree->setCurrentItem(name.isEmpty() ? tree->topLevelItem(0) : find(name));
+            tree->setCurrentItem(name.isEmpty() ? nullptr : find(name));
             QVERIFY(!widget.removeEmptyFolderAction()->isEnabled());
             QVERIFY(!widget.removeEmptyFolder(name));
         }
@@ -1052,7 +1090,7 @@ private slots:
         QVERIFY(reopened->instanceChildren("组").isEmpty());
         widget.removeEmptyFolderAction()->trigger();
         QCOMPARE(changed.count(), 2);
-        QCOMPARE(tree->currentItem(), tree->topLevelItem(0));
+        QCOMPARE(tree->currentItem(), nullptr);
         QVERIFY(!widget.removeEmptyFolderAction()->isEnabled());
         QCOMPARE(directory.instanceFolderNames(), QStringList{"游戏"});
         QCOMPARE(directory.instanceChildren("游戏"), QStringList{"A"});
@@ -1078,8 +1116,7 @@ private slots:
         auto *tree = widget.findChild<QTreeWidget *>("instanceTree");
         QVERIFY(tree);
         tree->expandAll();
-        auto *rootItem = tree->topLevelItem(0);
-        auto *group = rootItem->child(0);
+        auto *group = tree->topLevelItem(0);
         auto *row = group->child(0);
         QCOMPARE(row->text(0), "A");
         QSignalSpy changed(&widget, &InstanceTreeWidget::instancesChanged);
@@ -1093,7 +1130,7 @@ private slots:
         tree->setCurrentItem(group);
         QVERIFY(!rename->isEnabled() && !remove->isEnabled());
         QVERIFY(widget.renameFolderAction()->isEnabled());
-        tree->setCurrentItem(rootItem);
+        tree->setCurrentItem(nullptr);
         QVERIFY(!rename->isEnabled() && !remove->isEnabled());
         tree->setCurrentItem(row);
         QVERIFY(rename->isEnabled() && remove->isEnabled());
@@ -1170,7 +1207,7 @@ private slots:
         QVERIFY(directory.instances.isEmpty());
         QVERIFY(directory.selectedInstance.isEmpty());
         QVERIFY(!root.exists("instances/B") && !root.exists("zml/instance-trash"));
-        QVERIFY(!chooseAction(tree, tree->topLevelItem(0), "legacyInstancesAction"));
+        QVERIFY(!chooseAction(tree, nullptr, "legacyInstancesAction"));
     }
 
     void legacyRestoreMenu() {
@@ -1187,7 +1224,7 @@ private slots:
         QVERIFY(QTest::qWaitForWindowExposed(&widget));
         auto *tree = widget.findChild<QTreeWidget *>("instanceTree");
         QSignalSpy changed(&widget, &InstanceTreeWidget::instancesChanged);
-        QVERIFY(chooseAction(tree, tree->topLevelItem(0), "legacyInstancesAction"));
+        QVERIFY(chooseAction(tree, nullptr, "legacyInstancesAction"));
         QPointer<QDialog> edit = dialog(widget);
         QVERIFY(edit);
         auto *list = edit->findChild<QTreeWidget *>("instanceTrashEntries");
@@ -1219,7 +1256,7 @@ private slots:
         widget.show();
         QVERIFY(QTest::qWaitForWindowExposed(&widget));
         auto *tree = widget.findChild<QTreeWidget *>("instanceTree");
-        QVERIFY(chooseAction(tree, tree->topLevelItem(0), "legacyInstancesAction"));
+        QVERIFY(chooseAction(tree, nullptr, "legacyInstancesAction"));
         QPointer<QDialog> edit = dialog(widget);
         QVERIFY(edit);
         QTRY_VERIFY(button(edit, "previewInstancePurge")->isEnabled());
@@ -1260,7 +1297,7 @@ private slots:
         const auto empty = trashEntries(root);
         CHECK_RESULT(empty);
         QVERIFY(empty->isEmpty());
-        QVERIFY(!chooseAction(tree, tree->topLevelItem(0), "legacyInstancesAction"));
+        QVERIFY(!chooseAction(tree, nullptr, "legacyInstancesAction"));
     }
 
 #ifdef ZML_TEST_STORAGE_AUDIT

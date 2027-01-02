@@ -1,4 +1,6 @@
+#include "CardGlass_p.hpp"
 #include "Gui/ResourceDownloadPage.hpp"
+#include "CardStrip_p.hpp"
 #include "LauncherSpacing_p.hpp"
 #include "../Download/InstanceTaskObserver_p.hpp"
 #include "AppContext/AppContext.hpp"
@@ -10,7 +12,6 @@
 #include "ModLibrary/ResourceInstaller.hpp"
 #include "ResourceItemStyle_p.hpp"
 #include <QAbstractItemView>
-#include <QApplication>
 #include <QCheckBox>
 #include <QComboBox>
 #include <QDesktopServices>
@@ -218,7 +219,7 @@ public:
                  const QModelIndex &index) const override {
     Q_UNUSED(index);
     const QFontMetrics titleFm(option.font);
-    const int height = std::max(72, titleFm.height() * 3 + 26);
+    const int height = std::max(82, titleFm.height() * 3 + 36);
     return {240, height};
   }
 
@@ -230,12 +231,9 @@ public:
 
     QStyleOptionViewItem opt(option);
     initStyleOption(&opt, index);
-    opt.text.clear();
-    opt.icon = QIcon();
-    const QStyle *style =
-        opt.widget ? opt.widget->style() : QApplication::style();
-    style->drawPrimitive(QStyle::PE_PanelItemViewItem, &opt, painter,
-                         opt.widget);
+    ResourceItemStyle::drawPanel(*painter, opt.rect.adjusted(1, 5, -1, -5),
+        opt.palette, opt.state & QStyle::State_Selected,
+        opt.state & QStyle::State_MouseOver, opt.state & QStyle::State_HasFocus);
 
     const auto *theme = ThemeColors::current();
     const bool selected = opt.state.testFlag(QStyle::State_Selected);
@@ -244,9 +242,8 @@ public:
     const bool dark = baseCol.lightness() < textCol.lightness();
     const QColor mutedCol = theme ? (selected ? textCol : theme->secondary)
                                   : mixColor(baseCol, textCol, dark ? 0.66 : 0.60);
-    const QColor dividerCol = theme ? theme->line : mixColor(baseCol, textCol, dark ? 0.11 : 0.08);
 
-    const QRect content = opt.rect.adjusted(14, 10, -14, -10);
+    const QRect content = opt.rect.adjusted(18, 15, -18, -15);
     using ResourceItemStyle::iconSize;
     const QRect iconRect(content.left(),
                          content.top() + (content.height() - iconSize) / 2,
@@ -293,11 +290,6 @@ public:
           Qt::AlignLeft | Qt::AlignVCenter, descLine2);
     }
 
-    if (!(opt.state & (QStyle::State_Selected | QStyle::State_MouseOver))) {
-      painter->setPen(dividerCol);
-      painter->drawLine(textLeft, opt.rect.bottom(), content.right(),
-                        opt.rect.bottom());
-    }
     painter->restore();
   }
 };
@@ -310,7 +302,7 @@ public:
                  const QModelIndex &index) const override {
     Q_UNUSED(index);
     const QFontMetrics fm(option.font);
-    const int height = std::max(80, fm.height() * 3 + 34);
+    const int height = std::max(90, fm.height() * 3 + 44);
     return {320, height};
   }
 
@@ -321,12 +313,9 @@ public:
 
     QStyleOptionViewItem opt(option);
     initStyleOption(&opt, index);
-    opt.text.clear();
-    opt.icon = QIcon();
-    const QStyle *style =
-        opt.widget ? opt.widget->style() : QApplication::style();
-    style->drawPrimitive(QStyle::PE_PanelItemViewItem, &opt, painter,
-                         opt.widget);
+    ResourceItemStyle::drawPanel(*painter, opt.rect.adjusted(1, 5, -1, -5),
+        opt.palette, opt.state & QStyle::State_Selected,
+        opt.state & QStyle::State_MouseOver, opt.state & QStyle::State_HasFocus);
 
     const auto *theme = ThemeColors::current();
     const bool selected = opt.state.testFlag(QStyle::State_Selected);
@@ -336,9 +325,8 @@ public:
     const QColor mutedCol = theme ? (selected ? textCol : theme->secondary)
                                   : mixColor(baseCol, textCol, dark ? 0.68 : 0.62);
     const QColor subtleCol = theme ? mutedCol : mixColor(baseCol, textCol, dark ? 0.52 : 0.48);
-    const QColor dividerCol = theme ? theme->line : mixColor(baseCol, textCol, dark ? 0.11 : 0.08);
 
-    const QRect content = opt.rect.adjusted(16, 10, -16, -10);
+    const QRect content = opt.rect.adjusted(18, 15, -18, -15);
 
     QFont titleFont = opt.font;
     titleFont.setWeight(QFont::DemiBold);
@@ -457,11 +445,6 @@ public:
         QRect(content.left(), row3Top, content.width(), smallFm.height()),
         Qt::AlignLeft | Qt::AlignVCenter, fileLine);
 
-    if (!(opt.state & (QStyle::State_Selected | QStyle::State_MouseOver))) {
-      painter->setPen(dividerCol);
-      painter->drawLine(content.left(), opt.rect.bottom(), content.right(),
-                        opt.rect.bottom());
-    }
     painter->restore();
   }
 };
@@ -493,8 +476,8 @@ ResourceDownloadPage::ResourceDownloadPage(
       confirmModDependencies(new QCheckBox(tr("安装前确认模组依赖"))) {
   auto *layout = new QVBoxLayout(this);
   layout->setContentsMargins(LauncherSpacing::page);
+  setProperty("standaloneCards", true);
   layout->addWidget(controls, 1);
-  layout->addWidget(status);
   status->setObjectName("resourceStatus");
   status->setTextFormat(Qt::PlainText);
   status->setWordWrap(true);
@@ -511,6 +494,7 @@ ResourceDownloadPage::ResourceDownloadPage(
   projectsCount->setObjectName("resourceProjectsCount");
   versionsCount->setObjectName("resourceVersionsCount");
   projectCard->setObjectName("resourceProjectCard");
+  new zml::render::CardGlass(projectCard, 10);
   projectTitle->setObjectName("resourceProjectTitle");
   projectSummary->setObjectName("resourceProjectSummary");
 
@@ -525,6 +509,11 @@ ResourceDownloadPage::ResourceDownloadPage(
     keyword->selectAll();
   });
 
+  for (auto *list : {projects, versions}) {
+    list->setFrameShape(QFrame::NoFrame);
+    list->viewport()->setAutoFillBackground(false);
+    list->setMouseTracking(true);
+  }
   projects->setAccessibleName(tr("搜索结果"));
   projects->setItemDelegate(new ProjectItemDelegate(projects));
   projects->setVerticalScrollMode(QAbstractItemView::ScrollPerPixel);
@@ -546,6 +535,12 @@ ResourceDownloadPage::ResourceDownloadPage(
   body->setContentsMargins(0, 0, 0, 0);
   body->setSpacing(10);
 
+  auto *searchPanel = new QFrame(controls);
+  searchPanel->setObjectName("resourceSearchPanel");
+  new zml::render::CardGlass(searchPanel);
+  body->addWidget(searchPanel);
+  auto *searchLayout = new QVBoxLayout(searchPanel);
+  searchLayout->setContentsMargins(LauncherSpacing::strip);
   auto *targetRow = new QHBoxLayout(instanceRow);
   targetRow->setContentsMargins(0, 0, 0, 0);
   auto *instanceLabel = new QLabel(tr("目标实例"), controls);
@@ -563,7 +558,7 @@ ResourceDownloadPage::ResourceDownloadPage(
   targetRow->addWidget(worldLabel);
   targetRow->addWidget(worldPicker, 1);
   targetRow->addWidget(refreshInstancesButton);
-  body->addWidget(instanceRow);
+  searchLayout->addWidget(instanceRow);
 
   auto *packRow = new QHBoxLayout(packFilters);
   packRow->setContentsMargins(0, 0, 0, 0);
@@ -581,11 +576,11 @@ ResourceDownloadPage::ResourceDownloadPage(
   packRow->addWidget(versionLabel);
   packRow->addWidget(packMinecraft, 1);
   packRow->addWidget(packLoader);
-  body->addWidget(packFilters);
+  searchLayout->addWidget(packFilters);
 
   instanceSummary->setTextFormat(Qt::PlainText);
   instanceSummary->setWordWrap(true);
-  body->addWidget(instanceSummary);
+  searchLayout->addWidget(instanceSummary);
 
   auto *filters = new QHBoxLayout;
   auto *sourceLabel = new QLabel(tr("来源"), controls);
@@ -614,7 +609,7 @@ ResourceDownloadPage::ResourceDownloadPage(
   filters->addWidget(keyword, 1);
   filters->addWidget(searchButton);
   filters->addWidget(settings);
-  body->addLayout(filters);
+  searchLayout->addLayout(filters);
 
   auto *splitter = new QSplitter(Qt::Horizontal, controls);
   splitter->setChildrenCollapsible(false);
@@ -623,14 +618,14 @@ ResourceDownloadPage::ResourceDownloadPage(
   auto *leftPane = new QWidget(splitter);
   auto *left = new QVBoxLayout(leftPane);
   left->setContentsMargins(0, 0, 4, 0);
-  left->setSpacing(6);
+  left->setSpacing(LauncherSpacing::gap);
   auto *leftHeader = new QHBoxLayout;
   auto *leftHeading = new QLabel(tr("搜索结果"), leftPane);
   leftHeading->setObjectName("resourceSectionHeading");
   leftHeader->addWidget(leftHeading);
   leftHeader->addStretch();
   leftHeader->addWidget(projectsCount);
-  left->addLayout(leftHeader);
+  left->addWidget(cardStrip(leftHeader));
   left->addWidget(projects, 1);
   left->addWidget(moreProjects);
 
@@ -638,7 +633,7 @@ ResourceDownloadPage::ResourceDownloadPage(
   auto *rightPane = new QWidget(splitter);
   auto *right = new QVBoxLayout(rightPane);
   right->setContentsMargins(4, 0, 0, 0);
-  right->setSpacing(8);
+  right->setSpacing(LauncherSpacing::gap);
 
   auto *cardLayout = new QHBoxLayout(projectCard);
   cardLayout->setContentsMargins(LauncherSpacing::card);
@@ -678,7 +673,7 @@ ResourceDownloadPage::ResourceDownloadPage(
   rightHeader->addWidget(versionsCount);
   rightHeader->addStretch();
   rightHeader->addWidget(channelFilter);
-  right->addLayout(rightHeader);
+  right->addWidget(cardStrip(rightHeader));
 
   right->addWidget(versions, 1);
 
@@ -700,11 +695,15 @@ ResourceDownloadPage::ResourceDownloadPage(
   splitter->setStretchFactor(1, 7);
   body->addWidget(splitter, 1);
 
-  auto *actions = new QHBoxLayout;
+  auto *actionPanel = new QFrame(this);
+  actionPanel->setObjectName("resourceActions");
+  new zml::render::CardGlass(actionPanel);
+  auto *actions = new QHBoxLayout(actionPanel);
+  actions->setContentsMargins(LauncherSpacing::strip);
   actions->addWidget(confirmModDependencies);
-  actions->addStretch();
+  actions->addWidget(status, 1);
   actions->addWidget(installButton);
-  body->addLayout(actions);
+  layout->addWidget(actionPanel);
 
   confirmModDependencies->setObjectName("confirmModDependencies");
   confirmModDependencies->setToolTip(
@@ -742,7 +741,7 @@ ResourceDownloadPage::ResourceDownloadPage(
           &ResourceDownloadPage::resetQuery);
   connect(worldPicker, &QComboBox::currentIndexChanged, this, [this] {
     updateInstanceInfo();
-    installButton->setEnabled(canInstall());
+    installButton->setEnabled(!working && canInstall());
   });
   connect(filePicker, &QComboBox::currentIndexChanged, this, [this](int row) {
     if (row >= 0)
@@ -839,23 +838,20 @@ void ResourceDownloadPage::changeEvent(QEvent *event) {
     if (!item->data(ProjectFallbackRole).toBool())
       continue;
     const auto &project = projectResults.at(row);
-    const auto pixmap = fallbackIcon(project.name, project.kind);
+    const auto pixmap = fallbackIcon(project.kind);
     item->setData(ProjectPixmapRole, pixmap);
     if (row == projects->currentRow())
       projectIcon->setPixmap(pixmap);
   }
 }
 
-QPixmap ResourceDownloadPage::fallbackIcon(const QString &name,
-                                           ResourceKind resourceKind) const {
+QPixmap ResourceDownloadPage::fallbackIcon(ResourceKind resourceKind) const {
   QImage img(kIconRenderSize, kIconRenderSize,
              QImage::Format_ARGB32_Premultiplied);
   img.fill(Qt::transparent);
 
   QPainter painter(&img);
-  ResourceItemStyle::drawInitial(painter, img.rect(), name,
-                                 InstanceResources::label(resourceKind),
-                                 palette(), font());
+  ResourceItemStyle::drawFallback(painter, img.rect(), resourceKind, palette());
   painter.end();
   return QPixmap::fromImage(img);
 }
@@ -937,7 +933,7 @@ void ResourceDownloadPage::updateProjectHeader() {
   if (!iconKey.isEmpty() && iconCache.contains(iconKey))
     projectIcon->setPixmap(iconCache.value(iconKey));
   else
-    projectIcon->setPixmap(fallbackIcon(project.name, project.kind));
+    projectIcon->setPixmap(fallbackIcon(project.kind));
 
   projectCard->show();
   projectTitle->setText(project.name);
@@ -1288,13 +1284,20 @@ void ResourceDownloadPage::checkArchive(const ModRef &ref, const ModFile &file,
       });
 }
 
+void ResourceDownloadPage::followInstance(const QString &directory) {
+  preferredDirectory = directory;
+  if (!directory.isEmpty()) reloadInstances();
+}
+
 void ResourceDownloadPage::reloadInstances() {
   if (working) {
     pendingReload = true;
     return;
   }
   const auto *prev = selectedInstance();
-  const QString previousDir = prev ? prev->gameDir.absolutePath() : QString{};
+  const QString previousDir = !preferredDirectory.isEmpty() ? preferredDirectory
+      : prev ? prev->gameDir.absolutePath() : QString{};
+  preferredDirectory.clear();
   const ModFilter previousFilter = prev ? prev->filter : ModFilter{};
 
   const QSignalBlocker blocker(instancePicker);
@@ -1399,7 +1402,7 @@ void ResourceDownloadPage::updateInstanceInfo() {
   if (kind() == ResourceKind::DataPack && worldPicker->currentIndex() < 0) {
     instanceSummary->setText(worldPicker->count()
         ? tr("请选择要安装数据包的存档。")
-        : tr("此实例还没有存档。请先在游戏中创建世界，或在「首页 → 地图」中导入存档。"));
+        : tr("此实例还没有存档。请先在游戏中创建世界，或在「资源管理 → 地图」中导入存档。"));
     return;
   }
   QString path;
@@ -1416,7 +1419,7 @@ void ResourceDownloadPage::updateInstanceInfo() {
   }
   instancePicker->setToolTip(Qt::convertFromPlainText(QDir::toNativeSeparators(path)));
   if (kind() == ResourceKind::Mod && target->filter.loader.isEmpty())
-    instanceSummary->setText(tr("此实例未配置支持的模组加载器。请选择其他实例，或在「首页 → 基本设置」中配置加载器。"));
+    instanceSummary->setText(tr("此实例未配置支持的模组加载器。请选择其他实例，或在「实例管理 → 基本设置」中配置加载器。"));
   else if (kind() == ResourceKind::ShaderPack)
     instanceSummary->setText(tr("使用光影包需要兼容的光影加载器。"));
   else
@@ -1427,6 +1430,8 @@ void ResourceDownloadPage::setBusy(bool busy) {
   const bool changed = working != busy;
   working = busy;
   controls->setEnabled(!busy);
+  confirmModDependencies->setEnabled(!busy);
+  installButton->setEnabled(!busy && canInstall());
   if (changed)
     emit busyChanged();
   if (!busy && pendingSourceChange) {
@@ -1444,7 +1449,6 @@ void ResourceDownloadPage::setBusy(bool busy) {
   moreProjects->setVisible(!projectCursor.isEmpty());
   moreVersions->setEnabled(!releaseCursor.isEmpty());
   moreVersions->setVisible(!releaseCursor.isEmpty());
-  installButton->setEnabled(canInstall());
 }
 
 void ResourceDownloadPage::search(bool nextPage) {
@@ -1495,7 +1499,7 @@ void ResourceDownloadPage::search(bool nextPage) {
             } else {
               item->setData(ProjectFallbackRole, true);
               item->setData(ProjectPixmapRole,
-                            fallbackIcon(project.name, project.kind));
+                            fallbackIcon(project.kind));
               if (project.iconUrl.isValid())
                 requestProjectIcon(project.iconUrl);
             }
@@ -1579,7 +1583,7 @@ void ResourceDownloadPage::showVersion(int releaseIndex) {
     if (filePicker->findText(previousFile) >= 0)
       filePicker->setCurrentText(previousFile);
   }
-  installButton->setEnabled(canInstall());
+  installButton->setEnabled(!working && canInstall());
 
   QStringList lines;
   const int project = projects->currentRow();
@@ -1697,7 +1701,7 @@ void ResourceDownloadPage::installSelected() {
     return;
   }
   if (target->filter.loader.isEmpty()) {
-    status->setText(tr("所选实例没有支持的模组加载器。请选择其他实例，或在「首页 → 基本设置」配置加载器。"));
+    status->setText(tr("所选实例没有支持的模组加载器。请选择其他实例，或在「实例管理 → 基本设置」配置加载器。"));
     return;
   }
   const auto &release = releaseResults.at(version);

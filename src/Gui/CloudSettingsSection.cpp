@@ -285,7 +285,6 @@ CloudSettingsSection::Private::Private(CloudSettingsSection &page,
   info->addWidget(title);
   summary = new SummaryLabel(details);
   summary->setObjectName("storageSummary");
-  info->addWidget(summary);
   auto *actions = new QHBoxLayout;
   edit = button(details, tr("编辑账号"), "editStorage");
   remove = button(details, tr("断开账号…"), "removeStorage");
@@ -295,6 +294,7 @@ CloudSettingsSection::Private::Private(CloudSettingsSection &page,
   actions->addStretch();
   actions->addWidget(check);
   info->addLayout(actions);
+  info->addWidget(summary);
   report = label(details);
   report->setObjectName("storageReport");
   info->addWidget(report);

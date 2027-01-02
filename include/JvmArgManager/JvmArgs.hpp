@@ -1,5 +1,6 @@
 #pragma once
 
+#include "JvmArgManager/JvmDenyList.hpp"
 #include <QList>
 #include <QSet>
 #include <QString>
@@ -35,11 +36,16 @@ struct JvmArg {
 };
 class JvmArgs {
 private:
+  JvmDenyList denied;
   QSet<JvmFlag> jvmFlags;
   QList<JvmArg> alternativeArgs; // 已通过筛选的参数，不再参与竞争。
   QList<JvmArg> pendingArgs;
   void resolvePending();
 public:
+  // 只屏蔽低优先级来源。gc 代表所有显式选择的收集器。
+  void blockInherited(const QString &identity) { denied.denyArgument(identity); }
+  void applyDenyList(const JvmDenyList &list) { denied.unite(list); }
+  [[nodiscard]] const JvmDenyList &denyList() const { return denied; }
   // A 为旧集合：复用 A 的 flags 和参数，再筛选 B；不修改 A、B。
   [[nodiscard]] JvmArgs mergedOver(const JvmArgs &additional) const;
   [[nodiscard]] QStringList toArgs(); // 求值待处理项后展开；重复调用结果不变。

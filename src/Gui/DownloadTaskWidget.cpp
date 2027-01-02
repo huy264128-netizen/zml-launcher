@@ -1,3 +1,4 @@
+#include "CardGlass_p.hpp"
 #include "Gui/DownloadTaskWidget.hpp"
 #include "LauncherSpacing_p.hpp"
 
@@ -77,13 +78,14 @@ QString DownloadTaskWidget::sizeText(qint64 bytes) {
 DownloadTaskWidget::DownloadTaskWidget(DownloadTaskPtr task, QWidget *parent)
     : QFrame(parent), task_(std::move(task)) {
   setObjectName(QStringLiteral("downloadTaskCard"));
+  new zml::render::CardGlass(this, 10);
   setFrameShape(QFrame::StyledPanel);
   setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Maximum);
   // 卡片外观由主窗口样式表统一提供（LauncherStyle_p.hpp）。
 
   auto *layout = new QVBoxLayout(this);
   layout->setContentsMargins(LauncherSpacing::card);
-  layout->setSpacing(6);
+  layout->setSpacing(LauncherSpacing::gap);
   auto *heading = new QHBoxLayout;
   title_ = new FileLabel(this);
   title_->setObjectName(QStringLiteral("downloadTaskTitle"));

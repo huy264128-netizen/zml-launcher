@@ -130,7 +130,8 @@ QList<InstanceTarget> instanceTargets(const AppContext &context,
                      {"managed", version && version->IsManaged},
                      {"versionError", instance.versionError.has_value()},
                      {"customJvmArgumentGroups", instance.jvmArguments.size()}};
-      target.java = [required, selected = instance.selectedJvm,
+      target.java = [required, requirement = version ? version->javaRequirement() : JavaRequirement{},
+                     selected = instance.selectedJvm,
                      preferred = context.settings.preferredJava,
                      runtimes = context.jvmList, arch = context.cpuArch,
                      mode = detail::publicLabel(root.launchMode),
@@ -147,14 +148,14 @@ QList<InstanceTarget> instanceTargets(const AppContext &context,
           report["status"] = QCoreApplication::translate("Agent", "暂时无法确定所需的 Java 版本，请先检查实例关联的游戏版本");
           return report;
         }
-        report["requiredMajor"] = required;
+        requirement.describe(report);
         const auto path = selected.isEmpty() ? preferred : selected;
         std::optional<jvmInfo> match;
         if (!path.isEmpty())
           match =
-              JvmScanner::selectBest({{QDir(path), {}, {}}}, required, arch);
+              JvmScanner::selectBest({{QDir(path), {}, {}}}, requirement, arch);
         if (!match && selected.isEmpty())
-          match = JvmScanner::selectBest(runtimes, required, arch);
+          match = JvmScanner::selectBest(runtimes, requirement, arch);
         report["compatibleRuntimeFound"] = bool(match);
         if (match) {
           report["matchedMajor"] =
@@ -205,7 +206,7 @@ QList<InstanceTarget> instanceTargets(const AppContext &context,
           result["nextStep"] =
               check->unavailable
                   ? QCoreApplication::translate("Agent", "存在没有下载来源的文件，请核对加载器或本地备份。")
-                  : QCoreApplication::translate("Agent", "在首页选中该实例，打开「启动与运行 → 启动诊断」检查并修复缺失的文件。");
+                  : QCoreApplication::translate("Agent", "在首页选中该实例，打开「运行管理 → 启动诊断」检查并修复缺失的文件。");
         if (check->localClientMismatch)
           result["nextStep"] = QCoreApplication::translate(
               "Agent", "本地客户端 JAR 与清单不符。修复会保留该文件，请自行核对定制版本来源和备份。");

@@ -25,6 +25,19 @@ inline bool contains(const QImage &image, const QColor &color) {
   return false;
 }
 
+inline bool hasPopupFill(const QImage &image, const QColor &color) {
+  int matches = 0;
+  for (int y = 0; y < image.height(); ++y)
+    for (int x = 0; x < image.width(); ++x) {
+      const auto pixel = image.pixelColor(x, y);
+      if (pixel.alpha() == 210 && (!color.isValid() ||
+          (qAbs(pixel.red() - color.red()) <= 1 && qAbs(pixel.green() - color.green()) <= 1 &&
+           qAbs(pixel.blue() - color.blue()) <= 1)))
+        ++matches;
+    }
+  return matches > image.width() * image.height() / 5;
+}
+
 // Open the actual instance context menu and dismiss it without triggering an action.
 inline void menu(QTreeWidget *tree, const ThemeColors *colors, const QString &path) {
   QImage rendered;
@@ -51,8 +64,8 @@ inline void menu(QTreeWidget *tree, const ThemeColors *colors, const QString &pa
   ZML_VISUAL(!rendered.isNull());
   if (!path.isEmpty())
     ZML_VISUAL(rendered.save(path));
+  ZML_VISUAL(hasPopupFill(rendered, colors ? colors->menu : QColor{}));
   if (colors) {
-    ZML_VISUAL(contains(rendered, colors->menu));
     ZML_VISUAL(contains(rendered, colors->menuSelection));
     ZML_VISUAL(contains(rendered, colors->menuSelectionText));
   }
@@ -66,6 +79,11 @@ inline void resources(QWidget *window, const ThemeColors *colors, const QString 
   auto *releases = window->findChild<QListWidget *>("resourceVersions");
   auto *kind = window->findChild<QComboBox *>("resourceKindPicker");
   QVERIFY(projects && releases && kind && projects->isVisible() && releases->isVisible());
+  kind->showPopup();
+  QTRY_VERIFY(kind->view()->isVisible());
+  const auto popup = kind->view()->window()->grab().toImage();
+  kind->hidePopup();
+  ZML_VISUAL(hasPopupFill(popup, colors ? colors->surface : QColor{}));
   kind->setCurrentIndex(kind->findData(int(ResourceKind::ResourcePack)));
   const QSignalBlocker blockProjects(projects), blockReleases(releases);
   QCOMPARE(projects->count(), 0);
@@ -79,8 +97,8 @@ inline void resources(QWidget *window, const ThemeColors *colors, const QString 
     QPixmap icon(88, 88);
     icon.fill(Qt::transparent);
     QPainter painter(&icon);
-    ResourceItemStyle::drawInitial(painter, icon.rect(), title, {},
-                                   projects->palette(), projects->font());
+    ResourceItemStyle::drawFallback(painter, icon.rect(), ResourceKind::ResourcePack,
+                                    projects->palette());
     painter.end();
     project->setData(Pixmap, icon);
   }

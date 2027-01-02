@@ -1,6 +1,6 @@
-/* Material 风格。主操作和危险操作沿用启动器的实色，次要操作使用浅色底。 */
+/* Material 风格。主操作和危险操作沿用启动器的强调色，次要操作使用浅色底。 */
 QPushButton, QFrame#composer QPushButton {
-    background: @button@;
+    background: @buttonFill@;
     border-color: transparent;
     min-height: 18px;
     border-radius: 18px;
@@ -10,11 +10,11 @@ QPushButton#launchGame { min-height: 20px; border-radius: 23px; }
 QFrame#approvalCard QPushButton, QFrame#questionCard QPushButton { border-radius: 18px; }
 
 QPushButton:enabled:hover, QFrame#composer QPushButton:enabled:hover {
-    background: @buttonHover@;
+    background: @buttonHoverFill@;
     border-color: transparent;
 }
 QPushButton:enabled:pressed, QFrame#composer QPushButton:enabled:pressed {
-    background: @buttonPressed@;
+    background: @buttonPressedFill@;
 }
 QPushButton:enabled:focus, QFrame#composer QPushButton:enabled:focus {
     border-color: @buttonFocus@;
@@ -24,9 +24,9 @@ QPushButton:enabled:focus, QFrame#composer QPushButton:enabled:focus {
 QToolButton { border-radius: 15px; }
 QWidget#launcherBar > QToolButton, QPushButton:flat { border-radius: 18px; }
 QToolButton:enabled:checked, QPushButton:enabled:checked {
-    background: @buttonChecked@;
+    background: @buttonCheckedFill@;
 }
 QPushButton:disabled, QFrame#composer QPushButton:disabled {
-    background: @buttonDisabled@;
+    background: @buttonDisabledFill@;
     border-color: transparent;
 }

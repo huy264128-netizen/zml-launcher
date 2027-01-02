@@ -1,4 +1,5 @@
 #pragma once
+#include "VisualEffect.hpp"
 
 #include "Account/Profile.hpp"
 #include "GameInstance/dotMinecraft.hpp"
@@ -37,6 +38,16 @@ struct LauncherSettings {
   bool autoInstallJava = false;
   bool autoUpdateJava = false;
   bool initialized = false;
+  bool frostedGlass = true; // 兼容旧版开关。
+  QString wallpaper; // 空值跟随主题，固定背景使用内置键、#RRGGBB 或本地图片绝对路径。
+  int wallpaperTransparency = 0;
+  QString visualEffect;
+  [[nodiscard]] VisualEffect effect() const {
+    if (visualEffect == "liquid") return VisualEffect::Liquid;
+    if (visualEffect == "off") return VisualEffect::Off;
+    if (visualEffect == "frosted") return VisualEffect::Frosted;
+    return frostedGlass ? VisualEffect::Frosted : VisualEffect::Off;
+  }
   void bind(KVConfigManager &manager);
 };
 // 保存启动器运行环境、账号列表及其配置管理器。
@@ -75,11 +86,13 @@ public:
   [[nodiscard]] std::expected<void, QString> saveDefaultAccount(const QString &baseline,
       const QString &desired);
   [[nodiscard]] std::expected<void, QString> saveCheckLauncherUpdates(bool baseline, bool enabled);
+  [[nodiscard]] std::expected<void, QString> saveWallpaper(const QString &choice, int transparency);
+  [[nodiscard]] std::expected<void, QString> saveVisualEffect(VisualEffect effect);
   [[nodiscard]] std::expected<void, QString> saveLauncherTheme(const QString &baseline,
       const QString &desired);
   [[nodiscard]] QString initialGameDirectory() const;
   // 按所需最低 Java 主版本与当前架构，从 jvmList 中择优匹配兼容运行时。
-  [[nodiscard]] std::optional<jvmInfo> findCompatibleJvm(int requiredMajor) const;
+  [[nodiscard]] std::optional<jvmInfo> findCompatibleJvm(const JavaRequirement &requirement) const;
   // 仅保存离线账号；不会触发在线账号或 Keychain 写入。
   [[nodiscard]] std::expected<void, QString> saveOfflineProfiles();
   // 异步保存微软在线账号元数据与 Keychain 中的 refreshToken。

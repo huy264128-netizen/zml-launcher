@@ -14,6 +14,7 @@
 class LauncherIcon final : public QIconEngine {
 public:
   enum Shape {
+    Home, Activity, Explore, Play,
     General,
     Java,
     Accounts,
@@ -25,6 +26,8 @@ public:
     Updates,
     Section,
     Instance,
+    Vanilla, Forge, NeoForge, Fabric, Quilt,
+    OptiFine, LiteLoader, Rift, CleanroomLoader,
     Folder,
     Refresh,
     SortUp,
@@ -44,14 +47,16 @@ public:
     Discard
   };
 
+  // 没有所属控件的图标（例如树节点）跟随主窗的固定配色。
+  inline static QPointer<QWidget> paletteSource;
   static QIcon make(Shape shape, const QWidget *source = nullptr) {
     return QIcon(new LauncherIcon(shape, source));
   }
 
   // 预览也可以是默认主题。复制所需值，避免引用随选择变化的候选对象。
-  static QIcon preview(Shape shape, const ThemeColors *theme) {
+  static QIcon preview(Shape shape, const ThemeColors *theme, const QWidget *sample = nullptr) {
     auto *engine = new LauncherIcon(shape, nullptr);
-    engine->sample = colors(theme, nullptr);
+    engine->sample = colors(theme, sample);
     return QIcon(engine);
   }
 
@@ -110,7 +115,8 @@ private:
               theme->dangerText,
               theme->iconStyle == ThemeColors::IconStyle::Angular};
 
-    const auto palette = source ? source->palette() : QApplication::palette();
+    const auto palette = source ? source->palette()
+                               : paletteSource ? paletteSource->palette() : QApplication::palette();
     const auto role = source ? QPalette::ButtonText : QPalette::WindowText;
     const auto ink = palette.color(QPalette::Active, role);
     const auto disabled = palette.color(QPalette::Disabled, role);
@@ -150,6 +156,20 @@ private:
     };
     QPainterPath path;
     switch (shape) {
+    case Home:
+      p.drawPolygon(QPolygonF{{2,9},{10,2},{18,9},{17,9},{17,18},{12,18},{12,12},{8,12},{8,18},{3,18},{3,9}});
+      break;
+    case Activity:
+      p.drawPolyline(QPolygonF{{1,10},{5,10},{8,3},{12,17},{15,10},{19,10}});
+      break;
+    case Explore:
+      p.drawEllipse(QPointF(10,10), 8, 8);
+      p.drawPolygon(QPolygonF{{14,6},{11,11},{6,14},{9,9}});
+      break;
+    case Play:
+      p.setBrush(p.pen().color());
+      p.drawPolygon(QPolygonF{{5,3},{17,10},{5,17}});
+      break;
     case General:
       p.drawLine(2, 6, 4, 6);
       p.drawLine(10, 6, 18, 6);
@@ -301,6 +321,75 @@ private:
       p.drawLine(10, 10, 10, 18);
       p.setBrush(tint);
       p.drawPolygon(QPolygonF{{3, 6}, {10, 10}, {17, 6}, {10, 2}});
+      break;
+    case Vanilla:
+      p.setBrush(QColor("#b87b50"));
+      panel({2, 2, 16, 16}, 2);
+      p.setBrush(QColor("#86cf55"));
+      p.drawPolygon(QPolygonF{{2,2},{18,2},{18,8},{14,8},{14,11},{10,11},
+                              {10,7},{6,7},{6,9},{2,9}});
+      p.drawLine(6, 14, 8, 14);
+      break;
+    case Forge:
+      p.setBrush(QColor("#91a6be"));
+      p.drawPolygon(QPolygonF{{1,5},{8,5},{8,3},{19,3},{19,9},{15,9},
+                              {13,12},{17,15},{17,17},{5,17},{5,15},
+                              {9,12},{7,10},{4,10}});
+      p.drawLine(8, 6, 18, 6);
+      break;
+    case NeoForge:
+      p.setBrush(QColor("#ff913e"));
+      p.drawPolygon(QPolygonF{{2,2},{8,6},{12,6},{18,2},{18,12},
+                              {10,18},{2,12}});
+      p.drawLine(5, 10, 7, 11);
+      p.drawLine(15, 10, 13, 11);
+      p.drawLine(9, 15, 11, 15);
+      break;
+    case Fabric:
+      p.translate(10, 10);
+      p.rotate(32);
+      p.setBrush(QColor("#edcf92"));
+      p.drawRect(QRectF(-5, -6, 10, 12));
+      for (int y : {-8, 6}) panel({-7., qreal(y), 14., 2.}, 1);
+      for (int y : {-2, 2}) p.drawLine(-5, y + 1, 5, y - 1);
+      break;
+    case Quilt:
+      p.setBrush(QColor("#ab83e8"));
+      panel({2, 2, 16, 16}, 2);
+      p.setBrush(QColor("#ffabd1"));
+      p.drawPolygon(QPolygonF{{2,10},{10,2},{18,10},{10,18}});
+      p.drawLine(10, 2, 10, 18);
+      p.drawLine(2, 10, 18, 10);
+      break;
+    case OptiFine:
+      p.setBrush(QColor("#f25151"));
+      panel({1.5, 4, 7, 12}, 3);
+      p.setBrush(Qt::NoBrush);
+      p.drawLine(5, 8, 5, 12);
+      p.drawPolyline(QPolygonF{{12,16},{12,4},{18,4}});
+      p.drawLine(12, 10, 17, 10);
+      break;
+    case LiteLoader:
+      p.setBrush(QColor("#f45241"));
+      p.drawRect(QRectF(6, 2, 6, 4));
+      p.drawRect(QRectF(9, 13, 4, 5));
+      p.setBrush(QColor("#fff4d6"));
+      panel({2, 5, 13, 10}, 2);
+      p.drawPoint(QPointF(10, 8));
+      p.setBrush(QColor("#ffbc33"));
+      p.drawRect(QRectF(10, 10, 8, 4));
+      break;
+    case Rift:
+      p.setBrush(QColor("#9e71fa"));
+      p.drawPolygon(QPolygonF{{12,1},{3,11},{9,11},{6,19},{17,8},{11,8}});
+      break;
+    case CleanroomLoader:
+      p.setBrush(QColor("#50d4ca"));
+      p.drawPolygon(QPolygonF{{7,2},{13,2},{13,8},{18,16},{17,18},
+                              {3,18},{2,16},{7,8}});
+      p.drawLine(6, 2, 14, 2);
+      p.drawLine(6, 11, 14, 11);
+      p.drawPoint(QPointF(9, 14.5));
       break;
     case Folder:
       p.setBrush(tint);

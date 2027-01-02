@@ -111,14 +111,15 @@ void SkinService::send(Operation operation, const LaunchAccount &account, const 
             return emit changed(operation == Operation::Reset);
         if (profile.value("id").toString().compare(uuid.toString(QUuid::Id128), Qt::CaseInsensitive) != 0)
             return emit failed(tr("未能确认返回的玩家资料，请重新读取当前皮肤。"));
-        if (operation == Operation::Read) loadTexture(profile);
+        if (operation == Operation::Read) loadTexture(profile.value("skins"));
         else emit changed(operation == Operation::Reset);
     });
 }
 
-void SkinService::loadTexture(const QJsonObject &profile) {
-    if (!profile.value("skins").isArray()) return emit failed(tr("玩家资料中没有有效的皮肤列表。"));
-    for (const auto &item : profile.value("skins").toArray()) {
+void SkinService::loadTexture(const QJsonValue &skins) {
+    if (reply) return;
+    if (!skins.isArray()) return emit failed(tr("玩家资料中没有有效的皮肤列表。"));
+    for (const auto &item : skins.toArray()) {
         const auto skin = item.toObject();
         if (skin.value("state").toString() != "ACTIVE") continue;
         // 兼容资料中历史的 http 链接。只按材质 ID 重建官方 HTTPS 地址，不转发令牌。

@@ -38,13 +38,14 @@ QString describe(const QJsonObject &version) {
     if (version.isEmpty()) return QStringLiteral("—");
     QStringList text{version.value("minecraft").toString()};
     for (auto it = version.constBegin(); it != version.constEnd(); ++it)
-        if (it.key() != "minecraft") text.append(it.key() + " " + it.value().toString());
+        if (it.key() == "mmcPatchHash") text.append("MMC " + it.value().toString().left(12));
+        else if (it.key() != "minecraft") text.append(it.key() + " " + it.value().toString());
     return text.join(" · ");
 }
 
 std::optional<VersionSpec> asVersion(const QJsonObject &object) {
     // 仅预填支持的单加载器设置，安装仍走实例管理原有的校验和确认流程。
-    if (!object.contains("minecraft") || object.size() > 2) return {};
+    if (!object.contains("minecraft") || object.size() - object.contains("mmcPatchHash") > 2) return {};
     VersionSpec spec;
     spec.minecraftVersion = object.value("minecraft").toString();
     spec.fabricVersion = object.value("fabric").toString();
@@ -52,6 +53,7 @@ std::optional<VersionSpec> asVersion(const QJsonObject &object) {
     spec.neoforgeVersion = object.value("neoforge").toString();
     spec.optifineVersion = object.value("optifine").toString();
     spec.liteloaderVersion = object.value("liteloader").toString();
+    spec.mmcPatchHash = object.value("mmcPatchHash").toString();
     spec.cleanroomLoaderVersion = object.value("cleanroom").toString();
     spec.riftVersion = object.value("rift").toString();
     spec.quiltVersion = object.value("quilt").toString();

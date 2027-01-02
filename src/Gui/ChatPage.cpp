@@ -431,6 +431,16 @@ void ChatPage::setPreferredInstance(std::function<QString()> preferred) {
   reloadInstances();
 }
 
+void ChatPage::followInstance(const QString &directory) {
+  // 实例栏只联动空白对话。已保存会话、草稿及正在执行的操作保留原目标。
+  if (directory.isEmpty() || !picker->isEnabled() || manualPlainChat ||
+      savedView || readOnlySession || !messages->isEmpty() || !input->toPlainText().isEmpty())
+    return;
+  const int index = picker->findData(directory);
+  if (index > 0 && targets.at(index - 1).current())
+    picker->setCurrentIndex(index);
+}
+
 void ChatPage::reloadInstances() {
   const int oldIndex = picker->currentIndex() - 1;
   const auto old = targets.value(oldIndex);
@@ -1131,13 +1141,18 @@ void ChatPage::showResult(const QJsonObject &outcome) {
       if (action == "repair" && outcome["localClientMismatch"].toBool())
         message = tr("已修复其余依赖。保留了与清单不符的本地客户端 JAR，请自行核对。");
       const int required = outcome["requiredMajor"].toInt();
-      if ((action == "install" || action == "switch") && required > 0)
-        message += tr(" 启动前请检查 Java %1 或更高版本。").arg(required);
+      if ((action == "install" || action == "switch") && required > 0) {
+        QStringList allowed;
+        for (const auto &value : outcome["allowedMajors"].toArray())
+          allowed.append(QString::number(value.toInt()));
+        message += allowed.isEmpty() ? tr(" 启动前请检查 Java %1 或更高版本。").arg(required)
+                                    : tr(" 启动前请检查 Java %1。").arg(allowed.join(" / "));
+      }
       receipt->setText(message);
     } else if (outcome["kind"] == "run") {
       receipt->setText(action == "start"
                            ? tr("已提交启动请求，可在首页查看进度。")
-                           : tr("已请求停止游戏。可在「首页 → 启动与运行」查看退出状态。"));
+                           : tr("已请求停止游戏。可在「运行管理」查看退出状态。"));
     } else if (outcome["kind"] == "worldSnapshot") {
       receipt->setText(tr("已备份单个世界。可在「首页 → 复制、备份与存档」查看快照。"));
     } else if (outcome["kind"] == "resource") {

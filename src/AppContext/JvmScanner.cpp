@@ -166,9 +166,8 @@ QString JvmScanner::readOsArch(const QDir &javaHome) {
 }
 
 std::optional<jvmInfo> JvmScanner::selectBest(const QList<jvmInfo> &candidates,
-                                              int requiredMajor,
+                                              const JavaRequirement &requirement,
                                               const QString &targetArch) {
-    const int minimum = std::max(8, requiredMajor);
     const QString expectedArch = canonicalArch(targetArch);
     std::optional<jvmInfo> best;
     int bestMajor = std::numeric_limits<int>::max();
@@ -180,7 +179,7 @@ std::optional<jvmInfo> JvmScanner::selectBest(const QList<jvmInfo> &candidates,
         if (!runtime) continue;
         const QString &version = runtime->version;
         const int major = parseMajorVersion(version);
-        if (major < minimum)
+        if (major < requirement.first() || !requirement.accepts(major))
             continue;
         const QString arch = readOsArch(runtime->path);
         if (!expectedArch.isEmpty() && !arch.isEmpty() && arch != expectedArch)
@@ -213,13 +212,13 @@ void AppContext::scanJvm() {
     JvmScanner::merge(jvmList, JvmScanner::scan());
 }
 
-std::optional<jvmInfo> AppContext::findCompatibleJvm(int requiredMajor) const {
+std::optional<jvmInfo> AppContext::findCompatibleJvm(const JavaRequirement &requirement) const {
     if (!settings.preferredJava.isEmpty()) {
         const jvmInfo preferred{QDir(settings.preferredJava), {}, {}};
-        if (auto result = JvmScanner::selectBest({preferred}, requiredMajor, cpuArch))
+        if (auto result = JvmScanner::selectBest({preferred}, requirement, cpuArch))
             return result;
     }
-    return JvmScanner::selectBest(jvmList, requiredMajor, cpuArch);
+    return JvmScanner::selectBest(jvmList, requirement, cpuArch);
 }
 
 GraalVMSearch::GraalVMSearch(const AppContext &context, const QString &instanceJava)
@@ -227,12 +226,12 @@ GraalVMSearch::GraalVMSearch(const AppContext &context, const QString &instanceJ
                 qEnvironmentVariable("JAVA_HOME")},
       candidates(context.jvmList), architecture(context.cpuArch), scan(context.settings.scanJavaOnStartup) {}
 
-std::optional<jvmInfo> GraalVMSearch::find(int requiredMajor) const {
+std::optional<jvmInfo> GraalVMSearch::find(const JavaRequirement &requirement) const {
     const auto compatible = [&](QList<jvmInfo> choices) {
         choices.removeIf([](const jvmInfo &entry) {
             return !entry.path.isAbsolute() || JvmScanner::nativeImageBuilder(entry.path).isEmpty();
         });
-        return JvmScanner::selectBest(choices, requiredMajor, architecture);
+        return JvmScanner::selectBest(choices, requirement, architecture);
     };
     for (const auto &path : preferred) {
         if (!QDir::isAbsolutePath(path)) continue;

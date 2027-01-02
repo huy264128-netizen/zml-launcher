@@ -1,3 +1,4 @@
+#include "LauncherSpacing_p.hpp"
 #include "Gui/AccountsSettingsSection.hpp"
 #include "Account/SkinService.hpp"
 #include "AppContext/AppContext.hpp"
@@ -187,7 +188,7 @@ struct AccountsSettingsSection::Form {
 void AccountsSettingsSection::Form::build() {
   auto *column = new QVBoxLayout(page);
   column->setContentsMargins(0, 0, 4, 0);
-  column->setSpacing(9);
+  column->setSpacing(LauncherSpacing::gap);
   auto label = [this](const QString &name, const QString &text = {}) {
     auto *l = new QLabel(text, page);
     l->setObjectName(name);
@@ -315,7 +316,7 @@ void AccountsSettingsSection::Form::reflow(int width) {
   };
   const auto *box = defaults->parentWidget();
   const auto inset = box->contentsMargins() + box->layout()->contentsMargins();
-  panels->setDirection(direction(qMax(550, unit * 28)));
+  panels->setDirection(direction(qMax(640, unit * 28)));
   defaultActions->setDirection(direction(qMax(
       unit * 24, rowWidth(defaultActions) + inset.left() + inset.right())));
   accountActions->setDirection(
@@ -400,6 +401,7 @@ void AccountsSettingsSection::Form::connectActions() {
                 return finishSkin(Error::Operation,
                                   tr("账号或权限已更改，请刷新登录后重新读取皮肤。"));
               current = image;
+              if (services.skinChanged) services.skinChanged(target, image);
               if (image.isNull()) {
                 remote->setText(tr("当前没有自定义皮肤"));
                 model->clear();
@@ -415,6 +417,7 @@ void AccountsSettingsSection::Form::connectActions() {
       if (action != (restored ? Action::Reset : Action::Upload))
         return;
       clearRemote();
+      if (services.skinChanged) services.skinChanged(target, restored ? QImage{} : candidate);
       if (!restored)
         clearCandidate();
       finishSkin(Error::None, restored

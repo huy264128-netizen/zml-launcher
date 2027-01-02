@@ -1,3 +1,4 @@
+#include "../FieldFill.hpp"
 #include "../resources/MockApi.hpp"
 #include "AppContext/AppContext.hpp"
 #include "Download/DownloadManager.hpp"
@@ -797,7 +798,7 @@ void DownloadsSettingsTest::hostLayoutAndClose() {
   QVERIFY(!form.section->findChild<QDialog *>());
   auto *content = page->findChild<QStackedWidget *>("settingsContent");
   auto *area = qobject_cast<QScrollArea *>(content->currentWidget());
-  auto *outer = qobject_cast<QScrollArea *>(host.layout()->itemAt(1)->widget());
+  auto *outer = host.findChild<QScrollArea *>("workspace");
   auto *bar = host.findChild<TopBar *>();
   QVERIFY(area && outer && bar);
   QVERIFY(!form.input->accessibleName().isEmpty());
@@ -835,7 +836,7 @@ void DownloadsSettingsTest::hostLayoutAndClose() {
     dark.setColor(role, QColor("#f1f3f7"));
   QApplication::setPalette(dark);
   QTRY_VERIFY(host.styleSheet() != sheet);
-  QTRY_COMPARE(form.input->palette().base().color(), dark.base().color());
+  QTRY_COMPARE(form.input->palette().base().color(), zml::test::fieldFill(dark));
   verify("downloads-dark");
   QVERIFY(form.input->text() == "preview");
 

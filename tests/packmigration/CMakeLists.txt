@@ -28,6 +28,7 @@ add_library(migration_support STATIC
     ../../src/ModLibrary/InstanceModManager.cpp
     ../../src/GameInstance/InstanceLifecycle.cpp
     ../../src/GameInstance/InstanceLifecycleFiles.cpp
+    ../../src/GameInstance/InstanceLifecyclePrism.cpp
     ../../src/GameInstance/InstanceLifecycleArchive.cpp
     ../../src/GameInstance/InstanceSnapshots.cpp
     ../../src/GameInstance/InstanceSnapshotSettings.cpp

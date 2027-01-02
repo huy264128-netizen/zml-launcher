@@ -13,8 +13,7 @@ void AbstractGameRunner::configureGameProcess(QProcess &process, const QDir &wor
     // 直接应用 prime-run 的环境，避免包装脚本改变监控和终止操作使用的 PID。
     if (instance.usePrimeRun) {
         auto env = QProcessEnvironment::systemEnvironment();
-        for (const auto &[name, value] : zml::primeEnvironment)
-            env.insert(name, value);
+        zml::applyPrimeEnvironment([&](const char *name, const char *value) { env.insert(name, value); });
         process.setProcessEnvironment(env);
     }
 #endif

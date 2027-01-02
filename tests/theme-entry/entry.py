@@ -69,11 +69,27 @@ def run(binary: Path, language: str, scale: str, home: Path):
         if result.get("theme") != expected or result["language"] != language:
             raise AssertionError(f"Unexpected settings after {phase}")
 
+    if sys.argv[4:] == ["--appearance"]:
+        for phase, effect in [("glass-off", "off"), ("glass-liquid", "liquid"), ("glass-on", "frosted")]:
+            check(phase, "")
+            settings = json.loads(launcher.read_text())
+            if settings.get("visualEffect") != effect or settings.get("frostedGlass") != (effect != "off"):
+                raise AssertionError(f"Unexpected visual effect after {phase}")
+        image = home / "custom.png"
+        if settings.get("wallpaper") != str(image) or settings.get("wallpaperTransparency") != 40:
+            raise AssertionError("Custom wallpaper settings were not saved")
+        check("wallpaper-loaded", "")
+        image.unlink()
+        check("wallpaper-missing", "")
+        if json.loads(launcher.read_text()).get("wallpaper") != str(image):
+            raise AssertionError("Missing image fallback overwrote the saved choice")
+        return
+
     for palette in ["light", "dark"]:
         check("sequence", "", ZML_THEME_PALETTE=palette)
         previous = ""
-        for theme_id in [*ids, ""]:
-            expected = f"builtin:{theme_id}" if theme_id else ""
+        for expected in ["default:dark", "default:light", "",
+                         *(f"builtin:{theme_id}" for theme_id in ids), ""]:
             check("builtin", expected, ZML_THEME_PREVIOUS=previous,
                   ZML_THEME_NEXT=expected, ZML_THEME_PALETTE=palette)
             if (config / "themes").exists():

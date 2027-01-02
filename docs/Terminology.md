@@ -19,7 +19,7 @@
 | [独立实例](InstanceManagement.md) | Independent Instance | 默认创建在 `instances/<名称>`。可在「基本设置」更换 Minecraft 版本和加载器。 |
 | [版本绑定实例](InstanceManagement.md) | Version-bound Instance | 运行目录为 `versions/<名称>`。创建后，ZML 保留该版本的 JSON 和 JAR，界面中不能更换 Minecraft 版本或加载器。 |
 | [托管版本](Version.md) | Managed Version | 由启动器自行管理、按需安装和复用的游戏版本。它为实例提供依赖，不在实例树中单独列出。托管身份由元数据决定，目录名前缀 `[Managed]` 只用于自动命名。 |
-| [分组](InstanceNodes.md) | Group | 首页「所有实例」下的分类。右键新建或重命名分组，拖动实例可调整归属，游戏文件仍留在原处。 |
+| [分组](InstanceNodes.md) | Group | 实例树中的分类。右键新建或重命名分组，拖动实例可调整归属，游戏文件仍留在原处。 |
 | [共享资源库](Resources.md) | Object Store | 位于游戏目录的 `.modlib`，保存可供多个实例复用的模组和资源文件。各实例分别管理启用状态。 |
 
 ## 选择恢复范围

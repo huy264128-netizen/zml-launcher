@@ -60,7 +60,11 @@ bool ensureDesktopEntry() {
 }
 #endif
 
+#include "GameRunner/GameProcess.hpp"
 int main(int argc, char *argv[]) {
+#ifdef ZML_SANDBOX
+    if (const int result = sandboxHelper()) return result > 0 ? 0 : 1;
+#endif
   if (NativeImageGameRunner::isHost(argc, argv))
     return NativeImageGameRunner::runHost(argc, argv);
   if (JniProcessGameRunner::isHost(argc, argv))

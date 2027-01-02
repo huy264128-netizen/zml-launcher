@@ -20,6 +20,9 @@ add_test(NAME theme_palette_contract COMMAND Python3::Interpreter
 set_tests_properties(theme_palette_contract PROPERTIES TIMEOUT 10 LABELS themes)
 foreach(language zh_CN en)
     foreach(scale 1 1.25 2)
+        add_test(NAME appearance_${language}_${scale} COMMAND Python3::Interpreter
+            "${CMAKE_CURRENT_SOURCE_DIR}/entry.py" "$<TARGET_FILE:zml>" "${language}" "${scale}" --appearance)
+        set_tests_properties(appearance_${language}_${scale} PROPERTIES TIMEOUT 60 LABELS themes)
         add_test(NAME theme_entry_${language}_${scale} COMMAND Python3::Interpreter
             "${CMAKE_CURRENT_SOURCE_DIR}/entry.py" "$<TARGET_FILE:zml>" "${language}" "${scale}")
         set_tests_properties(theme_entry_${language}_${scale} PROPERTIES TIMEOUT 180 LABELS themes)

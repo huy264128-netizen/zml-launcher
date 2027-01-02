@@ -481,6 +481,7 @@ void MinecraftAuthSession::fetchProfile() {
     pending.username = name;
     pending.displayName = name;
     pending.uuid = id;
+    pending.skins = obj.value("skins");
     auto &account = pending.verifiedAccount;
     account.username = name;
     account.uuid = id;

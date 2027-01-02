@@ -12,6 +12,7 @@
 #include <QDir>
 #include <QLineEdit>
 #include <QTabBar>
+#include <QToolButton>
 #include <qt6keychain/keychain.h>
 
 using namespace launcher_test;
@@ -61,7 +62,7 @@ private slots:
     window->resize(1260, 820);
     auto *tabs = window->findChild<QTabBar *>("launcherTabs");
     auto *page = window->findChild<ChatPage *>();
-    auto *settings = window->findChild<SettingsPage *>();
+    auto *settings = window->findChild<SettingsPage *>("settingsPage");
     QVERIFY(tabs && page && settings);
     int tab = -1;
     for (int i = 0; i < tabs->count(); ++i)
@@ -69,8 +70,7 @@ private slots:
         tab = i;
     QVERIFY(tab >= 0);
     const auto open = [&] {
-      QTest::mouseClick(tabs, Qt::LeftButton, Qt::NoModifier,
-                        tabs->tabRect(tab).center());
+      QTest::mouseClick(tabs->window()->findChildren<QToolButton *>("dockButton").at(tab), Qt::LeftButton);
     };
     open();
     AssistantUi ui{page};

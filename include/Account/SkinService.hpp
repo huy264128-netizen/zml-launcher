@@ -18,6 +18,7 @@ public:
     void upload(const LaunchAccount &account, const QImage &image, bool slim);
     void reset(const LaunchAccount &account);
     void cancel();
+    void loadTexture(const QJsonValue &skins);
 #ifdef ZML_AUTH_TESTS
     void useLoopback(quint16 port) { testPort = port; }
 #endif
@@ -30,7 +31,6 @@ signals:
 private:
     enum class Operation { Read, Upload, Reset };
     void send(Operation operation, const LaunchAccount &account, const QByteArray &png = {}, bool slim = false);
-    void loadTexture(const QJsonObject &profile);
     QUrl endpoint(const QString &host, const QString &path) const;
     QNetworkAccessManager network;
     QNetworkReply *reply = nullptr;

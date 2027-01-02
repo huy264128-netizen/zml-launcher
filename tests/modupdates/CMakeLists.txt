@@ -16,6 +16,7 @@ add_library(update_support STATIC ${update_sources}
     ../../src/Gui/CurseForgeSettings.cpp
     ../../src/InstallVersion/Modpack.cpp
     ../../src/GameInstance/version.cpp
+    ../../src/JvmArgManager/JvmArgParser.cpp ../../src/JvmArgManager/JvmArgs.cpp
     ../../src/Download/DownloadTask.cpp ../../include/Download/DownloadManager.hpp
     ../../src/ModLibrary/ModProbe.cpp ../../src/Download/DownloadRange.cpp
     ../../src/ModLibrary/ModLibrary.cpp ../../src/ModLibrary/ModHashIndex.cpp

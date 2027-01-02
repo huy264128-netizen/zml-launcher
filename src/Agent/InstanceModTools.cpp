@@ -50,7 +50,7 @@ Preview localPlan(const Target &target, const ModWriteGuard &protect, const QJso
     return std::unexpected(error(QCoreApplication::translate("Agent", "实例正在运行、被占用或不可用。")));
   const auto records = target.index.records(ModScope::All);
   if (!indexMatches(target, records))
-    return std::unexpected(error(QCoreApplication::translate("Agent", "模组目录或索引已变化，请在首页「模组管理」中刷新。")));
+    return std::unexpected(error(QCoreApplication::translate("Agent", "模组目录或索引已变化，请在「资源管理 → 模组管理」中刷新。")));
   QList<InstalledModRecord> matches;
   for (const auto &record : records)
     if (record.modIds.contains(id, Qt::CaseInsensitive))
@@ -60,7 +60,7 @@ Preview localPlan(const Target &target, const ModWriteGuard &protect, const QJso
   const auto item = matches.first();
   if (!singleLine(item.fileName) || !singleLine(item.displayName) ||
       !singleLine(item.version) || !singleLine(item.modIds.join(", ")))
-    return std::unexpected(error(QCoreApplication::translate("Agent", "模组信息无法安全显示，请在首页「模组管理」中核对。")));
+    return std::unexpected(error(QCoreApplication::translate("Agent", "模组信息无法安全显示，请在「资源管理 → 模组管理」中核对。")));
   const bool remove = action == "uninstall", enable = action == "enable";
   if (!remove && item.enabled == enable)
     return std::unexpected(QJsonObject{{"status", "unchanged"},
@@ -111,7 +111,7 @@ Preview localPlan(const Target &target, const ModWriteGuard &protect, const QJso
     if (selected == list.end()) return std::unexpected(error(QCoreApplication::translate("Agent", "模组记录已变化，请重新检查。")));
     auto checked = ModDependencyAudit::inspect(manager, operation, {*selected},
                                                target.index.trustedReleases(), token, *reservation);
-    if (!checked) return std::unexpected(error(QCoreApplication::translate("Agent", "无法完成本机依赖检查，请在首页「模组管理」中重新预览。")));
+    if (!checked) return std::unexpected(error(QCoreApplication::translate("Agent", "无法完成本机依赖检查，请在「资源管理 → 模组管理」中重新预览。")));
     audit = std::make_shared<ModDependencyAudit::Report>(std::move(*checked));
     if (!audit->changes.isEmpty()) {
       lines << QCoreApplication::translate("Agent", "有 %1 项依赖关系可能受影响或无法确认，请先核对。").arg(audit->changes.size());
@@ -123,7 +123,7 @@ Preview localPlan(const Target &target, const ModWriteGuard &protect, const QJso
       }
       if (!affected.isEmpty())
         lines << QCoreApplication::translate("Agent", "涉及文件　%1").arg(affected.join(", "));
-      lines << QCoreApplication::translate("Agent", "可取消并前往首页「模组管理」查看完整依赖链。");
+      lines << QCoreApplication::translate("Agent", "可取消并前往「资源管理 → 模组管理」查看完整依赖链。");
     }
   }
   return ToolReview{

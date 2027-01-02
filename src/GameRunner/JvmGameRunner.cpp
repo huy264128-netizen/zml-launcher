@@ -8,26 +8,30 @@ JvmGameRunner::JvmGameRunner(AppContext &context, DotMinecraft &directory,
     : AbstractGameRunner(context, directory, gameInstance, parent), plan(launchPlan) {
     process.setParent(this);
     killTimer.setParent(this);
+#ifdef ZML_SANDBOX
+    process.normal.setProcessChannelMode(QProcess::MergedChannels);
+#else
     process.setProcessChannelMode(QProcess::MergedChannels);
+#endif
     killTimer.setSingleShot(true);
     killTimer.setInterval(3000);
     connect(&killTimer, &QTimer::timeout, this, [this] { process.kill(); });
-    connect(&process, &QProcess::started, this, [this] {
+    connect(&process, &GameProcess::started, this, [this] {
         if (stopping)
             process.terminate();
         emit processStarted(process.processId());
     });
-    connect(&process, &QProcess::readyReadStandardOutput, this, [this] {
+    connect(&process, &GameProcess::readyReadStandardOutput, this, [this] {
         const auto bytes = process.readAllStandardOutput();
         if (!bytes.isEmpty())
             emit sendLog(bytes);
     });
-    connect(&process, &QProcess::errorOccurred, this, [this](QProcess::ProcessError error) {
+    connect(&process, &GameProcess::errorOccurred, this, [this](QProcess::ProcessError error) {
         emit sendLog((QStringLiteral("JVM process: ") + process.errorString() + '\n').toUtf8());
         if (error == QProcess::FailedToStart)
             finish(-1);
     });
-    connect(&process, &QProcess::finished, this,
+    connect(&process, &GameProcess::finished, this,
             [this](int code, QProcess::ExitStatus status) {
         finish(status == QProcess::NormalExit ? code : -1);
     });
@@ -39,7 +43,11 @@ JvmGameRunner::~JvmGameRunner() {
     killTimer.stop();
     if (process.state() != QProcess::NotRunning) {
         process.kill();
+#ifdef ZML_SANDBOX
+        if (!process.sandbox) process.normal.waitForFinished(3000);
+#else
         process.waitForFinished(3000);
+#endif
     }
 }
 
@@ -76,10 +84,13 @@ void JvmGameRunner::launch() {
             return;
         }
     }
-    process.setProgram(executable.absoluteFilePath());
-    process.setArguments(arguments);
+#ifdef ZML_SANDBOX
+    process.sandbox = plan.sandbox;
+    configureGameProcess(process.normal, plan.workingDirectory);
+#else
     configureGameProcess(process, plan.workingDirectory);
-    process.start();
+#endif
+    process.start(executable.absoluteFilePath(), arguments);
 }
 
 void JvmGameRunner::terminate() {

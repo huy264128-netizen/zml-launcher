@@ -268,7 +268,7 @@ void ProviderUiTest::switchThroughSettingsAndChat() {
   window.resize(720, 480);
   QCoreApplication::processEvents();
   for (auto *control : QList<QWidget *>{choose, effort, send})
-    QVERIFY(window.rect().contains(
+    QTRY_VERIFY(window.rect().contains(
         QRect(control->mapTo(&window, QPoint{}), control->size())));
   if (qEnvironmentVariableIsSet("ZML_ASSISTANT_PREVIEW"))
     QVERIFY(window.grab().save(translated ? "reasoning-en.png"

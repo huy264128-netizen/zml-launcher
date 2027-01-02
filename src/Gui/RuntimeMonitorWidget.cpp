@@ -1,7 +1,9 @@
+#include "LauncherSpacing_p.hpp"
 #include "Gui/RuntimeMonitorWidget.hpp"
 #include "Gui/ThemeColors.hpp"
 #include "GameRunner/OfflineLaunchController.hpp"
 #include "RuntimeMonitorScale_p.hpp"
+#include "../Render/CardBackdrop_p.hpp"
 
 #include <QCoreApplication>
 #include <QDateTime>
@@ -124,7 +126,7 @@ protected:
         // 圆角外框背景
         p.setRenderHint(QPainter::Antialiasing, true);
         p.setPen(QPen(borderColor, 1.0));
-        p.setBrush(baseColor);
+        p.setBrush(zml::render::cardTint(baseColor));
         p.drawRoundedRect(QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5), 7.0, 7.0);
 
         // 标尺字体
@@ -422,7 +424,7 @@ RuntimeMonitorWidget::RuntimeMonitorWidget(OfflineLaunchController &source, QWid
     // 给换行的指标标题、图表和线程操作留出空间。
     setMinimumHeight(410);
     auto *layout = new QVBoxLayout(this);
-    layout->setSpacing(6);
+    layout->setSpacing(LauncherSpacing::gap);
     auto *head = new QHBoxLayout;
     head->addWidget(label(tr("Java 虚拟机监控"), true));
     status = label(tr("在「启动设置」选择「ZML Host」并关闭 GraalVM，启动游戏后即可查看。"));

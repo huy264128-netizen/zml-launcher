@@ -10,6 +10,8 @@ class QTreeWidget;
 class QTreeWidgetItem;
 class QAction;
 class QLabel;
+class QLineEdit;
+class QComboBox;
 
 // 独立的实例分组编辑器；minecraft 必须比组件存活更久，在所属 Qt 线程使用。
 class InstanceTreeWidget final : public QWidget {
@@ -52,6 +54,10 @@ private:
     QString currentNode() const;
     DotMinecraft &minecraft;
     QTreeWidget *tree;
+    QLineEdit *search;
+    QComboBox *filter;
+    QComboBox *sortOrder;
+    void filterTree();
     QLabel *error;
     QLabel *selection;
     QAction *create;

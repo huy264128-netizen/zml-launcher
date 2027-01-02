@@ -73,7 +73,7 @@ public:
     }
 };
 
-// 唯一顶层窗口按 main.cpp 中的所有权顺序销毁，切标签也走真正的 QTabBar。
+// 唯一顶层窗口按 main.cpp 中的所有权顺序销毁，通过主窗口的页面注册表切换页面。
 struct Scenario {
     AppContext &context;
     DotMinecraft &root;
@@ -87,6 +87,7 @@ struct Scenario {
     std::unique_ptr<MainWindow> window;
     HomePage *home = nullptr;
     InstanceManagementPage *manage = nullptr;
+    QTabWidget *localResources = nullptr;
     DownloadCenterWidget *center = nullptr;
     ResourceDownloadPage *resources = nullptr;
     SettingsPage *settingsPage = nullptr;
@@ -142,23 +143,19 @@ struct Scenario {
         window->show();
         if (!QTest::qWaitForWindowExposed(window.get())) return false;
         manage = window->findChild<InstanceManagementPage *>();
+        localResources = window->findChild<QTabWidget *>("resourceManagementTabs");
         center = window->findChild<DownloadCenterWidget *>();
         resources = window->findChild<ResourceDownloadPage *>();
-        settingsPage = window->findChild<SettingsPage *>();
+        settingsPage = window->findChild<SettingsPage *>("settingsPage");
         bar = window->findChild<QTabBar *>("launcherTabs");
-        return manage && center && resources && settingsPage && bar && home->isVisible() &&
+        return manage && localResources && center && resources && settingsPage && bar && home->isVisible() &&
                window->findChild<ChatPage *>() && downloads.attempts.isEmpty();
     }
 
     bool visit(QWidget *widget) {
-        if (widget == manage) {
-            tabs.selectTab(home);
-            manage->findChild<QTabWidget *>("managementTabs")->setCurrentIndex(1);
-            return manage->isVisible();
-        }
         const auto i = int(tabs.tabContents.indexOf(widget));
         if (i < 0) return false;
-        QTest::mouseClick(bar, Qt::LeftButton, Qt::NoModifier, bar->tabRect(i).center());
+        tabs.selectTab(widget);
         return bar->currentIndex() == i && widget->isVisible();
     }
 
@@ -171,7 +168,7 @@ struct Scenario {
     }
 
     static bool select(QWidget *page, const QString &name) {
-        auto *tree = page->findChild<QTreeWidget *>("instanceTree");
+        auto *tree = page->window()->findChild<QTreeWidget *>("instanceTree");
         if (!tree) return false;
         tree->expandAll();
         QTreeWidgetItemIterator item(tree);
@@ -215,10 +212,10 @@ struct Scenario {
         QVERIFY(open());
         QVERIFY(visit(manage));
         QVERIFY(select(manage, "Solo"));
-        auto *tree = manage->findChild<InstanceTreeWidget *>();
+        auto *tree = window->findChild<InstanceTreeWidget *>();
         auto *name = manage->findChild<QLineEdit *>("managementInstanceName");
-        auto *versions = home->findChild<QComboBox *>("versionSelector");
-        const auto operation = [this] { return manage->findChild<QDialog *>("instanceOperationsDialog"); };
+        auto *versions = window->findChild<QComboBox *>("versionSelector");
+        const auto operation = [this] { return window->findChild<QDialog *>("instanceOperationsDialog"); };
         auto *rename = tree->findChild<QAction *>("renameInstanceAction");
         QVERIFY(rename && versions && name);
         QVERIFY(capture(window.get(), "instances"));
@@ -270,7 +267,7 @@ struct Scenario {
         QVERIFY(rollback && rollback->configurationOnly() && !rollback->changed().isEmpty());
         QCOMPARE(read(moved.filePath("saves/World/level.dat")), "my-world");
         QVERIFY(select(manage, "Renamed"));
-        auto *remove = manage->findChild<QAction *>("deleteInstanceAction");
+        auto *remove = window->findChild<QAction *>("deleteInstanceAction");
         QVERIFY(remove && remove->isEnabled());
         remove->trigger();
         dialog = operation();
@@ -418,9 +415,9 @@ struct Scenario {
 
     bool start(const QString &name, const QString &backend) {
         if (!visit(home) || !select(home, name)) return false;
-        auto *modes = home->findChild<QComboBox *>("backendSelector");
-        auto *profiles = home->findChild<QComboBox *>("onlineAccountSelector");
-        auto *jvm = home->findChild<QComboBox *>("javaSelector");
+        auto *modes = window->findChild<QComboBox *>("backendSelector");
+        auto *profiles = window->findChild<QComboBox *>("onlineAccountSelector");
+        auto *jvm = window->findChild<QComboBox *>("javaSelector");
         if (!modes || modes->findData(backend) < 0 || !profiles || !jvm || !profiles->count()) return false;
         profiles->setCurrentIndex(0);
         modes->setCurrentIndex(modes->findData(backend));
@@ -514,7 +511,7 @@ struct Scenario {
         QCOMPARE(remote.entryList({"r-*.json"}, QDir::Files).size(), 1);
         QCOMPARE(read(game.filePath("saves/World/level.dat")), "edited-locally");
         QVERIFY(visit(manage));
-        auto *status = manage->findChild<QLabel *>("instanceAutomationStatus");
+        auto *status = window->findChild<QLabel *>("instanceAutomationStatus");
         QVERIFY(status && status->isVisible());
         QVERIFY(status->text().contains("手动"));
         QVERIFY(status->accessibleName().contains(secondReport.message));
@@ -549,6 +546,14 @@ struct Scenario {
         const auto second = started.last().at(1).toUuid();
         QVERIFY(!first.isNull() && !second.isNull() && first != second);
         QCOMPARE(runs.activeCount(), 2);
+        auto *runtime = tabs.tabContents.at(2);
+        QVERIFY(visit(runtime));
+        auto *selector = runtime->findChild<QComboBox *>("runSessionSelector");
+        QVERIFY(selector && selector->isVisible());
+        QVERIFY(select(runtime, "Solo"));
+        QCOMPARE(selector->currentData().toUuid(), first);
+        QVERIFY(select(runtime, "Other"));
+        QCOMPARE(selector->currentData().toUuid(), second);
         QVERIFY(capture(window.get(), "sessions"));
         QVERIFY(runs.isActive(game) && runs.isActive(other));
         QCOMPARE(runs.find(first)->mode(), "process");
@@ -561,11 +566,11 @@ struct Scenario {
         const auto previous = read(game.filePath("zml/config.json"));
         button(manage, "applyInstanceManagement")->click();
         QCOMPARE(read(game.filePath("zml/config.json")), previous);
-        QVERIFY(manage->findChild<QLabel *>("instanceManagementStatus")->text().contains("运行"));
-        auto *rename = manage->findChild<QAction *>("renameInstanceAction");
+        QVERIFY(!button(manage, "applyInstanceManagement")->isEnabled());
+        auto *rename = window->findChild<QAction *>("renameInstanceAction");
         QVERIFY(rename && rename->isEnabled());
         rename->trigger();
-        QPointer<QDialog> dialog(manage->findChild<QDialog *>("instanceOperationsDialog"));
+        QPointer<QDialog> dialog(window->findChild<QDialog *>("instanceOperationsDialog"));
         QVERIFY(dialog);
         dialog->findChild<QLineEdit *>("instanceOperationName")->setText("Busy");
         button(dialog, "previewInstanceOperation")->click();
@@ -641,8 +646,8 @@ struct Scenario {
     }
 
     ModUpdatesDialog *checkCurse() {
-        manage->findChild<QTabWidget *>("managementTabs")->setCurrentIndex(2);
-        auto *updates = button(manage, "checkModUpdates");
+        if (!visit(localResources)) return nullptr;
+        auto *updates = button(localResources, "checkModUpdates");
         if (!QTest::qWaitFor([&] { return updates->isEnabled() && updates->isVisible(); }, 5000)) return nullptr;
         updates->click();
         auto *dialog = manage->findChild<ModUpdatesDialog *>();
@@ -680,8 +685,8 @@ struct Scenario {
         au::Policy policy;
         policy.beforeInstall = true;
         QVERIFY(manage->automation().savePolicy(game, policy));
-        manage->findChild<QTabWidget *>("managementTabs")->setCurrentIndex(2);
-        auto *go = button(manage, "downloadMods");
+        QVERIFY(visit(localResources));
+        auto *go = button(localResources, "downloadMods");
         QTRY_VERIFY(go->isVisible() && go->isEnabled());
         go->click();
         QTRY_VERIFY(resources->isVisible());
@@ -750,8 +755,8 @@ struct Scenario {
             return info.project.ref.projectId == "81" && info.project.ref.sourceId == "curseforge" &&
                    info.releases.first().releaseId == "93" && info.releases.first().files.first().urls.isEmpty();
         }));
-        QVERIFY(visit(manage));
-        auto *table = manage->findChild<QTableView *>("installedModsTable");
+        QVERIFY(visit(localResources));
+        auto *table = localResources->findChild<QTableView *>("installedModsTable");
         QTRY_VERIFY(table->isEnabled() && table->model()->rowCount() == 1);
     }
 
@@ -776,10 +781,9 @@ struct Scenario {
         const auto source = preview.filePath("added.jar");
         const auto payload = archiveFiles({{"fabric.mod.json", R"({"schemaVersion":1,"id":"added","version":"1.0","name":"Added"})"}});
         QVERIFY(!payload.isEmpty() && write(source, payload));
-        auto *tabs = manage->findChild<QTabWidget *>("managementTabs");
-        auto *widget = manage->findChild<InstalledModsWidget *>();
-        auto *table = manage->findChild<QTableView *>("installedModsTable");
-        tabs->setCurrentIndex(2);
+        QVERIFY(visit(localResources));
+        auto *widget = localResources->findChild<InstalledModsWidget *>();
+        auto *table = localResources->findChild<QTableView *>("installedModsTable");
         QTRY_VERIFY(widget->isVisible() && table->isEnabled());
         QMimeData mime;
         mime.setUrls({QUrl::fromLocalFile(source)});
@@ -821,7 +825,7 @@ struct Scenario {
         QCOMPARE(read(game.filePath("mods/added.jar")), payload);
         const auto checkpoints = lc::configurationVersions(game);
         QVERIFY(checkpoints && checkpoints->size() == 1);
-        tabs->setCurrentIndex(0);
+        QVERIFY(visit(manage));
         QVERIFY(openTool("manageInstanceLifecycle"));
         QPointer<QDialog> life(manage->findChild<QDialog *>("instanceLifecycleDialog"));
         QVERIFY(life);
@@ -867,8 +871,8 @@ struct Scenario {
         QVERIFY(!api.api.received.isEmpty());
         updates->reject();
         QTRY_VERIFY(!updates);
-        auto *table = manage->findChild<QTableView *>("installedModsTable");
-        auto *disable = button(manage, "disableMods");
+        auto *table = localResources->findChild<QTableView *>("installedModsTable");
+        auto *disable = button(localResources, "disableMods");
         QVERIFY(table && table->isVisible());
         QTRY_VERIFY(table->isEnabled() && table->model()->rowCount() == 2);
         const auto pick = [&] {
@@ -881,7 +885,7 @@ struct Scenario {
             disable->click();
             return true;
         };
-        const auto previewDialog = [&] { return manage->findChild<QDialog *>("modDependencyPreview"); };
+        const auto previewDialog = [&] { return localResources->findChild<QDialog *>("modDependencyPreview"); };
         QVERIFY(pick());
         QTRY_VERIFY(previewDialog());
         const auto details = previewDialog()->findChild<QPlainTextEdit *>("modDependencyDetails")->toPlainText();
@@ -897,7 +901,7 @@ struct Scenario {
         button(previewDialog(), "confirmModDependencyPreview")->click();
         QTRY_VERIFY_WITH_TIMEOUT(table->isEnabled() && !previewDialog(), 12000);
         const auto disabled = game.filePath("zml/disabled-mods/base.jar");
-        QVERIFY2(QFileInfo::exists(disabled), qPrintable(manage->findChild<QLabel *>("installedModsStatus")->text()));
+        QVERIFY2(QFileInfo::exists(disabled), qPrintable(localResources->findChild<QLabel *>("installedModsStatus")->text()));
         QCOMPARE(read(disabled), api.bytes.value(101));
         const auto history = lc::configurationVersions(game);
         QVERIFY(history && history->size() == 1);
@@ -1048,7 +1052,7 @@ struct Scenario {
         button(migration, "migrationClose")->click();
         QTRY_VERIFY(!migration);
         QCOMPARE(reloaded.size(), 2);
-        auto *versions = home->findChild<QComboBox *>("versionSelector");
+        auto *versions = window->findChild<QComboBox *>("versionSelector");
         QCOMPARE(versions->currentData().toString(), "Solo");
         QCOMPARE(versions->findData("Pinned"), -1);
         QVERIFY(!resources->selectInstance(target.absolutePath()));
@@ -1069,10 +1073,10 @@ struct Scenario {
         QVERIFY(capture(window.get(), "lifecycle"));
         window->resize(1024, 600);
         QCoreApplication::processEvents();
-        auto *create = manage->findChild<QPushButton *>("newManagedInstance");
-        auto *add = manage->findChild<QPushButton *>("importModpack");
+        auto *create = window->findChild<QPushButton *>("newManagedInstance");
+        auto *add = window->findChild<QPushButton *>("importModpack");
         auto *launch = home->findChild<QPushButton *>("launchGame");
-        auto *tree = manage->findChild<QTreeWidget *>("instanceTree");
+        auto *tree = window->findChild<QTreeWidget *>("instanceTree");
         QVERIFY(create && add && launch && tree);
         QCOMPARE(create->geometry().top(), add->geometry().top());
         QVERIFY(create->geometry().right() < add->geometry().left());
@@ -1161,11 +1165,11 @@ struct Scenario {
         QCOMPARE(read(game.filePath("saves/World/level.dat")), "my-world");
         QCOMPARE(migration->publishedInstance(), "NewGame");
         QCOMPARE(reloaded.size(), 1);
-        QVERIFY(home->findChild<QComboBox *>("versionSelector")->findData("NewGame") >= 0);
+        QVERIFY(window->findChild<QComboBox *>("versionSelector")->findData("NewGame") >= 0);
         button(migration, "migrationClose")->click();
         QTRY_VERIFY(!migration);
         QCOMPARE(reloaded.size(), 1);
-        auto *versions = home->findChild<QComboBox *>("versionSelector");
+        auto *versions = window->findChild<QComboBox *>("versionSelector");
         QCOMPARE(versions->currentData().toString(), "Solo");
         QVERIFY(versions->findData("NewGame") >= 0);
         QVERIFY(resources->selectInstance(migrated.absolutePath()));
@@ -1192,7 +1196,7 @@ struct Scenario {
         QVERIFY(!topTabs.contains("GraalVM"));
         QVERIFY(topTabs.contains("设置"));
         QCOMPARE(settingsPage->pageKeys(),
-                 (QStringList{"general", "java", "accounts", "downloads", "mirrors",
+                 (QStringList{"general", "java", "downloads", "mirrors",
                               "assistant", "cloud", "storage", "updates"}));
 
         // 1. 首页路由到常规设置，测试窄保存与延迟/完成。
@@ -1318,7 +1322,7 @@ struct Scenario {
         QTRY_VERIFY_WITH_TIMEOUT(reloaded.size() == 1 && storageRefresh->isEnabled(), 15000);
         QVERIFY(!QFileInfo::exists(unused));
         QVERIFY(lc::previewRestore(game, *full));
-        QCOMPARE(home->findChild<QComboBox *>("versionSelector")->currentData().toString(), "Solo");
+        QCOMPARE(window->findChild<QComboBox *>("versionSelector")->currentData().toString(), "Solo");
 
         // 7. 无待处理草稿时允许关闭窗口。
         QVERIFY(settingsPage->pendingPageKeys().isEmpty());

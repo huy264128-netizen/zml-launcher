@@ -1,3 +1,4 @@
+#include "LauncherSpacing_p.hpp"
 #include "Gui/AssistantSettingsSection.hpp"
 #include "AssistantProviderFields_p.hpp"
 #include "AssistantReasoningPicker_p.hpp"
@@ -96,7 +97,7 @@ AssistantSettingsSection::AssistantSettingsSection(AppContext &context,
   setObjectName("assistantSettingsSection");
   auto *layout = new QVBoxLayout(this);
   layout->setContentsMargins(0, 0, 0, 0);
-  layout->setSpacing(8);
+  layout->setSpacing(LauncherSpacing::gap);
   auto *scroll = new QScrollArea(this);
   scroll->setObjectName("assistantSettingsScroll");
   scroll->setAccessibleName(tr("模型与连接设置"));

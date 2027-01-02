@@ -65,7 +65,7 @@ TopBar::TopBar(TabManager &tabManager, QWidget *parent) : QWidget(parent) {
 void TopBar::setCurrentTheme(const QString &name, const QIcon &logo) {
   themeName = name;
   themeLogo = logo;
-  const auto hint = tr("切换主题，当前为「%1」").arg(name);
+  const auto hint = tr("外观设置，当前为「%1」").arg(name);
   themeButton->setAccessibleName(hint);
   themeButton->setToolTip(Qt::convertFromPlainText(hint));
   themeButton->show();
@@ -75,16 +75,9 @@ void TopBar::setCurrentTheme(const QString &name, const QIcon &logo) {
 void TopBar::syncThemeButton() {
   if (themeName.isEmpty())
     return;
-  const bool compact = width() < qMax(860, fontMetrics().height() * 46);
-  themeButton->setToolButtonStyle(compact ? Qt::ToolButtonIconOnly
-                                          : Qt::ToolButtonTextBesideIcon);
-  themeButton->setIcon(compact || themeLogo.isNull()
-                           ? LauncherIcon::make(LauncherIcon::Theme, themeButton)
-                           : themeLogo);
-  const auto text = themeButton->fontMetrics().elidedText(
-      themeName, Qt::ElideRight, qBound(90, width() / 9, 150));
-  themeButton->setText(QString(text).replace('&', "&&"));
-  themeButton->setFixedWidth(compact ? 36 : themeButton->sizeHint().width());
+  themeButton->setToolButtonStyle(Qt::ToolButtonIconOnly);
+  themeButton->setIcon(LauncherIcon::make(LauncherIcon::Theme, themeButton));
+  themeButton->setFixedWidth(36);
 }
 
 void TopBar::resizeEvent(QResizeEvent *event) {

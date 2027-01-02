@@ -22,6 +22,10 @@ void LauncherSettings::bind(KVConfigManager &manager) {
     manager.bind("initialized", initialized);
     manager.bind("language", language);
     manager.bind("theme", theme);
+    manager.bind("frostedGlass", frostedGlass);
+    manager.bind("wallpaper", wallpaper);
+    manager.bind("wallpaperTransparency", wallpaperTransparency);
+    manager.bind("visualEffect", visualEffect);
     manager.bind("defaultDirectory", defaultDirectory);
     manager.bind("defaultAccount", defaultAccount);
     manager.bind("defaultLaunchMode", defaultLaunchMode);
@@ -198,10 +202,25 @@ std::expected<void, QString> AppContext::saveCheckLauncherUpdates(bool baseline,
     return commitLauncherSettings(std::move(candidate));
 }
 
+std::expected<void, QString> AppContext::saveWallpaper(const QString &choice, int transparency) {
+    auto candidate = settings;
+    candidate.wallpaper = choice;
+    candidate.wallpaperTransparency = qBound(0, transparency, 100);
+    return commitLauncherSettings(std::move(candidate));
+}
+
+std::expected<void, QString> AppContext::saveVisualEffect(VisualEffect effect) {
+    auto candidate = settings;
+    candidate.frostedGlass = effect != VisualEffect::Off;
+    candidate.visualEffect = effect == VisualEffect::Off ? "off" :
+                             effect == VisualEffect::Liquid ? "liquid" : "frosted";
+    return commitLauncherSettings(std::move(candidate));
+}
+
 std::expected<void, QString> AppContext::saveLauncherTheme(const QString &baseline,
         const QString &desired) {
     if (settings.theme != baseline || requireInit == settings.initialized)
-        return std::unexpected(QCoreApplication::translate("AppContext", "主题设置已更改，请重新打开主题中心。"));
+        return std::unexpected(QCoreApplication::translate("AppContext", "主题设置已更改，请重新打开外观设置中心。"));
     // 与其他独立偏好共用原子写入。不得替常规页完成首次设置。
     auto candidate = settings;
     candidate.theme = desired;

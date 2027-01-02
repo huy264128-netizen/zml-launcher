@@ -38,6 +38,8 @@ std::expected<void, QString> save(const QString &path, const QJsonObject &json) 
 std::expected<void, QString> DotMinecraft::storeInstance(const QString &name, const VersionSpec &required,
                                                        bool asVersion, const Version &dependency, bool create, const QString &stagedGame,
                                                        const QJsonObject &packManifest, InstanceModLock::Ptr held) {
+    if (asVersion && !required.mmcPatchHash.isEmpty())
+        return std::unexpected(QCoreApplication::translate("GameInstance", "共享 MMC 版本只能用于独立实例。"));
     if (asVersion && !create)
         return std::unexpected(QCoreApplication::translate("GameInstance", "版本绑定实例无法更换 Minecraft 版本或加载器。"));
     if (!nameValid(name) || required.minecraftVersion.isEmpty()) return std::unexpected(QCoreApplication::translate("GameInstance", "请填写有效的实例名称并选择 Minecraft 版本。"));
@@ -119,6 +121,7 @@ std::expected<void, QString> DotMinecraft::storeInstance(const QString &name, co
         json.insert("liteloaderVersion", required.liteloaderVersion);
         json.insert("riftVersion", required.riftVersion);
         json.insert("cleanroomLoaderVersion", required.cleanroomLoaderVersion);
+        json.insert("mmcPatchHash", required.mmcPatchHash);
     };
     putSpec(*config);
     if (asVersion) config->insert("managed", false);

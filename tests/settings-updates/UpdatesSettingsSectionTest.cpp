@@ -757,7 +757,7 @@ private slots:
       auto *area = qobject_cast<QScrollArea *>(stack->currentWidget());
       QVERIFY(area && area->widget() == section);
       auto *outer =
-          qobject_cast<QScrollArea *>(window.layout()->itemAt(1)->widget());
+          window.findChild<QScrollArea *>("workspace");
       QVERIFY(outer);
       auto preview = [&](const QString &name) {
         QCoreApplication::processEvents();

@@ -59,7 +59,8 @@ bool matches(const Scope &scope, const QJsonObject &config) {
     return false;
   if (scope.asVersion)
     return true;
-  if (config["minecraftVersion"].toString() != scope.required.minecraftVersion)
+  if (config["mmcPatchHash"].toString() != scope.required.mmcPatchHash ||
+      config["minecraftVersion"].toString() != scope.required.minecraftVersion)
     return false;
   for (const auto &entry : loaders()) {
     const auto field = entry.key == "cleanroomloader"
@@ -208,7 +209,8 @@ std::optional<Settings> readSettings(const Scope &scope) {
   const auto arguments = jvm.array();
   for (qsizetype i = 0; i < arguments.size(); ++i) {
     const auto item = arguments[i].toObject();
-    if (item["arguments"] !=
+    if (item["blocked"].toString() != scope.jvm.at(i).blocked ||
+        item["arguments"] !=
         QJsonArray::fromStringList(scope.jvm.at(i).arguments))
       return {};
   }
@@ -239,7 +241,8 @@ std::optional<LocalVersion> inspectVersion(const Scope &scope,
     return {};
   Version fresh(version.appContext.get());
   fresh.directory = version.directory;
-  if (!fresh.loadJson() || fresh.spec != version.spec ||
+  if (!fresh.loadJson() || fresh.spec != version.spec || fresh.enableLibOverride != version.enableLibOverride ||
+      fresh.javaRequirement().allowedMajors != version.javaRequirement().allowedMajors ||
       version.resolvedJson() != fresh.resolvedJson())
     return {};
   const auto plan = fresh.installationPlan(scope.root);
@@ -251,6 +254,7 @@ std::optional<LocalVersion> inspectVersion(const Scope &scope,
     if ((file.kind == VersionInstallFile::Kind::Client
              ? !files->jars.contains(file.path)
              : !(relative.startsWith("libraries/") ||
+                 (fresh.enableLibOverride && relative.startsWith("versions/" + fresh.directory.dirName() + "/libraries/")) ||
                  relative.startsWith("assets/"))) ||
         !std::ranges::all_of(components, component))
       return {};

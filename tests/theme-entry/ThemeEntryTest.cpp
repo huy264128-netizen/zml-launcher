@@ -7,6 +7,8 @@
 #include "Gui/ThemePage.hpp"
 #include "Gui/TopBar.hpp"
 #include "PagePaintChecks.hpp"
+#include <QColorDialog>
+#include <QSlider>
 #include <QPlainTextEdit>
 #include <QSignalSpy>
 #include <QTreeWidget>
@@ -46,6 +48,19 @@ class ThemeEntryTest final : public QObject {
     return ThemeReview::contains(image, color);
   }
 
+  static QColor translucent(QColor color, int alpha) {
+    color.setAlpha(alpha);
+    return color;
+  }
+
+  // Render without the parent wallpaper so the fill alpha can be checked directly.
+  static bool hasFill(QWidget *widget, QColor color, int alpha) {
+    QImage image(widget->size(), QImage::Format_ARGB32_Premultiplied);
+    image.fill(Qt::transparent);
+    widget->render(&image, {}, {}, {});
+    return image.pixel(10, image.height() / 2) == qPremultiply(translucent(color, alpha).rgba());
+  }
+
   QString reviewPath(const QString &name) const {
     return captures.isEmpty() || !keepReview() ? QString{}
              : QDir(captures).filePath(name + ".png");
@@ -58,7 +73,7 @@ class ThemeEntryTest final : public QObject {
     QVERIFY(bar && minimize && maximize);
     QTRY_VERIFY(window->isActiveWindow());
     auto *handle = window->windowHandle();
-    QTest::keyClick(handle, Qt::Key_6, Qt::ControlModifier);
+    QTest::keyClick(handle, Qt::Key_0, Qt::ControlModifier);
     QTRY_VERIFY_WITH_TIMEOUT(ThemeFixture::page(), 1000);
     QCoreApplication::processEvents();
     QCOMPARE(QApplication::focusWidget(),
@@ -113,10 +128,12 @@ class ThemeEntryTest final : public QObject {
     column->addWidget(button);
     probe.show();
     QCoreApplication::processEvents();
-    QCOMPARE(field->palette().base().color(), colors.input);
+    QVERIFY(probe.testAttribute(Qt::WA_TranslucentBackground));
+    QCOMPARE(probe.grab().toImage().pixelColor(3, 3).alpha(), 226);
+    QCOMPARE(field->palette().base().color(), translucent(colors.input, 156));
     QCOMPARE(field->palette().text().color(), colors.ink);
     QCOMPARE(field->palette().placeholderText().color(), colors.placeholder);
-    ZML_VISUAL(containsColor(button->grab().toImage(), colors.danger));
+    ZML_VISUAL(hasFill(button, colors.danger, 204));
     QCOMPARE(button->palette().buttonText().color(), colors.onDanger);
     probe.close();
     window->activateWindow();
@@ -129,13 +146,12 @@ class ThemeEntryTest final : public QObject {
     QCoreApplication::processEvents();
     auto *tree = window->findChild<QTreeWidget *>("instanceTree");
     QVERIFY(tree && tree->isVisible());
-    auto *root = tree->topLevelItem(0);
-    QVERIFY(root && root->isExpanded());
-    QCOMPARE(root->childCount(), 6);
-    auto *first = root->child(0);
-    auto *second = root->child(1);
+    QCOMPARE(tree->topLevelItemCount(), 6);
+    auto *first = tree->topLevelItem(0);
+    auto *second = tree->topLevelItem(1);
+    auto *third = tree->topLevelItem(2);
     auto *view = tree->viewport();
-    tree->setCurrentItem(root);
+    tree->setCurrentItem(third);
     tree->scrollToTop();
     QTest::mouseMove(window, QPoint(5, 5));
     QCoreApplication::processEvents();
@@ -144,7 +160,14 @@ class ThemeEntryTest final : public QObject {
       capture(window, name + "-home");
     const auto rowImage = [tree, view](QTreeWidgetItem *item) {
       QCoreApplication::processEvents();
-      return view->grab(tree->visualItemRect(item)).toImage();
+      // 单独绘制视口，未选中的行应透出侧栏，而非采样合成后的壁纸。
+      const auto rect = tree->visualItemRect(item);
+      const auto dpr = view->devicePixelRatioF();
+      QImage image(rect.size() * dpr, QImage::Format_ARGB32_Premultiplied);
+      image.setDevicePixelRatio(dpr);
+      image.fill(Qt::transparent);
+      view->render(&image, {}, QRegion(rect), QWidget::DrawChildren);
+      return image;
     };
     const auto checkRow = [&](QTreeWidgetItem *item, const QColor &background,
                               const QColor &icon) {
@@ -161,32 +184,15 @@ class ThemeEntryTest final : public QObject {
                             icon));
     };
     if (colors) {
-      auto *log = window->findChild<QPlainTextEdit *>("gameLog");
-      QVERIFY(log && log->isVisible());
-      const auto foreground = [log](const QString &text) {
-        return log->document()->find(text).charFormat().foreground().color();
-      };
-      QCOMPARE(foreground("INFO"), colors->logInfo);
-      QCOMPARE(foreground("WARN"), colors->logWarn);
-      QCOMPARE(foreground("ERROR"), colors->logError);
-      QCOMPARE(foreground("Ready"), colors->ansiGreen);
-      QCOMPARE(log->palette().base().color(), colors->input);
-      QCOMPARE(log->palette().text().color(), colors->ink);
-      auto *filter = window->findChild<QLineEdit *>("gameLogFilter");
-      QVERIFY(filter && filter->isVisible());
-      QCOMPARE(filter->palette().placeholderText().color(),
-               colors->placeholder);
-      filter->setText("theme");
-      const auto match = log->document()->find("theme");
-      QCOMPARE(match.charFormat().background().color(), colors->logMatch);
-      QCOMPARE(match.charFormat().foreground().color(), colors->logMatchText);
-      filter->clear();
-      checkRow(root, colors->instanceSelected, colors->iconSelected);
-      checkRow(first, colors->input, colors->icon);
-      checkRow(second, colors->input, colors->icon);
+      checkRow(third, colors->instanceSelected, colors->iconSelected);
+      checkRow(first, Qt::transparent, colors->icon);
+      checkRow(second, Qt::transparent, colors->icon);
       QTest::mouseMove(view, tree->visualItemRect(second).center());
       checkRow(second, colors->instanceHover, colors->icon);
     }
+    // 壁纸本身可能包含焦点色。比较聚焦前后的边缘，检查焦点框是否越界。
+    tree->clearFocus();
+    const auto unfocused = colors ? window->grab().toImage() : QImage{};
     QTest::mouseClick(view, Qt::LeftButton, {},
                       tree->visualItemRect(first).center());
     QTRY_COMPARE(tree->currentItem(), first);
@@ -195,8 +201,8 @@ class ThemeEntryTest final : public QObject {
     QTest::mouseMove(window, QPoint(5, 5));
     QTRY_VERIFY(tree->hasFocus());
     if (colors) {
-      checkRow(root, colors->input, colors->iconSelected);
-      checkRow(first, colors->input, colors->icon);
+      checkRow(third, Qt::transparent, colors->icon);
+      checkRow(first, Qt::transparent, colors->icon);
       checkRow(second, colors->instanceSelected, colors->iconSelected);
       ZML_VISUAL(containsColor(rowImage(second), colors->selectionText));
       ZML_VISUAL(containsColor(tree->grab().toImage(), colors->focus));
@@ -206,15 +212,14 @@ class ThemeEntryTest final : public QObject {
             QRect(0, frame.height() - 1, frame.width(), 1),
             QRect(0, 0, 1, frame.height()),
             QRect(frame.width() - 1, 0, 1, frame.height())}) {
-        ZML_VISUAL(!containsColor(frame.copy(edge), colors->focus));
-        ZML_VISUAL(!containsColor(frame.copy(edge), colors->accent));
+        ZML_VISUAL(frame.copy(edge) == unfocused.copy(edge));
       }
     }
     if (keep)
       capture(window, name + "-tree");
     ThemeReview::menu(tree, colors, reviewPath(name + "-menu"));
     window->activateWindow();
-    tree->setCurrentItem(root);
+    tree->setCurrentItem(third);
   }
 
   void inspectPage(ThemePage *page, const ThemeColors &colors, bool selected,
@@ -241,15 +246,14 @@ class ThemeEntryTest final : public QObject {
     ZML_VISUAL(containsColor(image, colors.accent));
     for (auto *button : {add, restore, back}) {
       QVERIFY(button->isEnabled());
-      const auto frame = button->grab().toImage();
-      ZML_VISUAL(containsColor(frame, colors.button) ||
-              containsColor(frame, colors.buttonHover));
+      ZML_VISUAL(hasFill(button, colors.button, 148) ||
+                 hasFill(button, colors.buttonHover, 184));
       QCOMPARE(button->palette().buttonText().color(), colors.buttonText);
     }
     QCOMPARE(apply->isEnabled(), !selected);
     if (selected) {
       QCOMPARE(apply->palette().buttonText().color(), colors.disabledInk);
-      ZML_VISUAL(containsColor(apply->grab().toImage(), colors.buttonDisabled));
+      ZML_VISUAL(hasFill(apply, colors.buttonDisabled, 108));
     } else {
       QCOMPARE(apply->palette().buttonText().color(), colors.onAccent);
     }
@@ -259,11 +263,11 @@ class ThemeEntryTest final : public QObject {
     QCOMPARE(host->childAt(target), back);
     QTest::mouseMove(handle, target);
     QTRY_VERIFY(back->underMouse());
-    ZML_VISUAL(containsColor(back->grab().toImage(), colors.buttonHover));
+    ZML_VISUAL(hasFill(back, colors.buttonHover, 184));
     if (!english && !name.isEmpty())
       capture(host, name + "-hover");
     QTest::mousePress(handle, Qt::LeftButton, {}, target);
-    ZML_VISUAL(containsColor(back->grab().toImage(), colors.buttonPressed));
+    ZML_VISUAL(hasFill(back, colors.buttonPressed, 218));
     if (!english && !name.isEmpty())
       capture(host, name + "-pressed");
     QTest::mouseRelease(handle, Qt::LeftButton, {},
@@ -313,7 +317,7 @@ class ThemeEntryTest final : public QObject {
       sample->setCurrentIndex(2);
       auto *remove = area->findChild<QPushButton *>("previewDanger");
       QVERIFY(remove && remove->isVisible());
-      ZML_VISUAL(containsColor(remove->grab().toImage(), c.danger));
+      ZML_VISUAL(hasFill(remove, c.danger, 204));
       auto *notice = area->findChild<QLabel *>("toolCallState");
       QVERIFY(notice);
       QCOMPARE(notice->palette().windowText().color(), c.warningText);
@@ -397,7 +401,7 @@ class ThemeEntryTest final : public QObject {
             std::pair{"chatAssistantMessage", colors->chatAssistant}}) {
         auto *frame = transcript->findChild<QFrame *>(card);
         QVERIFY(frame && frame->isVisible());
-        ZML_VISUAL(containsColor(frame->grab().toImage(), color));
+        ZML_VISUAL(hasFill(frame, color, 183));
       }
     }
     if (keepReview())
@@ -444,25 +448,81 @@ class ThemeEntryTest final : public QObject {
 
   void inspectNavigation(MainWindow *window, QTabBar *tabs, const QString &name,
                          const ThemeColors *colors) {
-    const QStringList suffixes = {"-home", "-downloads", "-resources", "-chat",
+    const QStringList suffixes = {"-home", "-instances", "-runtime", "-local-resources", "-downloads", "-resources", "-chat",
                                   "-settings"};
     seedConversation();
-    for (int index : {1, 2, 3, 4}) {
-      QTest::mouseClick(tabs, Qt::LeftButton, {},
-                        tabs->tabRect(index).center());
+    const auto dock = window->findChildren<QToolButton *>("dockButton");
+    for (int index = 1; index < suffixes.size(); ++index) {
+      QTest::mouseClick(index == 7 ? window->findChild<QToolButton *>("settingsButton") : dock.at(index), Qt::LeftButton);
       QTRY_COMPARE(tabs->currentIndex(), index);
       if (keepReview())
         capture(window, name + suffixes.at(index));
-      if (index == 2)
+      if (index == 1 && colors) {
+        auto *management = window->findChild<QTabWidget *>("managementTabs");
+        QVERIFY(management);
+        auto *tree = window->findChild<QTreeWidget *>("instanceTree");
+        QVERIFY(tree && tree->topLevelItem(0));
+        tree->setCurrentItem(tree->topLevelItem(0));
+        QTest::keyClick(tree, Qt::Key_Return);
+        window->setVisualEffect(VisualEffect::Off);
+        auto *jvm = management->findChild<QWidget *>("jvmArgumentsPage");
+        QVERIFY(jvm);
+        management->setCurrentWidget(jvm);
+        QCoreApplication::processEvents();
+        QVERIFY(jvm->isVisible());
+        ZML_VISUAL(hasFill(jvm, colors->surface, 183));
+        auto *common = jvm->findChild<QScrollArea *>();
+        QVERIFY(common && common->widget() && !common->widget()->autoFillBackground());
+        QVERIFY(!common->viewport()->autoFillBackground());
+        if (keepReview()) capture(window, name + "-jvm");
+        for (const char *id : {"launchSettingsScroll", "manageInstanceLifecycle", "packMigration"}) {
+          auto *area = management->findChild<QScrollArea *>(id);
+          QVERIFY(area);
+          management->setCurrentWidget(area);
+          QCoreApplication::processEvents();
+          QVERIFY(area->isVisible());
+          ZML_VISUAL(hasFill(area->viewport(), colors->surface, 183));
+          QVERIFY(area->widget());
+          QVERIFY(!area->widget()->autoFillBackground());
+          if (keepReview()) capture(window, name + "-" + id);
+        }
+        management->setCurrentIndex(0);
+        window->setVisualEffect(VisualEffect::Frosted);
+      }
+      // 日志和筛选框都位于运行管理页，切换到该页后再检查实际显示和高亮。
+      if (index == 2 && colors) {
+        auto *log = window->findChild<QPlainTextEdit *>("gameLog");
+        QVERIFY(log && log->isVisible());
+        const auto foreground = [log](const QString &text) {
+          return log->document()->find(text).charFormat().foreground().color();
+        };
+        QCOMPARE(foreground("INFO"), colors->logInfo);
+        QCOMPARE(foreground("WARN"), colors->logWarn);
+        QCOMPARE(foreground("ERROR"), colors->logError);
+        QCOMPARE(foreground("Ready"), colors->ansiGreen);
+        ZML_VISUAL(hasFill(log, colors->input, 156));
+        QCOMPARE(log->palette().text().color(), colors->ink);
+        auto *filter = window->findChild<QLineEdit *>("gameLogFilter");
+        QVERIFY(filter && filter->isVisible());
+        QCOMPARE(filter->palette().placeholderText().color(),
+                 colors->placeholder);
+        filter->setText("theme");
+        const auto match = log->document()->find("theme");
+        QCOMPARE(match.charFormat().background().color(), colors->logMatch);
+        QCOMPARE(match.charFormat().foreground().color(), colors->logMatchText);
+        filter->clear();
+      }
+      if (index == 5)
         ThemeReview::resources(window, colors, reviewPath(name + "-rows"), english);
-      if (index == 3)
+      if (index == 6)
         inspectConversation(window, name, colors);
     }
 
     // 分类图标在启动时就已注册。应用新配色后复用同一批 QIcon，且没有重样。
-    auto *nav = window->findChild<QListWidget *>("settingsNavigation");
+    auto *nav = window->findChild<SettingsPage *>("settingsPage")->findChild<QListWidget *>("settingsNavigation");
     QVERIFY(nav && nav->isVisible());
-    QCOMPARE(nav->count(), 9);
+    QCOMPARE(nav->count(), 8);
+    if (colors) ZML_VISUAL(hasFill(nav, colors->input, 156));
     QList<QImage> shapes;
     const auto dpr = nav->devicePixelRatioF();
     for (int row = 0; row < nav->count(); ++row) {
@@ -489,6 +549,11 @@ class ThemeEntryTest final : public QObject {
     QCOMPARE(window->palette().window(), QApplication::palette().window());
     QVERIFY(window->styleSheet().isEmpty());
     QCOMPARE(window->style(), QApplication::style());
+    auto *bar = window->findChild<TopBar *>("launcherBar");
+    QVERIFY(bar);
+    QCOMPARE(bar->style(), QApplication::style());
+    for (auto *button : bar->findChildren<QToolButton *>())
+      QCOMPARE(button->style(), QApplication::style());
     for (auto *widget : window->findChildren<QWidget *>())
       QVERIFY2(widget->styleSheet().isEmpty(), qPrintable(widget->objectName()));
   }
@@ -506,6 +571,10 @@ class ThemeEntryTest final : public QObject {
       QCoreApplication::processEvents();
     }
     QTRY_COMPARE(window->styleSheet(), MainWindow::composedStyle(center->current()));
+    if (previous.startsWith("default:")) {
+      QCOMPARE(window->palette().window(), center->current().palette().window());
+      QCOMPARE(window->palette().text(), center->current().palette().text());
+    }
     if (previous == "builtin:zml.native") {
       verifyNative(window);
       inspectWindow(window);
@@ -518,7 +587,7 @@ class ThemeEntryTest final : public QObject {
     QTRY_VERIFY(ThemeFixture::page());
     auto *page = ThemeFixture::page();
     auto *list = page->findChild<QListWidget *>("themeLibrary");
-    QVERIFY(list && list->count() == 12); // 默认、内置分组标题和 10 张主题卡
+    QVERIFY(list && list->count() == 14); // 三种默认配色、内置分组标题和 10 张主题卡
     QCOMPARE(list->currentItem()->data(Qt::UserRole).toString(), previous);
     QCOMPARE(list->item(0)->text(), english ? "Default theme" : "默认主题");
     if (desired.isEmpty()) {
@@ -540,8 +609,8 @@ class ThemeEntryTest final : public QObject {
       return;
     }
     auto *tree = window->findChild<QTreeWidget *>("instanceTree");
-    QVERIFY(tree && tree->topLevelItem(0) && tree->topLevelItem(0)->child(0));
-    const auto liveIcon = tree->topLevelItem(0)->child(0)->icon(0);
+    QVERIFY(tree && tree->topLevelItem(0));
+    const auto liveIcon = tree->topLevelItem(0)->icon(0);
     const auto before = liveIcon.pixmap(32).toImage();
     auto *area = page->findChild<QScrollArea *>("themePreview");
     QVERIFY(area);
@@ -550,6 +619,26 @@ class ThemeEntryTest final : public QObject {
     ThemeFixture::select(list, desired);
     const auto theme = LauncherTheme::load(QDir(home), desired);
     QVERIFY(theme);
+    if (desired.startsWith("default:")) {
+      QCOMPARE(theme->source, LauncherTheme::Source::Default);
+      QCOMPARE(window->styleSheet(), initial);
+      const auto system = QApplication::palette();
+      const auto fixed = theme->palette();
+      QCOMPARE(fixed.base().color().lightness() < fixed.text().color().lightness(),
+               desired == "default:dark");
+      QCOMPARE(area->widget()->palette().text(), fixed.text());
+      QVERIFY(containsColor(area->widget()->grab().toImage(), fixed.window().color()));
+      capture(window, palette + "-preview-" + desired.sliced(8));
+      QTest::mouseClick(page->findChild<QPushButton *>("applyTheme"), Qt::LeftButton);
+      QCOMPARE(center->current().key, desired);
+      QCOMPARE(window->palette().text(), fixed.text());
+      QCOMPARE(page->findChild<QLabel *>("themePreviewTitle")->palette().windowText(),
+               fixed.windowText());
+      QCOMPARE(QApplication::palette(), system);
+      QCOMPARE(QToolTip::palette().toolTipBase(), fixed.toolTipBase());
+      capture(window, palette + '-' + desired.sliced(8));
+      return;
+    }
     QCOMPARE(theme->source, LauncherTheme::Source::BuiltIn);
     QCOMPARE(theme->key, "builtin:" + theme->id);
     if (desired == "builtin:zml.native") {
@@ -574,8 +663,8 @@ class ThemeEntryTest final : public QObject {
       page->findChild<QPushButton *>("cancelTheme")->click();
       QTRY_VERIFY(!page->isVisible());
       capture(window, palette + "-native-home");
-      QTest::mouseClick(tabs, Qt::LeftButton, {}, tabs->tabRect(4).center());
-      QCOMPARE(tabs->currentIndex(), 4);
+      QTest::mouseClick(window->findChild<QToolButton *>("settingsButton"), Qt::LeftButton);
+      QCOMPARE(tabs->currentIndex(), 7);
       verifyNative(window);
       return;
     }
@@ -605,7 +694,7 @@ class ThemeEntryTest final : public QObject {
     verifyLayout(page, false);
     auto *field = area->findChild<QLineEdit *>();
     QVERIFY(field);
-    QCOMPARE(field->palette().base().color(), theme->colors->input);
+    QCOMPARE(field->palette().base().color(), translucent(theme->colors->input, 156));
     QCOMPARE(field->palette().text().color(), theme->colors->ink);
     QCOMPARE(field->palette().placeholderText().color(),
              theme->colors->placeholder);
@@ -659,13 +748,13 @@ class ThemeEntryTest final : public QObject {
       capture(window, name + "-narrow-center");
     QTest::keyClick(library, Qt::Key_Escape);
     QTRY_VERIFY(!ThemeFixture::page());
-    QCOMPARE(tabs->currentIndex(), 4);
+    QCOMPARE(tabs->currentIndex(), 7);
     QCOMPARE(window->styleSheet(),
              MainWindow::composedStyle(theme->sheet, theme->colors));
 
     // Each preset must be able to return directly to the platform theme.
     window->resize(1200, 800);
-    QTest::mouseClick(tabs, Qt::LeftButton, {}, tabs->tabRect(0).center());
+    QTest::mouseClick(window->findChild<QToolButton *>("dockButton"), Qt::LeftButton);
     QCOMPARE(tabs->currentIndex(), 0);
     QTest::mouseClick(top, Qt::LeftButton);
     QTRY_COMPARE(ThemeFixture::page(), page);
@@ -726,14 +815,94 @@ private slots:
     auto *tabs = window->findChild<QTabBar *>("launcherTabs");
     QVERIFY(top && center && tabs && top->isVisible());
     QVERIFY(
-        top->accessibleName().contains(english ? "Switch theme" : "切换主题"));
+        top->accessibleName().contains(english ? "Appearance settings" : "外观设置"));
     const auto initial = MainWindow::composedStyle();
     const auto phase = qEnvironmentVariable("ZML_THEME_PHASE");
+    if (phase.startsWith("wallpaper-")) {
+      top->click();
+      QTRY_VERIFY(center->isVisible());
+      auto *preview = center->findChild<QLabel *>("wallpaperPreview");
+      QVERIFY(preview && !preview->pixmap().isNull());
+      QCOMPARE(center->notice().isEmpty(), phase == "wallpaper-loaded");
+      QCOMPARE(preview->pixmap().toImage().pixelColor(10, 10) == QColor(Qt::red),
+               phase == "wallpaper-loaded");
+      return;
+    }
+    if (phase.startsWith("glass-")) {
+      window->resize(720, 480);
+      top->click();
+      QTRY_VERIFY(center->isVisible());
+      auto *nav = center->findChild<QTabBar *>("appearanceTabs");
+      QVERIFY(nav);
+      QTRY_VERIFY(nav->isVisible());
+      QCOMPARE(nav->currentIndex(), 0);
+      auto *list = center->findChild<QListWidget *>("themeLibrary");
+      ThemeFixture::select(list, "builtin:zml.cloud-white");
+      capture(window, phase + "-themes");
+      QTest::mouseClick(nav, Qt::LeftButton, {}, nav->tabRect(1).center());
+      auto *glass = center->findChild<QComboBox *>("visualEffect");
+      QVERIFY(glass && glass->isVisible());
+      QVERIFY(!list->isVisible());
+      QVERIFY(!center->findChild<QPushButton *>("applyTheme")->isVisible());
+      auto *wallpaper = center->findChild<QComboBox *>("wallpaperChoice");
+      auto *preview = center->findChild<QLabel *>("wallpaperPreview");
+      QVERIFY(wallpaper && preview && !preview->pixmap().isNull());
+      QCOMPARE(wallpaper->count(), LauncherTheme::builtIn().size() + 2);
+      QCOMPARE(wallpaper->currentData().toString(), phase == "glass-off" ? QString{} : QString("builtin:zml.sakura-notes"));
+      const auto before = preview->pixmap().toImage();
+      if (phase != "glass-liquid") {
+        QTest::keyClick(wallpaper, phase == "glass-off" ? Qt::Key_End : Qt::Key_Home);
+        QVERIFY(before != preview->pixmap().toImage());
+      }
+      auto *slider = center->findChild<QSlider *>("wallpaperTransparency");
+      QVERIFY(slider && slider->isVisible());
+      QCOMPARE(slider->value(), phase == "glass-off" ? 0 : 40);
+      slider->setValue(40);
+      QCoreApplication::processEvents();
+      const auto frame = window->grab().toImage();
+      QVERIFY(qAbs(frame.pixelColor(1, frame.height() / 2).alpha() - 153) <= 1);
+      if (phase == "glass-on") {
+        auto *color = center->findChild<QPushButton *>("chooseSolidColor");
+        QVERIFY(color);
+        color->click();
+        QTRY_VERIFY(qobject_cast<QColorDialog *>(QApplication::activeModalWidget()));
+        auto *picker = qobject_cast<QColorDialog *>(QApplication::activeModalWidget());
+        picker->setCurrentColor(QColor("#214365"));
+        picker->accept();
+        QTRY_COMPARE(wallpaper->currentData().toString(), "#214365");
+        QCOMPARE(preview->pixmap().toImage().pixelColor(10, 10), QColor("#214365"));
+        const auto path = QDir(home).filePath("custom.png");
+        QImage picture(120, 80, QImage::Format_RGB32);
+        picture.fill(Qt::red);
+        QVERIFY(picture.save(path));
+        auto *choose = center->findChild<QPushButton *>("chooseWallpaper");
+        QVERIFY(choose);
+        choose->click();
+        QTRY_VERIFY(qobject_cast<QFileDialog *>(QApplication::activeModalWidget()));
+        auto *file = qobject_cast<QFileDialog *>(QApplication::activeModalWidget());
+        file->setDirectory(home);
+        file->selectFile("custom.png");
+        QVERIFY(QMetaObject::invokeMethod(file, "accept"));
+        QTRY_COMPARE(wallpaper->currentData().toString(), path);
+        QCOMPARE(preview->pixmap().toImage().pixelColor(10, 10), QColor(Qt::red));
+      }
+      QCOMPARE(glass->count(), 3);
+      QCOMPARE(glass->currentIndex(), phase == "glass-off" ? 1 : phase == "glass-liquid" ? 0 : 2);
+      QTest::keyClick(glass, phase == "glass-off" ? Qt::Key_Home :
+                             phase == "glass-liquid" ? Qt::Key_End : Qt::Key_Up);
+      QCOMPARE(glass->currentIndex(), phase == "glass-off" ? 0 : phase == "glass-liquid" ? 2 : 1);
+      capture(window, phase + "-options");
+      QTest::keyClick(nav, Qt::Key_Left);
+      QVERIFY(list->isVisible());
+      QCOMPARE(list->currentItem()->data(Qt::UserRole).toString(), "builtin:zml.cloud-white");
+      QVERIFY(center->current().key.isEmpty());
+      return;
+    }
     if (phase == "sequence" || phase == "builtin") {
       // Supply harmless local log entries before recoloring the existing
       // document.
       auto *log = window->findChild<GameLogWidget *>("homeGameLog");
-      QVERIFY(log && log->isVisible());
+      QVERIFY(log && !log->isVisible());
       log->appendLog("[10:03:00] [Preview/INFO] Local theme sample\n"
                      "[10:03:01] [Preview/WARN] Example warning\n"
                      "[10:03:02] [Preview/ERROR] Example error\n"
@@ -749,7 +918,7 @@ private slots:
       QTest::mouseClick(top, Qt::LeftButton);
       QTRY_VERIFY(ThemeFixture::page());
       auto *page = ThemeFixture::page();
-      QCOMPARE(page->windowTitle(), english ? "Theme Center" : "主题中心");
+      QCOMPARE(page->windowTitle(), english ? "Appearance Settings" : "外观设置中心");
       verifyLayout(page, false);
       auto *list = page->findChild<QListWidget *>("themeLibrary");
       QCOMPARE(list->currentItem()->text(),
@@ -785,14 +954,15 @@ private slots:
                         Qt::LeftButton);
       QTRY_VERIFY(!ThemeFixture::page());
       QCOMPARE(center->current().key, key);
-      QCOMPARE(window->styleSheet(), initial + '\n' + ThemeFixture::sheet);
+      QCOMPARE(window->styleSheet(), MainWindow::composedStyle(ThemeFixture::sheet));
+      QVERIFY(window->styleSheet().contains(ThemeFixture::sheet));
       capture(window, "06-home-applied");
     } else if (phase == "reopen") {
       QCOMPARE(center->current().key, key);
-      QCOMPARE(window->styleSheet(), initial + '\n' + ThemeFixture::sheet);
+      QCOMPARE(window->styleSheet(), MainWindow::composedStyle(ThemeFixture::sheet));
       QVERIFY(top->accessibleName().contains(title));
-      QTest::mouseClick(tabs, Qt::LeftButton, {}, tabs->tabRect(4).center());
-      auto *settings = window->findChild<SettingsPage *>();
+      QTest::mouseClick(window->findChild<QToolButton *>("settingsButton"), Qt::LeftButton);
+      auto *settings = window->findChild<SettingsPage *>("settingsPage");
       QTRY_VERIFY(settings && settings->isVisible());
       auto *entry = settings->findChild<QPushButton *>("openThemeCenter");
       QVERIFY(entry && entry->isVisible() && entry->isEnabled());
@@ -814,7 +984,7 @@ private slots:
       QTest::mouseClick(page->findChild<QPushButton *>("cancelTheme"),
                         Qt::LeftButton);
       QCOMPARE(center->current().key, key);
-      QCOMPARE(window->styleSheet(), initial + '\n' + ThemeFixture::sheet);
+      QCOMPARE(window->styleSheet(), MainWindow::composedStyle(ThemeFixture::sheet));
       // 系统配色改变后仍保留已应用的主题，预览及操作栏使用各自的样式。
       darkPalette();
       QTRY_COMPARE(window->styleSheet(),
@@ -898,7 +1068,7 @@ private slots:
                           Qt::LeftButton);
         QCOMPARE(center->current().key, QFileInfo(file).completeBaseName());
         QVERIFY(!ThemeColors::current());
-        QCOMPARE(window->styleSheet(), initial + '\n' + ThemeFixture::sheet);
+        QCOMPARE(window->styleSheet(), MainWindow::composedStyle(ThemeFixture::sheet));
       }
       QTest::mouseClick(center->findChild<QPushButton *>("restoreDefaultTheme"),
                         Qt::LeftButton);

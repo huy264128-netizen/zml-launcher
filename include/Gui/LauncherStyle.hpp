@@ -4,6 +4,9 @@
 
 class LauncherStyle final : public QProxyStyle {
 public:
+  int pixelMetric(PixelMetric metric, const QStyleOption *option = nullptr,
+                  const QWidget *widget = nullptr) const override;
+
   QIcon standardIcon(StandardPixmap icon, const QStyleOption *option = nullptr,
                      const QWidget *widget = nullptr) const override;
 

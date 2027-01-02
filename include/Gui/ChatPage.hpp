@@ -34,6 +34,7 @@ public:
     navigation = std::move(handler);
   }
   void reloadInstances();
+  void followInstance(const QString &directory);
   void setSessionDirectory(const QDir &profile);
 
 signals:

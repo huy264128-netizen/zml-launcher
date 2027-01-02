@@ -724,10 +724,12 @@ data: {"candidates":[{"content":{"parts":[{"text":"案"}]},"finishReason":"STOP"
     QVERIFY(top);
     const auto controls =
         top->findChildren<QToolButton *>(Qt::FindDirectChildrenOnly);
-    QCOMPARE(controls.size(), 4);
+    QCOMPARE(controls.size(), 5);
     const auto control = [top](const QString &name) {
       return top->findChild<QToolButton *>(name, Qt::FindDirectChildrenOnly);
     };
+    auto *brand = control("launcherBrand");
+    QVERIFY(brand && brand->isVisible());
     auto *theme = control("themeButton");
     auto *minimize = control("windowMinimizeButton");
     auto *maximize = control("windowMaximizeButton");

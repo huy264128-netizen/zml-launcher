@@ -108,12 +108,12 @@ struct Paths {
 
 void validateVersion(const QJsonObject &version) {
     static const QSet<QString> fields{"minecraft", "forge", "neoforge", "fabric", "optifine",
-                                      "liteloader", "rift", "cleanroom", "quilt"};
+                                      "liteloader", "rift", "cleanroom", "quilt", "mmcPatchHash"};
     if (!version.contains("minecraft")) fail(invalidManifest());
     for (auto it = version.constBegin(); it != version.constEnd(); ++it) {
         const auto name = it.key();
         const auto token = it.value().toString();
-        if (!fields.contains(name) || !safeName(token) || token.size() > 128 || token.startsWith('.'))
+        if ((name == "mmcPatchHash" && !token.contains(QRegularExpression(R"(\A[0-9a-f]{64}\z)"))) || !fields.contains(name) || !safeName(token) || token.size() > 128 || token.startsWith('.'))
             fail(QCoreApplication::translate("CloudStorage", "实例清单中的版本号或加载器无效。"));
     }
 }
@@ -131,6 +131,7 @@ QJsonObject portableVersion(const Spec &spec) {
     add("liteloader", spec.liteloaderVersion);
     add("rift", spec.riftVersion);
     add("cleanroom", spec.cleanroomLoaderVersion);
+    add("mmcPatchHash", spec.mmcPatchHash);
     if constexpr (requires { spec.quiltVersion; }) add("quilt", spec.quiltVersion);
     validateVersion(version);
     return version;

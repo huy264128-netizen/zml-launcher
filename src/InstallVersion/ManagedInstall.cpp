@@ -56,7 +56,7 @@ ManagedInstall::ManagedInstall(GameInstaller &installer, const DotMinecraft &roo
     });
     connect(&installer, &GameInstaller::installationTaskAdded, this,
             [this](const QString &id, DownloadTaskPtr task) {
-        if (this->receiver && id == name && (stage == Stage::Vanilla || stage == Stage::Loader))
+        if (this->receiver && id == name && (stage == Stage::Vanilla || stage == Stage::Loader || stage == Stage::Repair))
             emit taskAdded(std::move(task));
     });
     connect(&installer, &GameInstaller::installationFailed, this,
@@ -82,6 +82,10 @@ void ManagedInstall::fail(const QString &error, const QString &path) {
 
 void ManagedInstall::start(const QString &instanceName) {
     if (!receiver) { done(); return; }
+    if (!required.mmcPatchHash.isEmpty()) {
+        fail(tr("缺少匹配的 MMC 自定义版本，请重新导入原始整合包。"));
+        return;
+    }
     const auto &mc = required.minecraftVersion;
     if (mc.trimmed().isEmpty() || mc == "." || mc == ".." || mc.contains('/') ||
         mc.contains('\\') || mc.contains(':') || mc.contains(QChar::Null)) {
@@ -119,6 +123,21 @@ void ManagedInstall::start(const QString &instanceName) {
     reservedName = instanceName;
     if (installer.completedManifests.test(GameInstaller::Vanilla)) installVanilla();
     else installer.fetchVanillaManifest();
+}
+
+void ManagedInstall::repairMmc(const Version &version) {
+    if (!receiver) { done(); return; }
+    if (installer.isInstalling()) { fail(tr("安装器正在执行其他安装。")); return; }
+    if (required.mmcPatchHash.isEmpty() || !version.canUseForIndependentInstance() || version.spec != required) {
+        fail(tr("缺少匹配的 MMC 自定义版本，请重新导入原始整合包。"));
+        return;
+    }
+    target = version;
+    name = target.directory.dirName();
+    stage = Stage::Repair;
+    emit installing(tr("正在补齐 Prism / MultiMC 游戏文件…"));
+    if (!receiver) { done(); return; }
+    installer.installJson(root, target, true);
 }
 
 void ManagedInstall::installVanilla() {

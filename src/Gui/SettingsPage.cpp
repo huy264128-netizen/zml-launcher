@@ -1,3 +1,4 @@
+#include "CardGlass_p.hpp"
 #include "Gui/SettingsPage.hpp"
 #include "LauncherIcon_p.hpp"
 #include "LauncherSpacing_p.hpp"
@@ -12,33 +13,13 @@
 #include <QScrollArea>
 #include <QSignalBlocker>
 #include <QStackedWidget>
-#include <QStyledItemDelegate>
+#include <QStyle>
 #include <QTimer>
 #include <QVBoxLayout>
 #include <utility>
 
 namespace {
-// 列表按视口宽度询问行高，绘制时还会扣除间距和样式内边距。
-// 先取空白行的内容区，再由标准委托计入图标并按实际宽度换行。
-class CategoryDelegate final : public QStyledItemDelegate {
-public:
-  using QStyledItemDelegate::QStyledItemDelegate;
-
-  QSize sizeHint(const QStyleOptionViewItem &option,
-                 const QModelIndex &index) const override {
-    auto measured = option;
-    const auto *list = qobject_cast<const QListView *>(option.widget);
-    if (list && measured.rect.isValid()) {
-      measured.rect.adjust(0, 0, -2 * list->spacing(), 0);
-      measured.features |= QStyleOptionViewItem::HasDisplay;
-      measured.rect = list->style()->subElementRect(
-          QStyle::SE_ItemViewItemText, &measured, list);
-    }
-    return QStyledItemDelegate::sizeHint(measured, index);
-  }
-};
-
-// 分类始终对应右侧的一个页面。Ctrl+点击或空白区点击不能取消高亮。
+// Ctrl+点击或空白区点击不能取消当前分类的高亮。
 class CategoryList final : public QListWidget {
 public:
   using QListWidget::QListWidget;
@@ -240,20 +221,22 @@ void SettingsSection::setState(State state) {
 SettingsPage::SettingsPage(QWidget *parent) : QWidget(parent) {
   setObjectName("settingsPage");
   setAccessibleName(tr("设置"));
-  auto *layout = new QHBoxLayout(this);
+  setProperty("standaloneCards", true);
+  auto *layout = new QVBoxLayout(this);
   layout->setContentsMargins(LauncherSpacing::page);
-  layout->setSpacing(14);
+  layout->setSpacing(10);
   navigation = new CategoryList(this);
   navigation->setObjectName("settingsNavigation");
   navigation->setAccessibleName(tr("设置分类"));
-  navigation->setAccessibleDescription(tr("使用上、下方向键切换分类"));
+  navigation->setAccessibleDescription(tr("使用左、右方向键切换分类"));
   navigation->setFocusPolicy(Qt::StrongFocus);
   navigation->setSelectionMode(QAbstractItemView::SingleSelection);
-  navigation->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
-  navigation->setVerticalScrollMode(QAbstractItemView::ScrollPerPixel);
-  navigation->setItemDelegate(new CategoryDelegate(navigation));
+  navigation->setFlow(QListView::LeftToRight);
+  navigation->setWrapping(false);
+  navigation->setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+  navigation->setHorizontalScrollMode(QAbstractItemView::ScrollPerPixel);
   navigation->setTextElideMode(Qt::ElideRight);
-  navigation->setWordWrap(true);
+  navigation->setWordWrap(false);
   navigation->setResizeMode(QListView::Adjust);
   navigation->setSpacing(2);
   navigation->setCursor(Qt::PointingHandCursor);
@@ -263,6 +246,7 @@ SettingsPage::SettingsPage(QWidget *parent) : QWidget(parent) {
 
   auto *panel = new QFrame(this);
   panel->setObjectName("settingsPanel");
+  new zml::render::CardGlass(panel);
   layout->addWidget(panel, 1);
   auto *column = new QVBoxLayout(panel);
   column->setContentsMargins(LauncherSpacing::panel);
@@ -451,7 +435,8 @@ void SettingsPage::refreshCurrentPage() {
   if (key.isEmpty() || !isVisible())
     return;
   auto &entry = entries[key];
-  title->setText(entry.page.title);
+  title->setToolTip(entry.page.title);
+  title->setText(title->fontMetrics().elidedText(entry.page.title, Qt::ElideRight, 360));
   if (!entry.section) {
     auto *area = qobject_cast<QScrollArea *>(entry.container);
     auto *parent = area ? area->viewport() : entry.container;
@@ -505,12 +490,10 @@ void SettingsPage::updateNavigationSize() {
   if (!navigation)
     return;
   const int unit = qMax(16, navigation->fontMetrics().height());
-  const bool compact = width() < qMax(820, unit * 44);
-  // 给较长的译名留出空间，动态添加分类时保持表单宽度稳定。
-  navigation->setFixedWidth(compact ? qBound(130, unit * 10, 176)
-                                    : qBound(180, unit * 13, 260));
   const int side = qMax(20, unit);
   navigation->setIconSize({side, side});
+  navigation->setFixedHeight(side + 32 +
+      navigation->style()->pixelMetric(QStyle::PM_ScrollBarExtent));
 }
 
 void SettingsPage::resizeEvent(QResizeEvent *event) {

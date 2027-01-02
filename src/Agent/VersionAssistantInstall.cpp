@@ -336,7 +336,7 @@ private:
           item.usingVersion->directory.absolutePath() ==
               version.directory.absolutePath() &&
           sameSpec(item.requiredVersion, version.spec)) {
-        plan.summary["requiredMajor"] = version.requiredJavaMajorVersion();
+        version.javaRequirement().describe(plan.summary);
         plan.summary["verifiedDependencies"] = plan.install.has_value();
         plan.summary["javaSelectionChanged"] = false;
         return success();

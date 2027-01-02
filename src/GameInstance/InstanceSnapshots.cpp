@@ -262,6 +262,7 @@ Tree readLocalSnapshot(const Location &loc, const QString &path) {
   tree.created = record.info.created;
   tree.instance = loc.name();
   tree.versions = spec(state["versions"].toObject());
+  tree.caseSensitiveConfig = tree.versions.contains("mmcPatchHash") && caseSensitiveDirectory(loc.root);
   require(tree.versions == state["versions"].toObject(), QCoreApplication::translate("GameInstance", "快照版本要求无效。"));
   tree.runtime = state["runtime"].toObject();
   validateSettings(tree.runtime);

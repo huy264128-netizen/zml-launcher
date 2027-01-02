@@ -589,6 +589,7 @@ FileIdentity identity(const QDir &dir) {
 
 QJsonObject config(const VersionSpec &spec) {
   QJsonObject result;
+  if (!spec.mmcPatchHash.isEmpty()) result.insert("mmcPatchHash", spec.mmcPatchHash);
   for (const auto &c : components)
     if (!(spec.*c.value).isEmpty())
       result.insert(c.key, spec.*c.value);

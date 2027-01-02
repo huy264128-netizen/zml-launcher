@@ -1,4 +1,6 @@
 #include "Gui/LauncherPages.hpp"
+#include "LauncherIcon_p.hpp"
+#include <QListWidget>
 #include "../Agent/DownloadAssistant_p.hpp"
 #include "Account/SkinService.hpp"
 #include "Automation/InstanceAutomation.hpp"
@@ -280,8 +282,7 @@ struct StorageCoordinator {
 HomePage *registerLauncherPages(TabManager &tabManager, AppContext &context, DownloadManager &downloads,
                                 GameInstaller &managementInstaller) {
   zml::agent::detail::observeDownloads(downloads);
-  auto *home = new HomePage(context, downloads, nullptr, &managementInstaller);
-  tabManager.createTab(QObject::tr("首页"), home);
+  auto *home = new HomePage(context, downloads, nullptr, &managementInstaller, &tabManager);
   auto *management = home->instancePanel();
   auto &policies = management->automation();
   const auto protection = policies.changeGuards();
@@ -290,9 +291,11 @@ HomePage *registerLauncherPages(TabManager &tabManager, AppContext &context, Dow
   QObject::connect(&home->runSessions(), &RunSessionManager::gameExited,
                    &policies, &zml::automation::InstanceAutomation::gameExited);
   auto *downloadCenter = new DownloadCenterWidget(downloads);
-  tabManager.createTab(QObject::tr("下载中心"), downloadCenter);
+  tabManager.createTab(QObject::tr("下载中心"), downloadCenter, TabManager::Entry::Tab, LauncherIcon::make(LauncherIcon::Downloads));
   auto *resourceDownload = new ResourceDownloadPage(context, downloads, {});
   resourceDownload->setChangeGuards(protection);
+  QObject::connect(home, &HomePage::selectedInstanceChanged, resourceDownload, &ResourceDownloadPage::followInstance);
+  resourceDownload->followInstance(home->selectedInstanceDirectory());
   home->setCloseGuard([resources = QPointer<ResourceDownloadPage>(resourceDownload)] {
     return resources && resources->hasActiveWork();
   });
@@ -303,7 +306,7 @@ HomePage *registerLauncherPages(TabManager &tabManager, AppContext &context, Dow
   QObject::connect(management, &InstanceManagementPage::instancesChanged,
                    resourceDownload, &ResourceDownloadPage::reloadInstances);
   QObject::connect(home, &HomePage::gameDirectorySaved, resourceDownload, &ResourceDownloadPage::reloadInstances);
-  tabManager.createTab(QObject::tr("资源下载"), resourceDownload);
+  tabManager.createTab(QObject::tr("资源下载"), resourceDownload, TabManager::Entry::Tab, LauncherIcon::make(LauncherIcon::Explore));
   QObject::connect(resourceDownload, &ResourceDownloadPage::modpackImportRequested,
                    management, [&tabManager, home, management, resourceDownload](
                        const QString &sourceId, const ModFile &file) {
@@ -314,7 +317,7 @@ HomePage *registerLauncherPages(TabManager &tabManager, AppContext &context, Dow
               : QObject::tr("实例管理正忙，请稍后再导入整合包。"));
       return;
     }
-    tabManager.selectTab(home);
+    tabManager.selectTab(management);
     management->importOnlineModpack(sourceId, file);
   });
   QObject::connect(management, &InstanceManagementPage::downloadModsRequested,
@@ -357,7 +360,6 @@ HomePage *registerLauncherPages(TabManager &tabManager, AppContext &context, Dow
         const auto visit = [&tabManager, home, root, game, id = *target.identity] {
           if (!home || home->isClosing() || !home->openInstanceSettingsFor(root, game, id))
             return false;
-          tabManager.selectTab(home);
           return true;
         };
         if (home->selectedInstanceDirectory() == game) return visit();
@@ -422,6 +424,7 @@ HomePage *registerLauncherPages(TabManager &tabManager, AppContext &context, Dow
     return targets;
   });
   chat->setSessionDirectory(context.launcherProfileDir);
+  QObject::connect(home, &HomePage::selectedInstanceChanged, chat, &ChatPage::followInstance);
   QObject::connect(chat, &ChatPage::instanceResourcesChanged, management, &InstanceManagementPage::refreshResources);
   QObject::connect(chat, &ChatPage::instanceResourcesChanged, resourceDownload, &ResourceDownloadPage::reloadInstances);
   QObject::connect(chat, &ChatPage::instanceModsChanged, management, &InstanceManagementPage::refreshMods);
@@ -429,8 +432,9 @@ HomePage *registerLauncherPages(TabManager &tabManager, AppContext &context, Dow
   QObject::connect(management, &InstanceManagementPage::rootsRefreshed, chat, &ChatPage::reloadInstances);
   QObject::connect(management, &InstanceManagementPage::instancesChanged, chat, &ChatPage::reloadInstances);
   QObject::connect(home, &HomePage::gameDirectorySaved, chat, &ChatPage::reloadInstances);
-  tabManager.createTab(QObject::tr("助手"), chat);
+  tabManager.createTab(QObject::tr("助手"), chat, TabManager::Entry::Tab, LauncherIcon::make(LauncherIcon::Assistant));
 
+  tabManager.sidebarPages << resourceDownload << chat;
   auto *settings = new SettingsPage;
   const QPointer<HomePage> homeRef(home);
   const QPointer<InstanceManagementPage> managementRef(management);
@@ -507,6 +511,9 @@ HomePage *registerLauncherPages(TabManager &tabManager, AppContext &context, Dow
   // 30 accounts 游戏账号
   AccountsSettingsSection::Services accountServices;
   accountServices.owner = homeRef;
+  accountServices.skinChanged = [homeRef](QUuid player, const QImage &skin) {
+    if (homeRef) homeRef->setPlayerSkin(player, skin);
+  };
   accountServices.skins = home->settingsSkinService();
   accountServices.access = [homeRef] {
     return homeRef ? homeRef->accountsSettingsAccess() : AccountsSettingsSection::Access{};
@@ -540,7 +547,16 @@ HomePage *registerLauncherPages(TabManager &tabManager, AppContext &context, Dow
     homeRef->applyDefaultAccountChange();
     return true;
   };
-  registerSection(makeAccountsSettingsPage(context, std::move(accountServices)));
+  auto *accounts = new SettingsPage;
+  accounts->setObjectName("accountCenter");
+  accounts->setAccessibleName(QObject::tr("账户中心"));
+  accounts->findChild<QListWidget *>("settingsNavigation")->hide();
+  auto accountPage = makeAccountsSettingsPage(context, std::move(accountServices));
+  accountPage.title = accounts->accessibleName();
+  if (!accounts->registerPage(std::move(accountPage))) qWarning() << "Failed to register account center";
+  QObject::connect(accounts, &SettingsPage::closeBlocked, accounts, [&tabManager, accounts] {
+    tabManager.selectTab(accounts);
+  });
 
   // 40 downloads 下载与网络
   registerSection(DownloadsSettingsSection::page(
@@ -704,10 +720,16 @@ HomePage *registerLauncherPages(TabManager &tabManager, AppContext &context, Dow
                      if (settingsRef)
                        tabManager.selectTab(settingsRef);
                    });
-  tabManager.createTab(QObject::tr("设置"), settings);
+  tabManager.createTab(QObject::tr("设置"), settings, TabManager::Entry::Settings, LauncherIcon::make(LauncherIcon::General));
+  tabManager.createTab(QObject::tr("账户中心"), accounts, TabManager::Entry::Account, LauncherIcon::make(LauncherIcon::Accounts));
+
 
   QObject::connect(home, &HomePage::settingsRequested, settings,
-                   [&tabManager, settingsRef](const QString &key) {
+                   [&tabManager, settingsRef, accounts](const QString &key) {
+                     if (key == "accounts") {
+                       tabManager.selectTab(accounts);
+                       return;
+                     }
                      if (settingsRef && settingsRef->selectPage(key))
                        tabManager.selectTab(settingsRef);
                    });

@@ -16,6 +16,7 @@ void Instance::readConfig() {
   KVConfigManager manager(config);
   manager.bind("selectedJvm", selectedJvm, QString{});
   manager.bind("useGraalVM", useGraalVM, false);
+  manager.bind("useSandbox", useSandbox, false);
   manager.bind("usePrimeRun", usePrimeRun, false);
   manager.bind("selectedOfflineAccount", selectedOfflineAccount, QString{});
   manager.bind("selectedOnlineAccount", selectedOnlineAccount, QString{});
@@ -29,7 +30,26 @@ void Instance::readConfig() {
   manager.bind("liteloaderVersion", requiredVersion.liteloaderVersion, QString{});
   manager.bind("riftVersion", requiredVersion.riftVersion, QString{});
   manager.bind("cleanroomLoaderVersion", requiredVersion.cleanroomLoaderVersion, QString{});
+  manager.bind("mmcPatchHash", requiredVersion.mmcPatchHash, QString{});
   manager.initialize();
+
+  QString timestamp;
+  KVConfigManager usage(QFileInfo(config).dir().filePath("usage.json"));
+  usage.bind("lastOpenedMs", timestamp);
+  usage.read();
+  const auto value = timestamp.toLongLong();
+  lastOpenedMs = value > 0 ? value : 0;
+}
+
+void Instance::recordOpened(qint64 timestampMs) {
+  if (timestampMs <= 0 || config.isEmpty()) return;
+  lastOpenedMs = timestampMs;
+  // 启动快照可能比当前设置旧，单独写入时间以免覆盖用户的修改。
+  auto timestamp = QString::number(timestampMs);
+  KVConfigManager usage(QFileInfo(config).dir().filePath("usage.json"));
+  usage.bind("lastOpenedMs", timestamp);
+  if (auto saved = usage.save(); !saved)
+    qWarning() << "Failed to save instance usage" << saved.error();
 }
 
 void Instance::writeConfig() {
@@ -41,6 +61,7 @@ std::expected<void, QString> Instance::saveConfig(ConfigWriteBatch *batch) {
   KVConfigManager manager(config);
   manager.bind("selectedJvm", selectedJvm);
   manager.bind("useGraalVM", useGraalVM);
+  manager.bind("useSandbox", useSandbox);
   manager.bind("usePrimeRun", usePrimeRun);
   manager.bind("selectedOfflineAccount", selectedOfflineAccount);
   manager.bind("selectedOnlineAccount", selectedOnlineAccount);
@@ -54,6 +75,7 @@ std::expected<void, QString> Instance::saveConfig(ConfigWriteBatch *batch) {
   manager.bind("liteloaderVersion", requiredVersion.liteloaderVersion);
   manager.bind("riftVersion", requiredVersion.riftVersion);
   manager.bind("cleanroomLoaderVersion", requiredVersion.cleanroomLoaderVersion);
+  manager.bind("mmcPatchHash", requiredVersion.mmcPatchHash);
   return batch ? manager.stage(*batch) : manager.save();
 }
 
@@ -91,7 +113,10 @@ JvmArgs Instance::getJvmArgs() const {
   QStringList arguments;
   for (const auto &entry : jvmArguments)
     arguments.append(entry.arguments);
-  return parseJvmArgs(arguments);
+  auto result = parseJvmArgs(arguments);
+  for (const auto &entry : jvmArguments)
+    if (!entry.blocked.isEmpty()) result.blockInherited(entry.blocked);
+  return result;
 }
 
 QString Instance::modsConfigPath() const {

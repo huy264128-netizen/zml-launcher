@@ -1,10 +1,16 @@
 #include "JvmArgManager/JvmArgs.hpp"
 
+#include <QDir>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <algorithm>
 
 namespace {
+QString normalizedCoordinate(QString name) {
+  if (name.endsWith("@jar")) name.chop(4);
+  return name;
+}
+
 QString identityFor(const QStringList &arguments) {
   // 编码整个 token 序列，避免空格、引号和 token 边界造成误去重。
   return QString::fromUtf8(
@@ -84,10 +90,13 @@ JvmArgs JvmArgs::mergedOver(const JvmArgs &additional) const {
   JvmArgs result = *this;
   result.resolvePending();
   // 新集合的 flags 不直接导入，只有通过旧 flags 筛选的参数才生成 flags。
-  for (const auto &argument : additional.alternativeArgs)
-    result.addArg(argument);
-  for (const auto &argument : additional.pendingArgs)
-    result.addArg(argument);
+  const auto inherit = [&](const JvmArg &argument) {
+    if (!denied.deniesArgument(argument))
+      result.addArg(argument);
+  };
+  for (const auto &argument : additional.alternativeArgs) inherit(argument);
+  for (const auto &argument : additional.pendingArgs) inherit(argument);
+  result.denied.unite(additional.denied);
   result.resolvePending();
   return result;
 }
@@ -98,4 +107,78 @@ QStringList JvmArgs::toArgs() {
   for (const auto &argument : alternativeArgs)
     result.append(argument.toArgs());
   return result;
+}
+
+bool JvmDenyList::deniesArgument(const JvmArg &argument) const {
+  if (identities.contains(argument.identity)) return true;
+  if (!identities.contains("gc") || argument.argContent.size() != 1) return false;
+  for (const auto &collector : jvmCollectors)
+    if (argument.argContent.first() == QLatin1StringView(collector.option)) return true;
+  return false;
+}
+
+void JvmDenyList::denyLibrary(const QString &coordinate) {
+  libraries.insert(normalizedCoordinate(coordinate));
+}
+
+void JvmDenyList::denyLibraryPath(const QString &relative) {
+  paths.insert(QDir::cleanPath(relative));
+}
+
+bool JvmDenyList::deniesLibrary(const QString &coordinate) const {
+  return libraries.contains(normalizedCoordinate(coordinate));
+}
+
+bool JvmDenyList::deniesNative(const QString &coordinate, const QString &classifier) const {
+  if (libraries.isEmpty()) return false;
+  const auto suffix = coordinate.section('@', 1);
+  const auto extension = suffix.isEmpty() ? QString{} : '@' + suffix;
+  return deniesLibrary(coordinate.section('@', 0, 0).section(':', 0, 2) + ':' + classifier + extension);
+}
+
+void JvmDenyList::unite(const JvmDenyList &other) {
+  identities.unite(other.identities);
+  libraries.unite(other.libraries);
+  paths.unite(other.paths);
+}
+
+void JvmDenyList::filterLibraryPaths(QStringList &argv, const QDir &game, const QDir &globalLibraries,
+                                     const QDir &localLibraries, const QString &separator,
+                                     const QSet<QString> &retained) const {
+  if (paths.isEmpty()) return;
+  QSet<QString> blocked;
+  for (const auto &relative : paths) {
+    blocked.insert(globalLibraries.absoluteFilePath(relative));
+    blocked.insert(localLibraries.absoluteFilePath(relative));
+  }
+  blocked.subtract(retained);
+  if (blocked.isEmpty()) return;
+  static const QSet<QString> options{"-p", "--module-path", "--upgrade-module-path",
+                                     "-cp", "-classpath", "--class-path", "-Djava.class.path", "--patch-module"};
+  for (qsizetype i = 0; i < argv.size(); ++i) {
+    const auto option = argv.at(i).section('=', 0, 0);
+    if (!options.contains(option)) continue;
+    const auto first = i;
+    const bool attached = argv.at(i).contains('=');
+    if (!attached && option == "-Djava.class.path") continue;
+    if (!attached && ++i >= argv.size()) break;
+    auto &argument = argv[i];
+    auto start = attached ? option.size() + 1 : 0;
+    if (option == "--patch-module") {
+      const auto module = argument.indexOf('=', start);
+      if (module < 0) continue;
+      start = module + 1;
+    }
+    auto items = argument.mid(start).split(separator);
+    if (!items.removeIf([&](const QString &item) {
+          const auto path = game.absoluteFilePath(QDir::fromNativeSeparators(item));
+          return blocked.contains(QDir::cleanPath(path));
+        })) continue;
+    if (items.isEmpty()) {
+      argv.remove(first, i - first + 1);
+      i = first - 1;
+    } else {
+      argument = argument.left(start) + items.join(separator);
+    }
+  }
 }

@@ -26,6 +26,12 @@ constexpr Option options[] = {
 };
 
 QString singleTokenIdentity(const QString &token) {
+  if (token.startsWith("-XX:MaxHeapSize=")) return "-Xmx";
+  if (token.startsWith("-XX:InitialHeapSize=")) return "-Xms";
+  if (token.startsWith("-XX:ThreadStackSize=")) return "-Xss";
+  if (token == "-Xlog:gc" || token == "-verbose:gc" || token == "-Xlog:gc=debug" || token == "-Xlog:gc=trace") return "-Xlog:gc";
+  if (token == "-ea" || token == "-da" || token == "-enableassertions" || token == "-disableassertions")
+    return "-ea";
   if (token.startsWith("-Djava.class.path="))
     return QStringLiteral("--class-path");
   for (const auto *prefix : {"-Xmx", "-Xms", "-Xss"}) {

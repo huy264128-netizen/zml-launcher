@@ -69,7 +69,7 @@ Result<QJsonObject> dependencies(const QDir &game, bool version) {
   const auto fields = config->object();
   if (version && fields.contains("managed") && fields.value("managed") != false)
     return std::unexpected(QCoreApplication::translate("InstallVersion", "不能导出共享托管版本。"));
-  for (const auto *key : {"optifineVersion", "liteloaderVersion", "riftVersion", "cleanroomLoaderVersion"})
+  for (const auto *key : {"mmcPatchHash", "optifineVersion", "liteloaderVersion", "riftVersion", "cleanroomLoaderVersion"})
     if (fields.contains(key) && fields.value(key) != "")
       return std::unexpected(QCoreApplication::translate("InstallVersion", "此加载器无法用标准 .mrpack 依赖表达：%1").arg(key));
 

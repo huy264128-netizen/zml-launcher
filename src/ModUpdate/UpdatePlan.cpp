@@ -195,6 +195,7 @@ Result<void> checkTarget(const Target &target) {
         {"optifineVersion", s.optifineVersion},
         {"liteloaderVersion", s.liteloaderVersion},
         {"riftVersion", s.riftVersion},
+        {"mmcPatchHash", s.mmcPatchHash},
         {"cleanroomLoaderVersion", s.cleanroomLoaderVersion}};
     for (auto it = fields.cbegin(); it != fields.cend(); ++it)
       if ((!target.versionAsInstance || data->contains(it.key())) &&

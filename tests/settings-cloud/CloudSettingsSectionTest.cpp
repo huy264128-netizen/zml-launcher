@@ -1,3 +1,4 @@
+#include "../FieldFill.hpp"
 #include "AppContext/AppCredentials.hpp"
 #include "Gui/CloudSettingsSection.hpp"
 #include "AppContext/AppContext.hpp"
@@ -759,7 +760,7 @@ void CloudSettingsSectionTest::layoutAndPalette() {
   QApplication::setPalette(dark);
   QTRY_VERIFY(sheet != window.styleSheet());
   QTRY_COMPARE(name->palette().color(QPalette::Base),
-               dark.color(QPalette::Base));
+               zml::test::fieldFill(dark));
   QCOMPARE(name->text(), "S3");
   auto *endpoint = section->findChild<QLineEdit *>("storageEndpoint");
   QVERIFY(endpoint->palette().color(QPalette::PlaceholderText).lightness() >

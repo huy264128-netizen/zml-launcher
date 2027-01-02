@@ -18,6 +18,7 @@ class InstanceResourcesWidget;
 class InstanceSettingsForm;
 class QScrollArea;
 class QTabWidget;
+class TabManager;
 class QComboBox;
 class QLineEdit;
 class QCheckBox;
@@ -32,7 +33,8 @@ class QTemporaryDir;
 class InstanceManagementPage final : public QWidget {
     Q_OBJECT
 public:
-    InstanceManagementPage(AppContext &context, GameInstaller &installer, QWidget *parent = nullptr);
+    InstanceManagementPage(AppContext &context, GameInstaller &installer, QWidget *parent = nullptr,
+                           TabManager *workspace = nullptr);
     ~InstanceManagementPage() override;
     int heightForWidth(int width) const override;
     static QDir defaultMinecraftDirectory();
@@ -107,6 +109,8 @@ private:
     void rebuildTree();
     void editInstance(const QString &name);
     void refreshVersions();
+    void refreshMmcVersions(const QString &hash);
+    void updateMmcSelection();
     void refreshLoaders(bool reset);
     void setupSettings();
     void updateSettingCards();
@@ -128,12 +132,14 @@ private:
     InstanceTreeWidget *tree = nullptr;
     QComboBox *directories;
     QComboBox *minecraftVersion;
+    QComboBox *mmcVersion;
     std::array<QComboBox *, 8> loaders{};
     QLineEdit *instanceName;
     QCheckBox *asVersion;
     QLabel *heading;
     QLabel *status;
     QTabWidget *tabs;
+    QTabWidget *resourceTabs;
     QWidget *settings;
     InstalledModsWidget *mods;
     QList<InstanceResourcesWidget *> resourcePages;

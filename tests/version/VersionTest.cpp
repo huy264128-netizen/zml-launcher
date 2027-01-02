@@ -122,6 +122,169 @@ private slots:
         QVERIFY(save("base", base));
     }
 
+    void versionArgumentDenyList() {
+        const auto config = minecraft.filePath("versions/base/zml/version.json");
+        QVERIFY(write(config, R"({"jvmArgsDeny":["-Xmx","-Dsource"],"jvmArgsOverride":["-Dsource=version"]})"));
+        auto v = version("base");
+        QVERIFY(v.loadJson());
+        const auto preview = v.mergedJvmArguments({});
+        QVERIFY(preview && preview->filter("-Xmx").isEmpty() && preview->contains("-Dsource=version"));
+        auto plan = v.prepareLaunch(context);
+        QVERIFY(plan && plan->jvmArguments.filter("-Xmx").isEmpty());
+        context.instanceJvmArguments = parseJvmArgs({"-Xmx3G"});
+        context.instanceJvmArguments.blockInherited("-Dsource");
+        plan = v.prepareLaunch(context);
+        QVERIFY(plan && plan->jvmArguments.contains("-Xmx3G") && !plan->jvmArguments.contains("-Dsource=version"));
+        for (const auto bad : {"false", "[1]", R"([""])", R"(["  "])"}) {
+            QVERIFY(write(config, QByteArray(R"({"jvmArgsDeny":)") + bad + "}"));
+            QVERIFY(!v.loadJson());
+            QCOMPARE(v.mergedJvmArguments({}).value(), *preview);
+        }
+        QVERIFY(save("child", {{"id","child"}, {"inheritsFrom","base"}}));
+        auto child = version("child");
+        QVERIFY(child.loadJson());
+        QVERIFY(child.mergedJvmArguments({})->contains("-Xmx1G"));
+    }
+
+    void deniedLibraries() {
+        base["libraries"] = QJsonArray{QJsonObject{{"name", "test:core:1"}},
+            native("custom/native.jar"), artifact("test:core:2:extra", "extra.jar", "keep")};
+        base["arguments"] = QJsonObject{{"jvm", QJsonArray{
+            "-p", "${library_directory}/custom/core.jar${classpath_separator}${library_directory}/extra.jar",
+            "--upgrade-module-path=${library_directory}/custom/core.jar",
+            "--patch-module", "demo=${library_directory}/custom/native.jar"}}};
+        QVERIFY(save("base", base));
+        QVERIFY(write(minecraft.filePath("versions/base/zml/denyLibraries.json"), R"(["test:core:2:extra"])"));
+        QVERIFY(save("child", {{"id","child"}, {"inheritsFrom","base"}, {"libraries",
+            QJsonArray{artifact("test:core:2", "custom/core.jar", "global")}}}));
+        auto v = version("child");
+        const auto path = v.directory.filePath("zml/denyLibraries.json");
+        QVERIFY(v.loadJson());
+        QCOMPARE(v.installationPlan(minecraft)->files.size(), 4);
+        QVERIFY(write(path, R"(["test:core:1","test:core:2:extra"])"));
+        QVERIFY(v.loadJson());
+        QCOMPARE(v.installationPlan(minecraft)->files.size(), 3);
+        QVERIFY(write(v.directory.filePath("zml/version.json"), R"({"enableLibOverride":true})"));
+        const auto local = v.directory.filePath("libraries/custom/core.jar");
+        QVERIFY(write(local, "broken"));
+        QVERIFY(write(path, R"(["test:core:2@jar","test:native:1:natives-linux-64","test:native:1:natives-windows-64"])"));
+        QVERIFY(v.loadJson());
+        QCOMPARE(v.installationPlan(minecraft)->files.size(), 2);
+        auto plan = v.prepareLaunch(context);
+        QVERIFY(plan);
+        const auto args = plan->jvmArguments.join(' ');
+        QVERIFY(!args.contains("core.jar"));
+        QVERIFY(!args.contains("core-1.jar"));
+        QVERIFY(!args.contains("--upgrade-module-path"));
+        QVERIFY(!args.contains("--patch-module"));
+        QCOMPARE(args.count("extra.jar"), 2);
+        context.instanceJvmArguments = parseJvmArgs({"--class-path=${library_directory}/custom/core.jar${classpath_separator}${classpath}"});
+        context.instanceJvmArguments.blockInherited("--module-path");
+        const auto explicitPaths = v.prepareLaunch(context);
+        QVERIFY(explicitPaths);
+        QVERIFY(!explicitPaths->jvmArguments.join(' ').contains("core.jar"));
+        QCOMPARE(explicitPaths->jvmArguments.join(' ').count("extra.jar"), 1);
+        QCOMPARE(read(local), "broken");
+        QCOMPARE(read(minecraft.filePath("libraries/custom/core.jar")), "global");
+        QVERIFY(write(path, R"(["test:native:1","test:core:2"])"));
+        QVERIFY(v.loadJson());
+        QCOMPARE(v.resolvedJson()["libraries"].toArray().size(), 1);
+        for (const auto bad : {"{}", "[1]", "null", "[", R"(["test:core"])", R"(["test:core:*"])",
+                               R"(["test:core:1:"])", R"(["test:core:1@jar@zip"])", R"(["test:../core:1"])"}) {
+            QVERIFY(write(path, bad));
+            QVERIFY(!v.loadJson());
+            QCOMPARE(v.installationPlan(minecraft)->files.size(), 2);
+        }
+        QVERIFY(write(path, "[]"));
+        QVERIFY(v.loadJson());
+        QCOMPARE(v.installationPlan(minecraft)->files.size(), 4);
+        QVERIFY(QFile::remove(path));
+        QVERIFY(v.loadJson());
+        QCOMPARE(v.installationPlan(minecraft)->files.size(), 4);
+    }
+
+    void denyLibraryPathAliases() {
+        base["libraries"] = QJsonArray{artifact("test:primary:1", "shared.jar", "shared"),
+            artifact("test:alias:1", "shared.jar", "shared"),
+            artifact("test:primary:1@zip", "other.zip", "other")};
+        base["arguments"] = QJsonObject{{"jvm", QJsonArray{
+            "--module-path=${library_directory}/shared.jar",
+            "--patch-module=demo=${library_directory}/other.zip"}}};
+        QVERIFY(save("base", base));
+        auto v = version("base");
+        const auto path = v.directory.filePath("zml/denyLibraries.json");
+        QVERIFY(write(path, R"(["test:primary:1","test:primary:1@jar","test:ALIAS:1"])"));
+        QVERIFY(v.loadJson());
+        QCOMPARE(v.resolvedJson()["libraries"].toArray().size(), 2);
+        auto plan = v.prepareLaunch(context);
+        QVERIFY(plan);
+        QCOMPARE(plan->jvmArguments.join(' ').count("shared.jar"), 2);
+        QCOMPARE(plan->jvmArguments.join(' ').count("other.zip"), 2);
+        QVERIFY(write(path, R"(["test:primary:1@zip"])"));
+        QVERIFY(v.loadJson());
+        plan = v.prepareLaunch(context);
+        QVERIFY(plan);
+        QVERIFY(!plan->jvmArguments.join(' ').contains("--patch-module"));
+        QVERIFY(!plan->jvmArguments.join(' ').contains("other.zip"));
+    }
+
+    void localLibraryOverride() {
+        const QString lib = "libraries/test/core/1/core-1.jar";
+        const QString archive = "libraries/custom/native.jar";
+        QVERIFY(write(minecraft.filePath(lib), "global"));
+        QVERIFY(zip(minecraft.filePath(archive), {{"libtest.so", "local"}}));
+        base["libraries"] = QJsonArray{QJsonObject{{"name", "test:core:1"}}, native("custom/native.jar")};
+        base["arguments"] = QJsonObject{{"jvm", QJsonArray{"-p",
+            "${library_directory}/test/core/1/core-1.jar${classpath_separator}${library_directory}/shared.jar",
+            "-Dlib=${library_directory}"}}};
+        QVERIFY(save("base", base));
+        const QByteArray enabled = R"({"enableLibOverride":true})";
+        QVERIFY(write(minecraft.filePath("versions/base/zml/version.json"), enabled));
+        QVERIFY(write(minecraft.filePath("versions/base/" + lib), "parent"));
+        for (const QString id : {"one", "two"}) {
+            QVERIFY(save(id, {{"inheritsFrom", "base"}, {"id", id}}));
+            auto v = version(id);
+            const auto cfg = v.directory.filePath("zml/version.json");
+            QVERIFY(write(v.directory.filePath(lib), id.toUtf8()));
+            QVERIFY(write(v.directory.filePath(archive), read(minecraft.filePath(archive))));
+            QVERIFY(v.loadJson());
+            QVERIFY(!v.enableLibOverride);
+            QCOMPARE(v.installationPlan(minecraft)->files.at(1).path, minecraft.filePath(lib));
+            QVERIFY(write(cfg, enabled));
+            QVERIFY(v.loadJson());
+            auto files = v.installationPlan(minecraft);
+            QVERIFY(files);
+            QCOMPARE(files->files.at(1).path, v.directory.filePath(lib));
+            QCOMPARE(files->files.at(1).url.path(), "/test/core/1/core-1.jar");
+            QCOMPARE(files->files.at(2).path, v.directory.filePath(archive));
+            auto plan = v.prepareLaunch(context);
+            QVERIFY(plan);
+            const auto args = plan->jvmArguments.join(' ');
+            QVERIFY(args.contains(v.directory.filePath(lib) + QDir::listSeparator() +
+                                  minecraft.filePath("libraries/shared.jar")));
+            QVERIFY(args.contains("-Dlib=" + minecraft.filePath("libraries")));
+            QCOMPARE(args.count(v.directory.filePath(lib)), 2);
+            QCOMPARE(read(plan->nativesDirectory.filePath("libtest.so")), "local");
+            QVERIFY(write(v.directory.filePath(archive), "corrupt"));
+            auto corrupt = v.prepareLaunch(context);
+            QVERIFY(!corrupt);
+            QCOMPARE(corrupt.error().code, VersionErrorCode::ChecksumMismatch);
+            QVERIFY(write(cfg, R"({"enableLibOverride":1})"));
+            QVERIFY(!v.loadJson());
+            QVERIFY(v.enableLibOverride);
+            QVERIFY(QFile::remove(v.directory.filePath(lib)));
+            QCOMPARE(v.installationPlan(minecraft)->files.at(1).path, minecraft.filePath(lib));
+#ifdef Q_OS_UNIX
+            QVERIFY(QFile::link(minecraft.filePath(lib), v.directory.filePath(lib)));
+            QVERIFY(!v.installationPlan(minecraft));
+#endif
+            QVERIFY(write(cfg, R"({"enableLibOverride":false})"));
+            QVERIFY(v.loadJson());
+            QCOMPARE(v.installationPlan(minecraft)->files.at(2).path, minecraft.filePath(archive));
+        }
+        QCOMPARE(read(minecraft.filePath(lib)), "global");
+    }
+
     void inheritanceAndRules() {
         auto old = artifact("test:core:1", "test/core/1/core-1.jar", "old");
         auto windows = artifact("test:win:1", "test/win/1/win-1.jar", "windows");
@@ -156,10 +319,30 @@ private slots:
         QVERIFY(cp.contains("base.jar"));
         QCOMPARE(plan->gameArguments, QStringList({"--username", "User 中文", "--version", "grandchild", "--uuid",
             "12345678123456789abc123456789abc", "--accessToken", "secret-test-token", "--width", "854"}));
+        const auto config = v.directory.filePath("zml/version.json");
+        QVERIFY(write(config, R"({"jvmArgsOverride":["-Xmx3G","-Dsource=MMC"]})"));
+        QVERIFY(v.loadJson());
+        auto fromVersion = v.prepareLaunch(context);
+        QVERIFY(fromVersion);
+        QVERIFY(fromVersion->jvmArguments.contains("-Xmx3G"));
+        QVERIFY(!fromVersion->jvmArguments.contains("-Xmx2G"));
+        QVERIFY(fromVersion->jvmArguments.contains("-cp"));
+        for (const auto invalid : {"false", "[123]", "[\"--add-opens\"]", "[\"\"]"}) {
+            QVERIFY(write(config, QByteArray("{\"jvmArgsOverride\":") + invalid + "}"));
+            QVERIFY(!v.loadJson());
+            QCOMPARE(v.jvmArgsOverride().size(), 2);
+        }
+        context.instanceJvmArguments.blockInherited("-Xmx");
+        const auto masked = v.prepareLaunch(context);
+        QVERIFY(masked);
+        QVERIFY(masked->jvmArguments.filter("-Xmx").isEmpty());
+        QVERIFY(masked->jvmArguments.contains("-Dsource=MMC"));
         context.instanceJvmArguments = parseJvmArgs({"-Xmx4G"});
         auto overridden = v.prepareLaunch(context);
         QVERIFY(overridden);
         QVERIFY(overridden->jvmArguments.contains("-Xmx4G"));
+        QVERIFY(!overridden->jvmArguments.contains("-Xmx3G"));
+        QVERIFY(overridden->jvmArguments.contains("-Dsource=MMC"));
         QVERIFY(!overridden->jvmArguments.contains("-Xmx2G"));
         context.platform.osName = "windows";
         auto win = v.prepareLaunch(context);
@@ -319,6 +502,52 @@ private slots:
         auto resolved = v.prepareLaunch(context);
         QVERIFY(resolved);
         QCOMPARE(resolved->gameArguments, QStringList{"literal value with spaces"});
+    }
+
+    void javaOverride() {
+        auto parent = version("base");
+        QVERIFY(write(parent.directory.filePath("zml/version.json"), R"({"requireJavaOverride":[8]})"));
+        QVERIFY(parent.loadJson());
+        QCOMPARE(parent.javaRequirement().allowedMajors, QList<int>{8});
+        QVERIFY(!parent.prepareLaunch(context));
+        QVERIFY(save("child", {{"id", "child"}, {"inheritsFrom", "base"}}));
+        auto v = version("child");
+        QVERIFY(v.loadJson());
+        QVERIFY(!v.javaRequirement().exact());
+        QCOMPARE(v.requiredJavaMajorVersion(), 17);
+        QVERIFY(v.prepareLaunch(context));
+        const auto config = v.directory.filePath("zml/version.json");
+        QVERIFY(write(config, R"({"requireJavaOverride":[26,8,21,17],"enableLibOverride":true})"));
+        QVERIFY(v.loadJson());
+        QCOMPARE(v.javaRequirement().allowedMajors, (QList<int>{8, 17, 21, 26}));
+        QCOMPARE(v.resolvedJson()["javaVersion"].toObject()["majorVersion"].toInt(), 17);
+        QVERIFY(v.enableLibOverride);
+        const auto release = context.javaHome + "/release";
+        for (int major : {8, 11, 17, 18, 21, 25, 26, 27}) {
+            const auto text = major == 8 ? QByteArray("1.8.0_402") : QByteArray::number(major);
+            QVERIFY(write(release, "JAVA_VERSION=\"" + text + "\"\n"));
+            const auto plan = v.prepareLaunch(context);
+            const bool accepted = major == 8 || major == 17 || major == 21 || major == 26;
+            QCOMPARE(bool(plan), accepted);
+            if (!accepted) {
+                QCOMPARE(plan.error().code, VersionErrorCode::IncompatibleJava);
+                QVERIFY(plan.error().message.contains("8 / 17 / 21 / 26"));
+            }
+        }
+        for (const auto *bad : {"null", "true", "17", "{}", "[]", "[0]", "[-1]", "[17,17]", "[17.5]",
+                                "[17,null]", "[true]", "[2147483648]", "[\"17\"]"}) {
+            QVERIFY(write(config, QByteArray("{\"requireJavaOverride\":") + bad + "}"));
+            const auto loaded = v.loadJson();
+            QVERIFY2(!loaded, bad);
+            QCOMPARE(loaded.error().code, VersionErrorCode::InvalidMetadata);
+            QCOMPARE(loaded.error().path, config);
+            QCOMPARE(v.javaRequirement().allowedMajors, (QList<int>{8, 17, 21, 26}));
+            QVERIFY(v.enableLibOverride);
+        }
+        QVERIFY(write(config, "{}"));
+        QVERIFY(v.loadJson());
+        QVERIFY(!v.javaRequirement().exact());
+        QVERIFY(v.prepareLaunch(context));
     }
 
     void javaCompatibility() {

@@ -170,6 +170,8 @@ void describeTextChanges(const Tree &before, const Tree &after, QList<SnapshotCh
 void excludePrivateText(Tree &tree) {
   for (auto it = tree.files.begin(); it != tree.files.end();) {
     if (privateTextFile(it.key(), it.value())) {
+      require(tree.kind != "prism" || !it.key().startsWith("patches/"),
+              QCoreApplication::translate("GameInstance", "补丁可能含有凭据，已停止导入。"));
       tree.bytes -= it->size;
       tree.excluded = true;
       tree.protectedPaths.insert(it.key());
@@ -187,7 +189,7 @@ void validateSettings(const QJsonObject &runtime) {
       QStringLiteral(R"((?:password|passwd|secret|token|api[_-]?key|authorization|credentials?)\z)"),
       QRegularExpression::CaseInsensitiveOption);
   for (auto it = runtime.begin(); it != runtime.end(); ++it) {
-    if (it.key() == "useGraalVM" || it.key() == "usePrimeRun") {
+    if (it.key() == "useSandbox" || it.key() == "useGraalVM" || it.key() == "usePrimeRun") {
       require(it.value().isBool(), invalid);
       continue;
     }
@@ -199,7 +201,15 @@ void validateSettings(const QJsonObject &runtime) {
     require(it.key() == "jvmArguments" && it.value().isArray(), invalid);
     for (const auto &row : it.value().toArray()) {
       const auto args = row.toObject();
-      require(args.size() == 1 && args["arguments"].isArray(), invalid);
+      require(args["arguments"].isArray(), invalid);
+      if (args.contains("blocked")) {
+        const auto key = args["blocked"].toString();
+        require(args.size() == 2 && args["arguments"].toArray().isEmpty() &&
+                    !key.isEmpty() && !key.contains(QChar::Null) && !sensitive(key) &&
+                    !key.contains(secretFlag), invalid);
+      } else {
+        require(args.size() == 1, invalid);
+      }
       for (const auto &arg : args["arguments"].toArray()) {
         const auto text = arg.toString();
         require(arg.isString() && !text.contains(QChar::Null) && !sensitive(text) &&
@@ -217,7 +227,7 @@ void captureSettings(const Location &loc, Tree &tree) {
     tree.runtimeHash = QCryptographicHash::hash(bytes, QCryptographicHash::Sha256);
     require(loc.version || tree.configHash == tree.runtimeHash, QCoreApplication::translate("GameInstance", "读取时实例配置已变化。"));
     const auto config = parseObject(bytes);
-    for (const auto *key : {"selectedJvm", "useGraalVM", "usePrimeRun"})
+    for (const auto *key : {"selectedJvm", "useGraalVM", "useSandbox", "usePrimeRun"})
       if (config.contains(key))
         tree.runtime.insert(key, config[key]);
   }

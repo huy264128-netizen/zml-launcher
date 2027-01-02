@@ -1,4 +1,6 @@
+#include "LauncherSpacing_p.hpp"
 #include "Gui/InstanceResourcesWidget.hpp"
+#include "CardStrip_p.hpp"
 #include "GameInstance/InstanceLifecycle.hpp"
 #include "InstalledCards_p.hpp"
 #include "InstalledIconLoader_p.hpp"
@@ -33,7 +35,7 @@ InstanceResourcesWidget::InstanceResourcesWidget(ResourceKind kind, QWidget *par
       reload(new QPushButton(tr("刷新资源列表"), this)) {
   setObjectName("instanceResources");
   auto *layout = new QVBoxLayout(this);
-  layout->setSpacing(8);
+  layout->setSpacing(LauncherSpacing::gap);
   auto *toolbar = new QHBoxLayout;
   add->setObjectName("instanceResourceImport");
   download->setObjectName("instanceResourceDownload");
@@ -63,7 +65,8 @@ InstanceResourcesWidget::InstanceResourcesWidget(ResourceKind kind, QWidget *par
   toolbar->addStretch();
   toolbar->addWidget(open);
   toolbar->addWidget(reload);
-  layout->addLayout(toolbar);
+  auto *tools = new QVBoxLayout;
+  tools->addLayout(toolbar);
 
   auto *filters = new QHBoxLayout;
   worldPicker->setObjectName("instanceResourceWorld");
@@ -82,7 +85,8 @@ InstanceResourcesWidget::InstanceResourcesWidget(ResourceKind kind, QWidget *par
     search->selectAll();
   });
   filters->addWidget(search, 1);
-  layout->addLayout(filters);
+  tools->addLayout(filters);
+  layout->addWidget(cardStrip(tools));
   layout->addWidget(worldPicker);
 
   table->setObjectName("instanceResourcesTable");
@@ -119,7 +123,7 @@ InstanceResourcesWidget::InstanceResourcesWidget(ResourceKind kind, QWidget *par
           summary << QLocale().formattedDataSize(item.size);
         return InstalledCards::Content{
             image, item.cacheOnly() ? tr("仅剩安装包") : QString{},
-            summary.join(QStringLiteral("  ·  ")), kind};
+            summary.join(QStringLiteral("  ·  ")), item.target.kind};
       },
       [this](const QModelIndex &state) {
         const int i = state.siblingAtColumn(0).data(Qt::UserRole).toInt();
@@ -131,7 +135,7 @@ InstanceResourcesWidget::InstanceResourcesWidget(ResourceKind kind, QWidget *par
   empty->setAlignment(Qt::AlignCenter);
   empty->setWordWrap(true);
   empty->setAttribute(Qt::WA_TransparentForMouseEvents);
-  overlay->addWidget(empty);
+  overlay->addWidget(empty, 0, Qt::AlignCenter);
   layout->addWidget(table, 1);
 
   auto *buttons = new QHBoxLayout;
@@ -140,7 +144,7 @@ InstanceResourcesWidget::InstanceResourcesWidget(ResourceKind kind, QWidget *par
   buttons->addWidget(status, 1);
   buttons->addWidget(toggle);
   buttons->addWidget(remove);
-  layout->addLayout(buttons);
+  layout->addWidget(cardStrip(buttons));
   status->setTextFormat(Qt::PlainText);
   status->setWordWrap(true);
   status->setObjectName("instanceResourceStatus");
@@ -257,6 +261,7 @@ void InstanceResourcesWidget::setInstance(const QDir &game,
 
 void InstanceResourcesWidget::clearInstance() {
   resources.reset();
+  worldPicker->clear();
   rows.clear();
   showRows();
   status->clear();
@@ -424,10 +429,11 @@ void InstanceResourcesWidget::updateActions() {
   const bool ready = resources && !busy;
   const bool available = ready && (kind != ResourceKind::DataPack ||
                                    worldPicker->currentIndex() >= 0);
-  empty->setVisible(table->rowCount() == 0 && available);
+  empty->setVisible(!resources || (table->rowCount() == 0 && available));
   hint->setVisible(available && (kind == ResourceKind::DataPack || table->rowCount() > 0));
-  empty->setText(rows.isEmpty() ? tr("暂无资源，可下载或导入本地 ZIP")
-                                : tr("没有匹配的资源"));
+  empty->setText(!resources ? tr("请先在实例库中双击选择一个实例。")
+                 : rows.isEmpty() ? tr("暂无资源，可下载或导入本地 ZIP")
+                                  : tr("没有匹配的资源"));
   toggle->setVisible(row && !row->cacheOnly());
   remove->setVisible(row && (!row->directory || !row->archive.isEmpty()));
   worldPicker->setEnabled(ready && worldPicker->count());

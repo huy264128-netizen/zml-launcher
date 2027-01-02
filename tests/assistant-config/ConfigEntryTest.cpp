@@ -61,7 +61,7 @@ void ConfigEntryTest::assistant() {
   window->resize(1280, 830);
   auto *tabs = window->findChild<QTabBar *>("launcherTabs");
   auto *page = window->findChild<ChatPage *>();
-  auto *settings = window->findChild<SettingsPage *>();
+  auto *settings = window->findChild<SettingsPage *>("settingsPage");
   auto *top = window->findChild<TopBar *>();
   QVERIFY(tabs && page && settings && top);
   int index = -1;
@@ -70,8 +70,7 @@ void ConfigEntryTest::assistant() {
       index = i;
   QVERIFY(index >= 0);
   const auto visit = [&] {
-    QTest::mouseClick(tabs, Qt::LeftButton, Qt::NoModifier,
-                      tabs->tabRect(index).center());
+    QTest::mouseClick(tabs->window()->findChildren<QToolButton *>("dockButton").at(index), Qt::LeftButton);
   };
   visit();
   QTRY_VERIFY(page->isVisible());
@@ -171,7 +170,7 @@ void ConfigEntryTest::assistant() {
         QCOMPARE(get(json), after);
         QCOMPARE(get(toml), changed);
         QVERIFY(!get(journal).isEmpty());
-        QVERIFY(result->text().contains(en ? "Saved 2" : "已保存 2"));
+        QVERIFY(result->text().contains(en ? "Configuration files saved: 2" : "已保存 2"));
         QVERIFY(undo->isVisible() && undo->isEnabled());
         if (id == "accept") {
           undo->click();
@@ -185,7 +184,7 @@ void ConfigEntryTest::assistant() {
           QTRY_VERIFY(!undo->isVisible());
           QCOMPARE(get(json), before);
           QCOMPARE(get(toml), original);
-          QVERIFY(result->text().contains(en ? "Restored 2" : "恢复了 2"));
+          QVERIFY(result->text().contains(en ? "Files restored: 2" : "恢复了 2"));
           QCOMPARE(approval->currentIndex(), 0);
         }
       } else {

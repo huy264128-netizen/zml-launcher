@@ -30,5 +30,5 @@ Result<QSet<QString>> generatedPaths(const ProcessorContext &context);
 Result<QList<VersionInstallFile>> mappingFiles(const ProcessorContext &context, const QJsonObject &downloads,
                                               const QDir &destinationRoot);
 Result<void> runProcessors(const ProcessorContext &context, const QString &java, const Cancel &cancelled);
-QString javaExecutable(const QString &configured, const AppContext &context, int minimum);
+QString javaExecutable(const QString &configured, const AppContext &context, const JavaRequirement &requirement);
 }

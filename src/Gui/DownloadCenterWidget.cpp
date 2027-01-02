@@ -1,3 +1,4 @@
+#include "CardGlass_p.hpp"
 #include "Gui/DownloadCenterWidget.hpp"
 #include "LauncherSpacing_p.hpp"
 #include "Gui/DownloadListWidget.hpp"
@@ -25,9 +26,17 @@ DownloadCenterWidget::DownloadCenterWidget(DownloadManager &downloads,
                                            QWidget *parent)
     : QWidget(parent), manager_(&downloads) {
   setObjectName("downloadCenter");
-  auto *layout = new QVBoxLayout(this);
-  layout->setContentsMargins(LauncherSpacing::page);
-  layout->setSpacing(8);
+  setProperty("standaloneCards", true);
+  auto *page = new QVBoxLayout(this);
+  page->setContentsMargins(LauncherSpacing::page);
+  page->setSpacing(10);
+  auto *overview = new QFrame(this);
+  overview->setObjectName("downloadOverview");
+  new zml::render::CardGlass(overview);
+  page->addWidget(overview);
+  auto *layout = new QVBoxLayout(overview);
+  layout->setContentsMargins(LauncherSpacing::card);
+  layout->setSpacing(LauncherSpacing::gap);
 
   auto *heading = new QHBoxLayout;
   auto *title = new QLabel(tr("下载中心"), this);
@@ -127,7 +136,7 @@ DownloadCenterWidget::DownloadCenterWidget(DownloadManager &downloads,
 
   list_ = new DownloadListWidget(&downloads, this);
   list_->setKeepCompleted(true);
-  layout->addWidget(list_, 1);
+  page->addWidget(list_, 1);
   connect(&downloads, &DownloadManager::taskAdded, list_,
           &DownloadListWidget::addTask);
   for (const auto &task : downloads.tasks())

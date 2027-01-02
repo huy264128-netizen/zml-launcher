@@ -247,7 +247,7 @@ private slots:
         auto *versions = home->findChild<QComboBox *>("versionSelector");
         auto *shell = home->findChild<QPushButton *>("exportLaunchCommand");
         auto *status = home->findChild<QLabel *>("launchSettingsStatus");
-        auto *tabs = home->findChild<QTabBar *>("homeTabs");
+        auto *tabs = home->findChild<QTabWidget *>("managementTabs");
         QVERIFY(versions && shell && status && tabs);
         for (int i = 0; i < tabs->count(); ++i)
             if (tabs->tabText(i) == "启动设置") tabs->setCurrentIndex(i);

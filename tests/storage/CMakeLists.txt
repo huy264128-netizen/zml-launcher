@@ -30,6 +30,8 @@ else()
     # 用现有生产实现创建历史，避免仅测试手写的快照样本。
     ../../src/GameInstance/InstanceLifecycle.cpp
     ../../src/GameInstance/InstanceLifecycleFiles.cpp
+    ../../src/GameInstance/InstanceLifecyclePrism.cpp ../../src/GameInstance/version.cpp
+    ../../src/JvmArgManager/JvmArgParser.cpp ../../src/JvmArgManager/JvmArgs.cpp
     ../../src/GameInstance/InstanceLifecycleArchive.cpp
     ../../src/GameInstance/InstanceSnapshots.cpp
     ../../src/GameInstance/InstanceSnapshotSettings.cpp)

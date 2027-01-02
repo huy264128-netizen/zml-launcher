@@ -82,32 +82,32 @@ std::expected<QString, VersionError> relativeFile(const QDir &root, const QStrin
     return root.absoluteFilePath(path);
 }
 
-std::expected<QString, VersionError> mavenPath(const QString &coordinate, const QString &classifier = {}) {
-    const auto parts = coordinate.section('@', 0, 0).split(':');
-    const auto extension = coordinate.contains('@') ? coordinate.section('@', 1) : QStringLiteral("jar");
-    if (parts.size() < 3 || parts.size() > 4 || extension.isEmpty())
-        return fail(VersionErrorCode::InvalidMetadata, {}, QCoreApplication::translate("GameInstance", "版本信息中的 Maven 依赖名称或版本无效。"));
-    for (const auto &part : parts)
-        if (part.isEmpty() || part.contains('/') || part.contains('\\') || part.contains(QChar::Null))
-            return fail(VersionErrorCode::InvalidMetadata, {}, QCoreApplication::translate("GameInstance", "版本信息中的 Maven 依赖名称或版本无效。"));
-    auto group = parts[0];
-    group.replace('.', '/');
-    const auto selected = classifier.isEmpty() ? parts.value(3) : classifier;
-    const auto path = group + '/' + parts[1] + '/' + parts[2] + '/' + parts[1] + '-' + parts[2] +
-                      (selected.isEmpty() ? QString{} : '-' + selected) + '.' + extension;
-    if (!VersionDetail::safeRelativePath(path))
-        return fail(VersionErrorCode::InvalidMetadata, {}, QCoreApplication::translate("GameInstance", "版本信息中的 Maven 依赖路径无效。"));
-    return path;
-}
-
 std::expected<QString, VersionError> libraryFile(const QDir &root, const QJsonObject &library,
                                                const QJsonObject &download, const QString &classifier = {}) {
     if (download.contains("path"))
         return relativeFile(root, download["path"].toString());
-    const auto path = mavenPath(library["name"].toString(), classifier);
+    const auto path = VersionDetail::mavenPath(library["name"].toString(), classifier);
     if (!path)
         return std::unexpected(path.error());
     return relativeFile(root, *path);
+}
+
+// 只在缺失时回退。命中后仍由启动和修复流程按原描述校验文件。
+std::expected<QString, VersionError> resolveLibrary(const QDir &version, const QString &relative,
+                                                   const QString &fallback) {
+    auto candidate = version.absolutePath();
+    const auto parts = ("libraries/" + relative).split('/');
+    for (qsizetype i = 0; i < parts.size(); ++i) {
+        candidate += '/' + parts[i];
+        const QFileInfo entry(candidate);
+        const bool last = i + 1 == parts.size();
+        if (entry.isSymLink() || entry.isJunction() ||
+            (entry.exists() && !(last ? entry.isFile() : entry.isDir())))
+            return fail(VersionErrorCode::InvalidMetadata, candidate,
+                        QCoreApplication::translate("GameInstance", "版本局部依赖路径包含链接或文件类型无效。"));
+        if (!entry.exists()) return fallback;
+    }
+    return candidate;
 }
 
 QString canonicalArch(QString arch) {
@@ -134,7 +134,7 @@ bool modernNative(const QString &coordinate, const LaunchPlatform &platform) {
     return classifier == "natives-" + platform.osName && arch == "x86_64";
 }
 
-std::expected<QString, VersionError> resolveJava(const LaunchContext &context, int required) {
+std::expected<QString, VersionError> resolveJava(const LaunchContext &context, const JavaRequirement &required) {
     if (context.javaHome.isEmpty())
         return fail(VersionErrorCode::InvalidContext, {}, QCoreApplication::translate("GameInstance", "未找到可用的 Java。请在「设置 → Java 运行时」中添加或安装 Java。"));
     QFileInfo selected(context.javaHome);
@@ -162,8 +162,9 @@ std::expected<QString, VersionError> resolveJava(const LaunchContext &context, i
     const auto contents = QString::fromUtf8(release.read(64 * 1024));
     const auto version = QRegularExpression(QStringLiteral("(?:^|\\n)JAVA_VERSION=\"([^\"]+)\"")).match(contents);
     const auto major = QRegularExpression(QStringLiteral("^(?:1\\.)?(\\d+)")).match(version.captured(1)).captured(1).toInt();
-    if (major == 0 || major < required)
-        return fail(VersionErrorCode::IncompatibleJava, home, QCoreApplication::translate("GameInstance", "选用的 Java 不满足此游戏版本的要求。请在「启动设置」中更换 Java。"));
+    if (!required.accepts(major))
+        return fail(VersionErrorCode::IncompatibleJava, home, QCoreApplication::translate("GameInstance",
+            "选用的 Java 不满足此游戏版本的要求。请在「启动设置」中选择 Java %1。").arg(required.label()));
     const auto arch = QRegularExpression(QStringLiteral("(?:^|\\n)OS_ARCH=\"([^\"]+)\"")).match(contents);
     if (arch.hasMatch() && canonicalArch(arch.captured(1)) != canonicalArch(context.platform.arch))
         return fail(VersionErrorCode::IncompatibleJava, home, QCoreApplication::translate("GameInstance", "所选 Java 的处理器架构与当前运行平台不匹配。"));
@@ -337,7 +338,8 @@ std::expected<QString, VersionError> prepareAssets(const VersionData &data, cons
 }
 
 std::expected<QString, VersionError> replacePlaceholders(const QString &input,
-                                                        const QHash<QString, QString> &values) {
+                                                        const QHash<QString, QString> &values,
+                                                        const QHash<QString, QString> &libraryRoots) {
     static const QRegularExpression pattern(QStringLiteral("\\$\\{([^}]+)\\}"));
     auto matches = pattern.globalMatch(input);
     QString result;
@@ -348,8 +350,17 @@ std::expected<QString, VersionError> replacePlaceholders(const QString &input,
         const auto key = match.captured(1);
         if (!values.contains(key))
             return fail(VersionErrorCode::UnknownPlaceholder, {}, QCoreApplication::translate("GameInstance", "无法识别启动参数中的占位符 %1。").arg(key));
-        result += values.value(key);
         position = match.capturedEnd();
+        // 加载器的模块路径可能逐项写成 ${library_directory}/...，单独的目录占位符仍指向共享库。
+        if (key == "library_directory" && !libraryRoots.isEmpty()) {
+            static const QRegularExpression suffix(R"([/\\]([^:;$]+))");
+            const auto file = suffix.match(input, position, QRegularExpression::NormalMatch,
+                                           QRegularExpression::AnchorAtOffsetMatchOption);
+            const auto relative = file.captured(1).replace('\\', '/');
+            result += libraryRoots.value(relative, values.value(key));
+        } else {
+            result += values.value(key);
+        }
     }
     result += input.mid(position);
     return result;
@@ -396,7 +407,10 @@ std::expected<VersionInstallPlan, VersionError> Version::installationPlan(
             exclude.append(entry.toString());
         const auto appendLibrary = [&](const QJsonObject &descriptor, const QString &classifier,
                                        bool onClasspath, bool extract) -> std::expected<void, VersionError> {
-            const auto path = libraryFile(libraries, library, descriptor, classifier);
+            auto path = libraryFile(libraries, library, descriptor, classifier);
+            if (!path) return std::unexpected(path.error());
+            const auto relative = libraries.relativeFilePath(*path);
+            if (enableLibOverride) path = resolveLibrary(directory, relative, *path);
             if (!path) return std::unexpected(path.error());
             auto output = file(extract ? VersionInstallFile::Kind::Native : VersionInstallFile::Kind::Library,
                                *path, descriptor);
@@ -413,7 +427,7 @@ std::expected<VersionInstallPlan, VersionError> Version::installationPlan(
             if (output.url.isEmpty() && !descriptor.contains("url")) {
                 auto base = library["url"].toString(QStringLiteral("https://libraries.minecraft.net/"));
                 if (!base.endsWith('/')) base += '/';
-                output.url = QUrl(base).resolved(QUrl(libraries.relativeFilePath(*path)));
+                output.url = QUrl(base).resolved(QUrl(relative));
             }
             result.files.append(output);
             return {};
@@ -428,6 +442,7 @@ std::expected<VersionInstallPlan, VersionError> Version::installationPlan(
             auto classifier = natives[platform.osName].toString();
             const auto arch = canonicalArch(platform.arch);
             classifier.replace("${arch}", arch == "x86" || arch == "arm" ? "32" : "64");
+            if (data->denyList.deniesNative(library["name"].toString(), classifier)) continue;
             const auto classifiers = downloads["classifiers"].toObject();
             if (downloads.contains("classifiers") && !classifiers.contains(classifier))
                 return fail(VersionErrorCode::InvalidMetadata, {}, QCoreApplication::translate("GameInstance", "游戏依赖的下载列表中缺少适用于当前平台的本机库。"));
@@ -452,6 +467,36 @@ std::expected<VersionInstallPlan, VersionError> Version::installationPlan(
     return result;
 }
 
+std::expected<QStringList, VersionError> Version::mergedJvmArguments(
+        const JvmArgs &instanceArgs, const LaunchPlatform &platform) const {
+    auto merged = resolveJvmArguments(instanceArgs, platform);
+    if (!merged) return std::unexpected(merged.error());
+    return merged->toArgs();
+}
+
+std::expected<JvmArgs, VersionError> Version::resolveJvmArguments(
+        const JvmArgs &instanceArgs, const LaunchPlatform &platform) const {
+    if (!data)
+        return fail(VersionErrorCode::NotLoaded, directory.path(), QCoreApplication::translate("GameInstance", "版本尚未加载。"));
+    const QStringList defaults = {"-Djava.library.path=${natives_directory}", "-cp", "${classpath}"};
+    const auto loggingArgument = data->logging["argument"].toString();
+    try {
+        JvmArgs versionArgs;
+        for (const auto &layer : data->jvmArgumentLayers)
+            versionArgs = parseJvmArgs(selectArguments(layer, platform)).mergedOver(versionArgs);
+        auto overrides = parseJvmArgs(data->jvmArgsOverride);
+        overrides.applyDenyList(data->denyList);
+        versionArgs = overrides.mergedOver(versionArgs);
+        auto fallback = defaults;
+        if (!loggingArgument.isEmpty())
+            fallback.append(loggingArgument);
+        versionArgs = versionArgs.mergedOver(parseJvmArgs(fallback));
+        return instanceArgs.mergedOver(versionArgs);
+    } catch (const std::invalid_argument &) {
+        return fail(VersionErrorCode::InvalidMetadata, {}, QCoreApplication::translate("GameInstance", "有 JVM 参数缺少对应的值，请检查启动设置。"));
+    }
+}
+
 std::expected<LaunchPlan, VersionError> Version::prepareLaunch(const LaunchContext &context) const {
     if (!data)
         return fail(VersionErrorCode::NotLoaded, directory.path(), QCoreApplication::translate("GameInstance", "未能加载游戏版本文件，无法准备启动。"));
@@ -462,7 +507,7 @@ std::expected<LaunchPlan, VersionError> Version::prepareLaunch(const LaunchConte
         return fail(VersionErrorCode::InvalidContext, {}, QCoreApplication::translate("GameInstance", "游戏目录、账号、分辨率或运行平台设置无效。"));
     QString javaHome;
     if (context.target == LaunchTarget::Jvm) {
-        const auto java = resolveJava(context, data->javaMajorVersion);
+        const auto java = resolveJava(context, data->java);
         if (!java)
             return std::unexpected(java.error());
         javaHome = *java;
@@ -471,6 +516,8 @@ std::expected<LaunchPlan, VersionError> Version::prepareLaunch(const LaunchConte
     if (!files)
         return std::unexpected(files.error());
     const QDir libraries(context.minecraftDirectory.absoluteFilePath("libraries"));
+    const QDir localLibraries(directory.absoluteFilePath("libraries"));
+    QHash<QString, QString> libraryRoots;
     QStringList classpath;
     QList<NativeArchive> archives;
     QString loggingPath;
@@ -482,6 +529,10 @@ std::expected<LaunchPlan, VersionError> Version::prepareLaunch(const LaunchConte
             return std::unexpected(check.error());
         if (entry.onClasspath && entry.kind != VersionInstallFile::Kind::Client && !classpath.contains(entry.path))
             classpath.append(entry.path);
+        if (enableLibOverride && (entry.kind == VersionInstallFile::Kind::Library ||
+                                  entry.kind == VersionInstallFile::Kind::Native) &&
+            entry.path.startsWith(localLibraries.absolutePath() + '/'))
+            libraryRoots.insert(localLibraries.relativeFilePath(entry.path), localLibraries.absolutePath());
         if (entry.extractNative)
             archives.append({entry.path, entry.exclude});
         if (entry.kind == VersionInstallFile::Kind::Logging)
@@ -526,24 +577,9 @@ std::expected<LaunchPlan, VersionError> Version::prepareLaunch(const LaunchConte
     if (!loggingPath.isEmpty())
         values.insert("path", loggingPath);
 
-    const QStringList defaults = {"-Djava.library.path=${natives_directory}", "-cp", "${classpath}"};
-    QString loggingArgument;
-    if (!loggingPath.isEmpty())
-        loggingArgument = data->logging["argument"].toString();
-    QStringList preparedJvm;
-    try {
-        JvmArgs versionArgs;
-        for (const auto &layer : data->jvmArgumentLayers)
-            versionArgs = parseJvmArgs(selectArguments(layer, context.platform)).mergedOver(versionArgs);
-        auto fallback = defaults;
-        if (!loggingArgument.isEmpty())
-            fallback.append(loggingArgument);
-        versionArgs = versionArgs.mergedOver(parseJvmArgs(fallback));
-        auto merged = context.instanceJvmArguments.mergedOver(versionArgs);
-        preparedJvm = merged.toArgs();
-    } catch (const std::invalid_argument &) {
-        return fail(VersionErrorCode::InvalidMetadata, {}, QCoreApplication::translate("GameInstance", "有 JVM 参数缺少对应的值，请检查启动设置。"));
-    }
+    auto merged = resolveJvmArguments(context.instanceJvmArguments, context.platform);
+    if (!merged) return std::unexpected(merged.error());
+    auto preparedJvm = merged->toArgs();
     QStringList game;
     if (data->hasGameArguments) {
         game = selectArguments(data->gameArguments, context.platform);
@@ -554,10 +590,17 @@ std::expected<LaunchPlan, VersionError> Version::prepareLaunch(const LaunchConte
     }
     for (auto *list : {&preparedJvm, &game})
         for (auto &argument : *list) {
-            const auto replaced = replacePlaceholders(argument, values);
+            const auto replaced = replacePlaceholders(argument, values, libraryRoots);
             if (!replaced) return std::unexpected(replaced.error());
             argument = *replaced;
         }
+    const auto &denied = merged->denyList();
+    if (denied.hasLibraryPaths()) {
+        QSet<QString> retained;
+        for (const auto &entry : files->files) retained.insert(QDir::cleanPath(entry.path));
+        denied.filterLibraryPaths(preparedJvm, context.gameDirectory, libraries, localLibraries,
+                                  separator, retained);
+    }
     return LaunchPlan{javaHome, QDir(context.gameDirectory.absolutePath()), preparedJvm,
                       data->mainClass, game, natives, std::move(workspace)};
 }

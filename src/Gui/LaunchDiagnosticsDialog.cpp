@@ -35,16 +35,16 @@ QStringList suggestions(const QString &log) {
     if (has("GLFW error") || has("Failed to initialize GLFW") || has("Pixel format not accelerated"))
         advice << QObject::tr("图形初始化异常。检查显卡驱动和 OpenGL 支持，暂时关闭着色器再试。");
     if (has("Invalid session") || has("Failed to verify username"))
-        advice << QObject::tr("请在「设置 → 游戏账号」中刷新登录，并检查系统时间。");
+        advice << QObject::tr("请在「账户中心」中刷新登录，并检查系统时间。");
     return advice;
 }
 
 QString describeJava(const AppContext &context, const Version &version, const LaunchDiagnosticsDialog::Input &input) {
     const auto mode = LaunchModes::parse(input.mode);
     if (!mode) return QObject::tr("请选择有效的运行方式。");
-    const int required = std::max(8, version.requiredJavaMajorVersion());
+    const auto required = version.javaRequirement();
     if (input.useGraalVM)
-        return QObject::tr("已开启 GraalVM。启动时会检查已编译的游戏。编译时需要 GraalVM（Java %1+）和 Native Image 工具。").arg(required);
+        return QObject::tr("已开启 GraalVM。启动时会检查已编译的游戏。编译时需要 GraalVM（Java %1）和 Native Image 工具。").arg(required.label());
     std::optional<jvmInfo> selected;
     if (input.javaHome.isEmpty()) {
         selected = context.findCompatibleJvm(required);
@@ -59,12 +59,12 @@ QString describeJava(const AppContext &context, const Version &version, const La
         if (selected) selected = JvmScanner::selectBest({*selected}, required, context.cpuArch);
     }
     if (!selected)
-        return QObject::tr("未找到 Java %1 或更高版本（%2）。请检查路径，或在「设置 → Java 运行时」中安装。")
-            .arg(required).arg(context.cpuArch);
+        return QObject::tr("未找到 Java %1（%2）。请检查路径，或在「设置 → Java 运行时」中安装。")
+            .arg(required.label()).arg(context.cpuArch);
     const auto arch = JvmScanner::readOsArch(selected->path);
-    return QObject::tr("%1 · %2 · 需要 Java %3 或更高版本\n%4")
+    return QObject::tr("%1 · %2 · 需要 Java %3\n%4")
         .arg(selected->version, arch.isEmpty() ? QObject::tr("架构未知") : arch,
-             QString::number(required), selected->path.absolutePath());
+             required.label(), selected->path.absolutePath());
 }
 }
 

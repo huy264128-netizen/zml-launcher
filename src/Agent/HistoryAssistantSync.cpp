@@ -83,6 +83,7 @@ QString stamp(const transfers::Scope &scope, const VersionSpec &version,
         matches("liteloaderVersion", version.liteloaderVersion);
         matches("riftVersion", version.riftVersion);
         matches("cleanroomLoaderVersion", version.cleanroomLoaderVersion);
+        matches("mmcPatchHash", version.mmcPatchHash);
       }
     }
     add("zml/cloud-sync.json", 4096);

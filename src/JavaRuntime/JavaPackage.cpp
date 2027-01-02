@@ -107,6 +107,17 @@ Result<Target> targetFor(const AppContext &context, int minimum) {
     return targetFor(minimum, os, context.cpuArch);
 }
 
+Result<Target> targetFor(const AppContext &context, const JavaRequirement &requirement) {
+    if (!requirement.exact()) return targetFor(context, requirement.first());
+    for (int major : requirement.allowedMajors) {
+        const auto candidate = targetFor(context, major);
+        // 常规最低版本会向上取整到 LTS 或平台下限。精确集合禁止安装集合外的版本。
+        if (candidate && candidate->major == major) return candidate;
+    }
+    return std::unexpected(QCoreApplication::translate("JavaRuntime",
+        "当前平台无法自动安装所需的 Java %1，请在「设置 → Java 运行时」手动添加。").arg(requirement.label()));
+}
+
 QDir runtimeRoot(const AppContext &context) {
     return QDir(context.launcherProfileDir.absoluteFilePath("runtimes"));
 }

@@ -1,3 +1,5 @@
+#include "LauncherSpacing_p.hpp"
+#include "CardGlass_p.hpp"
 #include "Gui/ThemePage.hpp"
 #include "AppContext/AppContext.hpp"
 #include "Gui/GeneralSettingsSection.hpp"
@@ -7,7 +9,14 @@
 #include "LauncherIcon_p.hpp"
 #include "ThemeCardDelegate_p.hpp"
 #include "ThemePreview_p.hpp"
+#include "../Render/ThemeWallpaper_p.hpp"
+#include <QImageReader>
 #include <QFileDialog>
+#include <QComboBox>
+#include <QColorDialog>
+#include <QSlider>
+#include <QStackedWidget>
+#include <QTabBar>
 #include <QScrollArea>
 #include <QShortcut>
 #include <optional>
@@ -15,6 +24,31 @@
 namespace {
 using LauncherTheme::Source;
 using LauncherTheme::Theme;
+
+QImage resolveWallpaper(const QString &choice, const QString &theme) {
+  if (choice.size() == 7 && choice.startsWith('#') && QColor::isValidColorName(choice))
+    return zml::render::solidWallpaper(QColor(choice));
+  if (choice.isEmpty()) return zml::render::themeWallpaper(theme);
+  if (choice == "valley" || LauncherTheme::builtIn().contains(choice))
+    return zml::render::themeWallpaper(choice);
+  if (!QDir::isAbsolutePath(choice) || !QFileInfo(choice).isFile()) return {};
+  QImageReader reader(choice);
+  reader.setDecideFormatFromContent(true);
+  if (reader.format() != "png" && reader.format() != "jpeg") return {};
+  const auto size = reader.size();
+  if (size.isEmpty() || qint64(size.width()) * size.height() > 64000000) return {};
+  reader.setAutoTransform(true);
+  if (size.width() > 3840 || size.height() > 3840)
+    reader.setScaledSize(size.scaled(3840, 3840, Qt::KeepAspectRatio));
+  auto image = reader.read();
+  if (image.hasAlphaChannel()) {
+    image = image.convertToFormat(QImage::Format_ARGB32_Premultiplied);
+    QPainter painter(&image);
+    painter.setCompositionMode(QPainter::CompositionMode_DestinationOver);
+    painter.fillRect(image.rect(), QColor("#253448"));
+  }
+  return image;
+}
 
 QIcon themeIcon(const Theme &theme) {
   if (!theme.logo.isNull())
@@ -29,7 +63,8 @@ ThemePage::ThemePage(TabManager &tabs, AppContext &context, Services services)
     : tabs(tabs), context(context), services(std::move(services)),
       profile(context.launcherProfileDir) {
   setObjectName("themePage");
-  setWindowTitle(tr("主题中心"));
+  setProperty("standaloneCards", true);
+  setWindowTitle(tr("外观设置中心"));
   setAccessibleName(windowTitle());
   setAttribute(Qt::WA_StyledBackground);
   tabs.createTab(windowTitle(), this, TabManager::Entry::Button);
@@ -37,6 +72,8 @@ ThemePage::ThemePage(TabManager &tabs, AppContext &context, Services services)
 
 void ThemePage::attach(MainWindow &window, bool skipStartupTheme) {
   host = &window;
+  host->setWallpaperTransparency(context.settings.wallpaperTransparency);
+  host->setVisualEffect(context.settings.effect());
   bar = window.findChild<TopBar *>(Qt::FindDirectChildrenOnly);
   connect(bar, &TopBar::themeRequested, this, &ThemePage::open);
   if (!context.settings.theme.isEmpty()) {
@@ -56,16 +93,33 @@ void ThemePage::attach(MainWindow &window, bool skipStartupTheme) {
   display(*LauncherTheme::load(context.launcherProfileDir, {}));
 }
 
+void ThemePage::updateWallpaper(const QImage &image) {
+  currentWallpaper = image;
+  host->setWallpaper(image);
+  if (wallpaperPreview) {
+    const auto mode = image.size() == QSize(1, 1) ? Qt::IgnoreAspectRatio : Qt::KeepAspectRatio;
+    wallpaperPreview->setPixmap(QPixmap::fromImage(
+        image.scaled(wallpaperPreview->size(), mode, Qt::SmoothTransformation)));
+  }
+}
+
 void ThemePage::display(Theme theme) {
   applied = std::move(theme);
   host->setTheme(applied);
+  wallpaperNotice.clear();
+  auto image = resolveWallpaper(context.settings.wallpaper, applied.key);
+  if (image.isNull()) {
+    wallpaperNotice = tr("保存的背景不可用，暂时跟随主题。");
+    image = zml::render::themeWallpaper(applied.key);
+  }
+  updateWallpaper(image);
   bar->setCurrentTheme(applied.name,
                        applied.logo.isNull() ? QIcon{} : themeIcon(applied));
 }
 
 void ThemePage::open() {
   if (isVisible()) {
-    list->setFocus();
+    navigation->setFocus();
     return;
   }
   tabs.selectTab(this);
@@ -81,14 +135,18 @@ void ThemePage::showEvent(QShowEvent *event) {
   const auto preferred = candidate ? candidate->key : applied.key;
   baseline = context.settings.theme;
   rebuild(preferred);
-  if (!startupNotice.isEmpty())
-    status->setText(startupNotice);
-  list->setFocus();
+  if (!notice().isEmpty())
+    status->setText(notice());
+  if (navigation->currentIndex() == 0)
+    list->setFocus();
+  else
+    navigation->setFocus();
 }
 
 void ThemePage::cancel() {
   if (phase != Phase::Ready)
     return;
+  navigation->setCurrentIndex(0);
   candidate.reset();
   if (applied.isNative() || preview->graphicsProxyWidget())
     refreshPreview();
@@ -99,26 +157,220 @@ void ThemePage::build() {
   auto *layout = new QVBoxLayout(this);
   layout->setContentsMargins(18, 16, 18, 16);
   layout->setSpacing(10);
-  auto *header = new QHBoxLayout;
-  auto *title = new QLabel(tr("主题中心"));
-  title->setTextFormat(Qt::PlainText);
-  title->setWordWrap(true);
-  auto font = title->font();
-  font.setWeight(QFont::DemiBold);
-  if (font.pointSizeF() > 0)
-    font.setPointSizeF(font.pointSizeF() + 4);
-  title->setFont(font);
-  header->addWidget(title);
+  auto *heading = new QFrame;
+  heading->setObjectName("themeHeading");
+  new zml::render::CardGlass(heading);
+  auto *header = new QHBoxLayout(heading);
   currentLabel = new ThemeTextLabel(ThemeTextLabel::Title);
   currentLabel->setObjectName("themeCurrent");
-  header->addSpacing(10);
-  header->addWidget(currentLabel, 1);
+  navigation = new QTabBar;
+  navigation->setObjectName("appearanceTabs");
+  navigation->setAccessibleName(windowTitle());
+  navigation->setExpanding(false);
+  navigation->setDrawBase(false);
+  navigation->addTab(tr("主题"));
+  navigation->addTab(tr("外观选项"));
+  header->addWidget(navigation);
+  header->addStretch();
   importButton = new QPushButton(tr("导入主题…"));
   importButton->setObjectName("importTheme");
   importButton->setAutoDefault(false);
   importButton->setToolTip(tr("仅导入可信的本地 QSS 文件或 ZIP 主题包。"));
   header->addWidget(importButton);
-  layout->addLayout(header);
+  layout->addWidget(heading);
+
+  auto *pages = new QStackedWidget;
+  layout->addWidget(pages, 1);
+  auto *themes = new QWidget;
+  auto *themeLayout = new QVBoxLayout(themes);
+  themeLayout->setContentsMargins(0, 0, 0, 0);
+  themeLayout->setSpacing(10);
+  pages->addWidget(themes);
+
+  auto *options = new QWidget;
+  options->setObjectName("appearanceOptions");
+  auto *optionsLayout = new QVBoxLayout(options);
+  optionsLayout->setContentsMargins(0, 0, 0, 0);
+  auto *panel = new QFrame;
+  panel->setObjectName("settingsPanel");
+  new zml::render::CardGlass(panel);
+  auto *effects = new QVBoxLayout(panel);
+  effects->setContentsMargins(18, 16, 18, 16);
+  effects->setSpacing(LauncherSpacing::gap);
+  auto *background = new QComboBox;
+  background->setObjectName("wallpaperChoice");
+  auto *backgroundLabel = new QLabel(tr("窗口背景"));
+  backgroundLabel->setBuddy(background);
+  background->addItem(tr("跟随主题"), QString{});
+  background->addItem(tr("山谷"), "valley");
+  for (const auto &key : LauncherTheme::builtIn())
+    if (auto theme = LauncherTheme::load(profile, key))
+      background->addItem(theme->name, key);
+  const int custom = background->count();
+  const auto restoreBackground = [this, background, custom] {
+    const auto &choice = context.settings.wallpaper;
+    if (background->count() > custom) background->removeItem(custom);
+    int index = background->findData(choice);
+    if (index < 0) {
+      background->addItem(choice.startsWith('#') ? tr("纯色 %1").arg(choice) : tr("自定义图片"), choice);
+      index = custom;
+    }
+    background->setCurrentIndex(index);
+    background->setToolTip(index == custom ? choice : QString());
+  };
+  restoreBackground();
+  auto *choose = new QPushButton(tr("选择图片…"));
+  choose->setObjectName("chooseWallpaper");
+  auto *solid = new QPushButton(tr("选择纯色…"));
+  solid->setObjectName("chooseSolidColor");
+  auto *backgroundRow = new QHBoxLayout;
+  backgroundRow->addWidget(backgroundLabel);
+  backgroundRow->addStretch();
+  backgroundRow->addWidget(background);
+  backgroundRow->addWidget(solid);
+  backgroundRow->addWidget(choose);
+  effects->addLayout(backgroundRow);
+  wallpaperPreview = new QLabel;
+  wallpaperPreview->setObjectName("wallpaperPreview");
+  wallpaperPreview->setAlignment(Qt::AlignCenter);
+  wallpaperPreview->setFixedSize(160, 100);
+  auto *previewRow = new QHBoxLayout;
+  previewRow->setSpacing(18);
+  previewRow->addWidget(wallpaperPreview);
+  auto *settings = new QVBoxLayout;
+  previewRow->addLayout(settings, 1);
+  effects->addLayout(previewRow);
+  updateWallpaper(currentWallpaper);
+  auto *hint = new ThemeTextLabel;
+  hint->setText(tr("跟随主题时，应用主题会同时更换背景。选择固定背景或本地图片后，切换主题会保留背景。"));
+  settings->addWidget(hint);
+  auto *slider = new QSlider(Qt::Horizontal);
+  slider->setObjectName("wallpaperTransparency");
+  slider->setRange(0, 100);
+  slider->setTracking(false);
+  slider->setValue(context.settings.wallpaperTransparency);
+  auto *transparency = new QLabel(tr("背景透明度"));
+  transparency->setBuddy(slider);
+  auto *percentage = new QLabel(QString::number(slider->value()) + '%');
+  percentage->setMinimumWidth(percentage->fontMetrics().horizontalAdvance("100%"));
+  auto *adjust = new QHBoxLayout;
+  adjust->addWidget(transparency);
+  adjust->addWidget(slider, 1);
+  adjust->addWidget(percentage);
+  settings->addLayout(adjust);
+  auto *label = new QLabel(tr("视觉特效"));
+  auto *glass = new QComboBox;
+  glass->setObjectName("visualEffect");
+  label->setBuddy(glass);
+  glass->addItem(tr("关闭"), int(VisualEffect::Off));
+  glass->addItem(tr("毛玻璃"), int(VisualEffect::Frosted));
+  glass->addItem(tr("液态玻璃"), int(VisualEffect::Liquid));
+  glass->setMinimumWidth(160);
+  auto *row = new QHBoxLayout;
+  row->addWidget(label);
+  row->addStretch();
+  row->addWidget(glass);
+  effects->addLayout(row);
+  auto *effectDescription = new ThemeTextLabel;
+  effectDescription->setText(tr("毛玻璃会模糊壁纸，液态玻璃会在边缘产生折射和高光。关闭后保留半透明底色。"));
+  glass->setAccessibleDescription(effectDescription->text());
+  effects->addWidget(effectDescription);
+  optionsLayout->addWidget(panel);
+  optionsLayout->addStretch();
+  auto *feedback = new ThemeTextLabel(ThemeTextLabel::Status);
+  feedback->setText(tr("更改后自动保存，切换主题时保留。"));
+  effects->addWidget(feedback);
+  pages->addWidget(options);
+
+  const auto previewTransparency = [this, percentage](int value) {
+    percentage->setText(QString::number(value) + '%');
+    host->setWallpaperTransparency(value);
+  };
+  connect(slider, &QSlider::sliderMoved, this, previewTransparency);
+  connect(slider, &QSlider::valueChanged, this, [this, slider, feedback, previewTransparency](int value) {
+    if (phase == Phase::Ready && allowed(feedback)) {
+      if (context.saveWallpaper(context.settings.wallpaper, value)) {
+        previewTransparency(value);
+        if (services.notifyChanged) services.notifyChanged();
+        feedback->setText(tr("已保存背景透明度：%1%").arg(value));
+        return;
+      }
+      feedback->setText(tr("无法保存外观选项，请检查配置目录的写入权限。"));
+    }
+    QSignalBlocker block(slider);
+    slider->setValue(context.settings.wallpaperTransparency);
+    previewTransparency(slider->value());
+  });
+
+  const auto saveBackground = [this, feedback, background, restoreBackground, slider](const QString &choice) {
+    restoreBackground();
+    if (phase != Phase::Ready || !allowed(feedback)) return;
+    auto image = resolveWallpaper(choice, applied.key);
+    if (image.isNull()) {
+      feedback->setText(tr("无法读取背景，请选择有效的 PNG 或 JPEG 图片。"));
+      return;
+    }
+    if (!context.saveWallpaper(choice, slider->value())) {
+      feedback->setText(tr("无法保存外观选项，请检查配置目录的写入权限。"));
+      return;
+    }
+    wallpaperNotice.clear();
+    restoreBackground();
+    updateWallpaper(image);
+    if (services.notifyChanged) services.notifyChanged();
+    feedback->setText(tr("已保存背景：%1").arg(background->currentText()));
+  };
+  connect(background, &QComboBox::activated, this, [background, saveBackground](int index) {
+    saveBackground(background->itemData(index).toString());
+  });
+  connect(solid, &QPushButton::clicked, this, [this, feedback, saveBackground] {
+    if (phase != Phase::Ready || !allowed(feedback)) return;
+    phaseChanged(Phase::Choosing);
+    const QColor initial = currentWallpaper.size() == QSize(1, 1)
+        ? currentWallpaper.pixelColor(0, 0) : palette().window().color();
+    auto *picker = new QColorDialog(initial, this);
+    picker->setAttribute(Qt::WA_DeleteOnClose);
+    connect(picker, &QDialog::finished, this, [this, picker, saveBackground](int result) {
+      phaseChanged(Phase::Ready);
+      if (result == QDialog::Accepted) saveBackground(picker->selectedColor().name());
+    });
+    picker->open();
+  });
+  connect(choose, &QPushButton::clicked, this, [this, feedback, saveBackground] {
+    if (phase != Phase::Ready || !allowed(feedback)) return;
+    phaseChanged(Phase::Choosing);
+    auto *picker = new QFileDialog(this, tr("选择背景图片"), {}, tr("图片 (*.png *.jpg *.jpeg *.PNG *.JPG *.JPEG)"));
+    picker->setFileMode(QFileDialog::ExistingFile);
+    picker->setAttribute(Qt::WA_DeleteOnClose);
+    connect(picker, &QDialog::finished, this, [this, picker, saveBackground](int result) {
+      phaseChanged(Phase::Ready);
+      if (result == QDialog::Accepted && picker->selectedFiles().size() == 1)
+        saveBackground(picker->selectedFiles().first());
+    });
+    picker->open();
+  });
+
+  const auto restoreEffect = [this, glass] {
+    glass->setCurrentIndex(glass->findData(int(context.settings.effect())));
+  };
+  restoreEffect();
+  connect(glass, &QComboBox::activated, this, [this, glass, feedback, restoreEffect](int index) {
+    const auto effect = VisualEffect(glass->itemData(index).toInt());
+    if (effect == context.settings.effect()) return;
+    if (phase != Phase::Ready || !allowed(feedback)) {
+      restoreEffect();
+      return;
+    }
+    if (!context.saveVisualEffect(effect)) {
+      restoreEffect();
+      feedback->setText(tr("无法保存外观选项，请检查配置目录的写入权限。"));
+      return;
+    }
+    host->setVisualEffect(effect);
+    if (services.notifyChanged)
+      services.notifyChanged();
+    feedback->setText(tr("已保存视觉特效：%1").arg(glass->currentText()));
+  });
 
   content = new QBoxLayout(QBoxLayout::LeftToRight);
   content->setSpacing(14);
@@ -137,14 +389,19 @@ void ThemePage::build() {
   list->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
   list->setVerticalScrollMode(QAbstractItemView::ScrollPerPixel);
   list->setMouseTracking(true);
+  list->setFrameShape(QFrame::NoFrame);
+  list->viewport()->setAutoFillBackground(false);
   list->setItemDelegate(new ThemeCardDelegate(list));
   // 大字体、两行提示时允许两个滚动区收缩，避免状态栏与预览重叠。
   list->setMinimumSize(0, 70);
   list->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Ignored);
   content->addWidget(list, 5);
 
-  auto *sample = new QVBoxLayout;
-  sample->setSpacing(6);
+  auto *samplePanel = new QFrame;
+  samplePanel->setObjectName("themeSamplePanel");
+  new zml::render::CardGlass(samplePanel);
+  auto *sample = new QVBoxLayout(samplePanel);
+  sample->setSpacing(LauncherSpacing::gap);
   caption = new ThemeTextLabel(ThemeTextLabel::Title);
   caption->setObjectName("themePreviewTitle");
   auto labelFont = caption->font();
@@ -174,13 +431,17 @@ void ThemePage::build() {
   preview = new ThemePreview;
   sampleArea->setWidget(preview);
   sample->addWidget(sampleArea, 1);
-  content->addLayout(sample, 6);
-  layout->addLayout(content, 1);
+  content->addWidget(samplePanel, 6);
+  themeLayout->addLayout(content, 1);
 
   status = new ThemeTextLabel(ThemeTextLabel::Status);
   status->setObjectName("themeStatus");
-  layout->addWidget(status);
-  auto *actions = new QHBoxLayout;
+  themeLayout->addWidget(status);
+  auto *footer = new QFrame;
+  footer->setObjectName("settingsPanel");
+  new zml::render::CardGlass(footer);
+  auto *actions = new QHBoxLayout(footer);
+  actions->setContentsMargins(LauncherSpacing::strip);
   restore = new QPushButton(tr("恢复默认"));
   restore->setObjectName("restoreDefaultTheme");
   restore->setToolTip(tr("立即保存并应用默认主题"));
@@ -192,10 +453,16 @@ void ThemePage::build() {
   for (auto *button : {restore, back, apply})
     button->setAutoDefault(false);
   actions->addWidget(restore);
-  actions->addStretch();
+  actions->addWidget(currentLabel, 1);
   actions->addWidget(back);
   actions->addWidget(apply);
-  layout->addLayout(actions);
+  layout->addWidget(footer);
+  connect(navigation, &QTabBar::currentChanged, pages, &QStackedWidget::setCurrentIndex);
+  connect(navigation, &QTabBar::currentChanged, this, [this](int index) {
+    importButton->setVisible(index == 0);
+    restore->setVisible(index == 0);
+    apply->setVisible(index == 0);
+  });
 
   back->setToolTip(tr("返回上一页，放弃本次预览"));
   connect(back, &QPushButton::clicked, this, &ThemePage::cancel);
@@ -221,6 +488,8 @@ void ThemePage::arrange() {
   if (!content)
     return;
   const bool narrow = width() < qMax(820, fontMetrics().height() * 44);
+  layout()->setContentsMargins(narrow ? QMargins(8, 5, 8, 5) : QMargins(18, 16, 18, 16));
+  layout()->setSpacing(narrow ? 6 : 10);
   details->setVisible(!narrow);
   previewLogo->setVisible(!narrow);
   content->setDirection(narrow ? QBoxLayout::TopToBottom
@@ -242,9 +511,7 @@ bool ThemePage::event(QEvent *event) {
 
 void ThemePage::refreshPreview() {
   // 候选样式和调色板只给预览根控件，不能影响目录、操作栏或当前主题。
-  auto neutral = QApplication::palette();
-  neutral.setResolveMask(~QPalette::ResolveMask{});
-  if (!applied.colors && !applied.isNative()) {
+  if (!applied.overridesPalette() && !applied.isNative()) {
     const auto base = MainWindow::composedStyle();
     if (styleSheet() != base)
       setStyleSheet(base);
@@ -261,13 +528,18 @@ void ThemePage::refreshPreview() {
     preview->graphicsProxyWidget()->setWidget(nullptr);
     sampleArea->setWidget(preview);
   }
-  preview->setPalette(colors ? colors->palette() : neutral);
+  auto samplePalette = sample.palette();
+  samplePalette.setResolveMask(~QPalette::ResolveMask{});
+  preview->setPalette(samplePalette);
   auto sheet = MainWindow::composedStyle(sample);
-  if (applied.colors && !colors && !sample.isNative())
+  if (applied.overridesPalette() && !sample.overridesPalette() && !sample.isNative())
     sheet.prepend(
         QStringLiteral("QWidget { color: %1; } QWidget:disabled { color: %2; }")
-            .arg(neutral.windowText().color().name(),
-                 neutral.color(QPalette::Disabled, QPalette::Text).name()));
+            .arg(samplePalette.windowText().color().name(),
+                 samplePalette.color(QPalette::Disabled, QPalette::Text).name()));
+  // 预览区通常透出当前主题的玻璃背景。跨明暗预览时需衬上候选底色。
+  preview->setBackdrop(sample.source == Source::Default && sample.key != applied.key
+                           ? samplePalette.window().color() : QColor{});
   preview->setStyleSheet(sheet);
   preview->setIconTheme(colors);
   if (isolate)
@@ -279,6 +551,7 @@ void ThemePage::phaseChanged(Phase next) {
   phase = next;
   const bool ready = phase == Phase::Ready;
   importButton->setEnabled(ready);
+  navigation->setEnabled(ready);
   list->setEnabled(ready);
   restore->setEnabled(ready && (!baseline.isEmpty() || !applied.key.isEmpty()));
   apply->setEnabled(ready && candidate &&
@@ -331,17 +604,19 @@ void ThemePage::addCard(const QString &key, Source source) {
 void ThemePage::rebuild(const QString &preferred) {
   // 内置外观完整继承当前主窗。外部包仅用其已校验的配色绘制操作区。
   setStyleSheet({});
-  setPalette(applied.colors ? applied.colors->palette() : QPalette{});
+  setPalette(applied.overridesPalette() ? applied.palette() : QPalette{});
   if (!applied.isNative())
-    setStyleSheet(MainWindow::composedStyle(
-        applied.source == Source::BuiltIn ? applied.sheet : QString{},
-        applied.colors));
+    setStyleSheet(applied.source == Source::Imported
+                      ? MainWindow::composedStyle({}, applied.colors)
+                      : MainWindow::composedStyle(applied));
   currentLabel->setText(tr("当前主题：%1").arg(applied.name));
   currentLabel->setToolTip(themeToolTip(currentLabel->text()));
   {
     const QSignalBlocker block(list);
     list->clear();
     addCard({}, Source::Default);
+    addCard(LauncherTheme::lightKey, Source::Default);
+    addCard(LauncherTheme::darkKey, Source::Default);
     const auto bundled = LauncherTheme::builtIn();
     if (!bundled.isEmpty())
       group(tr("内置主题"));
@@ -399,13 +674,13 @@ void ThemePage::select() {
   phaseChanged(Phase::Ready);
 }
 
-bool ThemePage::allowed() {
+bool ThemePage::allowed(QLabel *message) {
   const auto *general = host->findChild<GeneralSettingsSection *>();
   if (services.canSave && services.canSave() &&
       context.requireInit != context.settings.initialized &&
       (!general || !general->state().busy))
     return true;
-  status->setText(tr("暂时无法更改主题，请等待正在进行的操作结束后重试。"));
+  (message ? message : status)->setText(tr("暂时无法更改外观，请等待正在进行的操作结束后重试。"));
   return false;
 }
 
@@ -451,7 +726,7 @@ void ThemePage::save() {
   }
   if (context.settings.theme != baseline) {
     phaseChanged(Phase::Ready);
-    status->setText(tr("主题设置已更改，请重新打开主题中心。"));
+    status->setText(tr("主题设置已更改，请重新打开外观设置中心。"));
     return;
   }
   if (const auto saved = context.saveLauncherTheme(baseline, latest->key);
@@ -468,6 +743,6 @@ void ThemePage::save() {
     services.notifyChanged();
   baseline = applied.key;
   rebuild(applied.key);
-  status->setText(tr("已应用「%1」。").arg(applied.name));
+  status->setText(tr("已应用「%1」。").arg(applied.name) + wallpaperNotice);
   list->setFocus();
 }

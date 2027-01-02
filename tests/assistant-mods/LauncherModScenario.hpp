@@ -16,9 +16,9 @@ static void assistantMods(Scenario &app) {
   guard.beforeUpdate = true;
   QVERIFY(app.manage->automation().savePolicy(app.game, guard));
 
-  auto *tabs = app.manage->findChild<QTabWidget *>("managementTabs");
-  auto *table = app.manage->findChild<QTableView *>("installedModsTable");
-  QVERIFY(tabs && table);
+  QVERIFY(app.visit(app.localResources));
+  auto *table = app.localResources->findChild<QTableView *>("installedModsTable");
+  QVERIFY(table);
   const auto files = [&] {
     QStringList result;
     if (table->isVisible() && table->isEnabled() && table->model())
@@ -32,7 +32,6 @@ static void assistantMods(Scenario &app) {
   };
   const QStringList original{"base.jar", "owner.jar"};
   const QStringList updated{"base-new.jar", "owner-new.jar"};
-  tabs->setCurrentIndex(2);
   QTRY_COMPARE(files(), original);
 
   Server server;
@@ -141,8 +140,7 @@ static void assistantMods(Scenario &app) {
     QCOMPARE(task->category(), DownloadTask::Category::ModUpdate);
     QVERIFY(app.center->list()->widgetForTask(task));
   }
-  QVERIFY(app.visit(app.manage));
-  tabs->setCurrentIndex(2);
+  QVERIFY(app.visit(app.localResources));
   QTRY_COMPARE(files(), updated);
   QVERIFY(app.visit(chat));
   const auto checked = api.api.received.size();
@@ -160,8 +158,7 @@ static void assistantMods(Scenario &app) {
   QCOMPARE(refresh.size(), 2);
   QCOMPARE(api.api.received.size(), checked);
   QCOMPARE(app.downloads.attempts.size(), 2);
-  QVERIFY(app.visit(app.manage));
-  tabs->setCurrentIndex(2);
+  QVERIFY(app.visit(app.localResources));
   QTRY_COMPARE(files(), original);
   QCOMPARE(read(app.game.filePath("mods/base.jar")), api.bytes[101]);
   QCOMPARE(read(app.game.filePath("mods/owner.jar")), api.bytes[201]);

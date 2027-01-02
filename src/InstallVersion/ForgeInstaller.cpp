@@ -377,11 +377,11 @@ Result<void> runProcessors(const ProcessorContext &context, const QString &java,
     return {};
 }
 
-QString javaExecutable(const QString &configured, const AppContext &context, int minimum) {
+QString javaExecutable(const QString &configured, const AppContext &context, const JavaRequirement &requirement) {
     QStringList candidates;
     if (!configured.isEmpty()) candidates.append(configured);
     else {
-        if (auto runtime = context.findCompatibleJvm(minimum))
+        if (auto runtime = context.findCompatibleJvm(requirement))
             candidates.append(runtime->path.absolutePath());
         candidates.append(QStandardPaths::findExecutable("java"));
     }
@@ -401,7 +401,7 @@ QString javaExecutable(const QString &configured, const AppContext &context, int
         if (!release.open(QIODevice::ReadOnly)) continue;
         const auto text = QString::fromUtf8(release.readAll());
         const int major = QRegularExpression("JAVA_VERSION=\"(?:1\\.)?(\\d+)").match(text).captured(1).toInt();
-        if (major >= minimum) return executable.absoluteFilePath();
+        if (major >= requirement.first() && requirement.accepts(major)) return executable.absoluteFilePath();
     }
     return {};
 }

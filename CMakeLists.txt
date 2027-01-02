@@ -25,6 +25,7 @@ file(GLOB UI_FILES CONFIGURE_DEPENDS
 file(GLOB HEADER_FILES CONFIGURE_DEPENDS
     "${CMAKE_CURRENT_SOURCE_DIR}/include/*/*.hpp")
 
+list(REMOVE_ITEM ZML_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/src/Render/RhiWallpaper.cpp")
 list(APPEND ZML_SOURCES ${UI_FILES} ${HEADER_FILES})
 
 # Add sources from the current platform's directory.
@@ -42,6 +43,8 @@ list(APPEND ZML_SOURCES ${PLATFORM_SOURCES})
 # Keep configuration usable while the source tree is still being created.
 if(ZML_SOURCES)
   qt_add_executable(zml ${ZML_SOURCES} src/Gui/instance-icons/instance_icons.qrc)
+  include(cmake/ZmlRenderer.cmake)
+  zml_enable_renderer(zml src/Gui/MainWindow.cpp)
   set(ZML_GOOGLE_OAUTH_JSON "$ENV{ZML_GOOGLE_OAUTH_JSON}" CACHE FILEPATH "Google desktop OAuth client JSON to embed in zml")
   if(ZML_GOOGLE_OAUTH_JSON)
     set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${ZML_GOOGLE_OAUTH_JSON}")
@@ -157,6 +160,7 @@ if(ZML_SOURCES)
     endif()
   endif()
   include(GNUInstallDirs)
+  include(cmake/ZmlSandbox.cmake)
   install(TARGETS zml RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}")
   if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     install(FILES assets/zml.png DESTINATION "${CMAKE_INSTALL_DATADIR}/icons/hicolor/256x256/apps")

@@ -311,6 +311,7 @@ Result<Outcome> publish(const std::shared_ptr<Stage> &stage, Version runtime,
     result.managedVersion = runtime.directory.dirName();
     result.reused = reused;
     result.javaMajor = runtime.requiredJavaMajorVersion();
+    result.javaRequirementLabel = runtime.javaRequirement().label();
     result.undo = std::move(token);
     return result;
   });

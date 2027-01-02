@@ -44,6 +44,7 @@ add_library(instance_test_support STATIC ../../include/Gui/ChatPage.hpp
     ../../src/ModLibrary/ModMetadata.cpp ../../src/Agent/InstanceModTools.cpp
     ${update_sources} ../../src/ModSource/ModrinthSource.cpp
     ../../src/InstallVersion/Modpack.cpp ../../src/GameInstance/version.cpp
+    ../../src/JvmArgManager/JvmArgParser.cpp ../../src/JvmArgManager/JvmArgs.cpp
     ../../src/Download/DownloadTask.cpp ../../include/Download/DownloadManager.hpp
     ../../src/ModLibrary/ModProbe.cpp ../../src/Download/DownloadRange.cpp
     ../../src/ModLibrary/ModLibrary.cpp ../../src/ModLibrary/ModHashIndex.cpp

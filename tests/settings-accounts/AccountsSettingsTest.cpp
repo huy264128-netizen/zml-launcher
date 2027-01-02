@@ -1,3 +1,4 @@
+#include "../FieldFill.hpp"
 #include "../../src/Gui/LauncherStyle_p.hpp"
 #include "../player-services/TestHttpServer.hpp"
 #include "Account/OAuth.hpp"
@@ -1038,7 +1039,7 @@ private slots:
     h.host.resize(1200, 880);
     QCoreApplication::processEvents();
     QTRY_COMPARE(scroll->horizontalScrollBar()->maximum(), 0);
-    QTRY_COMPARE(h.accounts()->palette().base().color(), dark.base().color());
+    QTRY_VERIFY(zml::test::hasFieldFill(h.accounts(), dark));
     QTRY_COMPARE(h.button("signInMicrosoft")->palette().buttonText().color(),
                  dark.windowText().color());
     QTRY_VERIFY(

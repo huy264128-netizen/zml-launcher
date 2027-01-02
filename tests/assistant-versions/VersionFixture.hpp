@@ -68,7 +68,7 @@ inline bool seed(Scenario &app) {
              QJsonDocument(settings).toJson()) ||
       !write(
           app.game.filePath("zml/jvmArgs.json"),
-          R"([{"arguments":["-Xmx2048M"]},{"arguments":["-Dcustom=PRIVATE_JVM_VALUE"]},{"arguments":["--add-opens","java.base/java.lang=ALL-UNNAMED"]}])"))
+          R"([{"arguments":["-Xmx2048M"]},{"arguments":[],"blocked":"-XX:AlwaysPreTouch"},{"arguments":["-Dcustom=PRIVATE_JVM_VALUE"]},{"arguments":["--add-opens","java.base/java.lang=ALL-UNNAMED"]}])"))
     return false;
   rescan(app);
   return true;

@@ -135,7 +135,9 @@ private:
       auto format = block.blockFormat();
       if (format.hasProperty(QTextFormat::BlockCodeFence) ||
           format.hasProperty(QTextFormat::BlockCodeLanguage)) {
-        format.setBackground(palette().brush(QPalette::AlternateBase));
+        auto codeFill = palette().alternateBase().color();
+        codeFill.setAlpha(156);
+        format.setBackground(codeFill);
         format.setLeftMargin(8);
         format.setRightMargin(8);
         cursor.setBlockFormat(format);

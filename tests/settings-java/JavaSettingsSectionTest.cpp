@@ -882,7 +882,7 @@ void JavaSettingsSectionTest::layoutAndHost() {
       control<QStackedWidget>(window, "settingsContent")->currentWidget());
   QVERIFY(area && area->widget() == f.section);
   auto *outer =
-      qobject_cast<QScrollArea *>(window.layout()->itemAt(1)->widget());
+      window.findChild<QScrollArea *>("workspace");
   QVERIFY(outer);
   auto *choice = control<QComboBox>(window, "defaultJavaSelector");
   choice->setCurrentIndex(1);

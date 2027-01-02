@@ -24,7 +24,14 @@ THEME_RESOURCES = {f"assets/themes/{theme}/{part}" for theme in THEME_IDS
 THEME_PACKAGES = {f"docs/themes/{theme}.zip" for theme in THEME_IDS}
 THEME_EXAMPLES = {f"docs/themes/examples/{name}" for name in (
     "example.wisteria.zip", "cloud-white.png", "wisteria.png", "checked-before.png", "checked-after.png")}
-REQUIRED = {"CMakeLists.txt", "LICENSE", "src/Main/main.cpp", "translations/zml_en.ts",
+SANDBOX = {"sandbox/Cargo.toml", "sandbox/Cargo.lock", "sandbox/agent.py", "sandbox/src/lib.rs",
+           "sandbox/ASM-LICENSE", "sandbox/Gson-LICENSE",
+           *("sandbox/modrinth-sandbox/" + name for name in (
+               "Cargo.toml", "LICENSE-MIT", "LICENSE-APACHE", "README.md", "src/lib.rs", "agent/build.gradle",
+               "agent/src/main/java/com/modrinth/sandboxagent/SandboxAgent.java"))}
+REQUIRED = {"assets/valley.png", "src/Render/shaders/wallpaper.vert", "src/Render/shaders/wallpaper.frag",
+            "cmake/ZmlRenderer.cmake", "cmake/ZmlSandbox.cmake", *SANDBOX,
+            "CMakeLists.txt", "LICENSE", "src/Main/main.cpp", "translations/zml_en.ts",
             "assets/zml-logo-rounded.svg", "assets/zml.png", "assets/zml.ico", "assets/material-buttons.qss",
             "tests/settings-assistant/fakes/qt6keychain/keychain.h", "packaging/zml.desktop",
             "packaging/arch/PKGBUILD", "packaging/rpm/zml.spec", "scripts/ci/native.sh",
@@ -45,6 +52,11 @@ def approved(name):
         return True
     if any(part.startswith(".") for part in path.parts):
         return False
+    if name.startswith("sandbox/modrinth-sandbox/"):
+        return ((name.startswith("sandbox/modrinth-sandbox/src/") and path.suffix == ".rs")
+                or (name.startswith("sandbox/modrinth-sandbox/agent/src/main/java/") and path.suffix == ".java")
+                or (name.startswith("sandbox/modrinth-sandbox/agent/src/main/resources/com/modrinth/sandboxagent/")
+                    and path.match("method_*.csv")))
     return (path.suffix in SUFFIXES.get(path.parts[0], set())
             or (path.parts[0] == "tests" and path.name == "CMakeLists.txt"))
 
@@ -77,7 +89,7 @@ def source_files(*, worktree=False):
                 name.endswith((".orig", ".rej", ".patch"))):
             continue
         if not approved(name):
-            if name.split("/")[0] in SUFFIXES:
+            if name.split("/")[0] in (*SUFFIXES, "sandbox"):
                 raise ValueError(f"Review the new source path before packaging: {name}")
             continue
         file = ROOT / name

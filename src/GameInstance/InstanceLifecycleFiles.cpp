@@ -26,7 +26,7 @@ const QStringList managedDirs{"zml/disabled-mods", "zml/disabled-resources/resou
                               "zml/map-archives"};
 const QStringList versionFields{"minecraftVersion",  "forgeVersion", "neoforgeVersion",
                                 "fabricVersion",     "quiltVersion", "optifineVersion",
-                                "liteloaderVersion", "riftVersion",  "cleanroomLoaderVersion"};
+                                "liteloaderVersion", "riftVersion",  "cleanroomLoaderVersion", "mmcPatchHash"};
 const auto allEntries = QDir::AllEntries | QDir::NoDotAndDotDot | QDir::Hidden | QDir::System;
 
 bool sameName(const QString &a, const QString &b) {
@@ -191,13 +191,32 @@ QJsonObject prismManifest(const QJsonObject &versions) {
   return {{"formatVersion", 1}, {"components", list}};
 }
 
-QJsonObject prismVersions(const QJsonObject &doc) {
+void parsePrism(Tree &tree, const QJsonObject &doc) {
   require(doc["formatVersion"].toInt() == 1 && doc["components"].isArray(),
           QCoreApplication::translate("GameInstance", "仅支持 mmc-pack.json 格式 1。"));
+  tree.prismDocument = doc;
+  QSet<QString> seen;
   QJsonObject output;
+  const bool complete = tree.files.contains("patches/net.minecraft.json");
   for (const auto &component : doc["components"].toArray()) {
     const auto object = component.toObject();
     const auto uid = object["uid"].toString();
+    static const QRegularExpression validUid(R"(\A[a-zA-Z0-9_-]+(?:\.[a-zA-Z0-9_-]+)*\z)");
+    const bool patch = tree.files.contains("patches/" + uid + ".json");
+    require(uid.contains(validUid) && safeName(uid + ".json") && !seen.contains(uid) &&
+                (!object.contains("disabled") || object["disabled"] == false) &&
+                (!object.contains("custom") || object["custom"] == false || (patch && object["custom"] == true)),
+            QCoreApplication::translate("GameInstance", "组件标识无效、重复、已禁用或缺少自定义补丁：%1").arg(uid));
+    seen.insert(uid);
+    if (complete) {
+      require(patch, QCoreApplication::translate("GameInstance", "完整运行时必须包含每个组件的补丁。"));
+      if (!components.contains(uid)) continue;
+    } else if (patch) {
+      require(!components.contains(uid) && uid != "org.lwjgl" && uid != "org.lwjgl3" &&
+                  uid != "net.fabricmc.intermediary",
+              QCoreApplication::translate("GameInstance", "无法将替换内置组件的补丁作为增量应用：%1").arg(uid));
+      continue;
+    }
     if (uid == "org.lwjgl" || uid == "org.lwjgl3" || uid == "net.fabricmc.intermediary")
       continue;
     const auto key = components.value(uid);
@@ -210,7 +229,7 @@ QJsonObject prismVersions(const QJsonObject &doc) {
   const auto forge = output.value("forgeVersion").toString();
   if (forge.startsWith(prefix))
     output["forgeVersion"] = forge.mid(prefix.size());
-  return spec(output);
+  tree.versions = spec(output);
 }
 
 namespace {
@@ -427,10 +446,14 @@ QJsonObject spec(const QJsonObject &input) {
     const auto value = input[field].toString();
     require(input[field].isString() && (value.isEmpty() || (value.contains(valid) && safeName(value))),
             QCoreApplication::translate("GameInstance", "实例版本无效：%1").arg(field));
+    if (field == "mmcPatchHash" && !value.isEmpty())
+      require(value.size() == 64 && std::ranges::all_of(value, [](QChar c) {
+        return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f');
+      }), QCoreApplication::translate("GameInstance", "MMC 补丁哈希无效。"));
     if (!value.isEmpty())
       result.insert(field, value);
   }
-  require(result.contains("minecraftVersion") && result.size() <= 2,
+  require(result.contains("minecraftVersion") && result.size() - result.contains("mmcPatchHash") <= 2,
           QCoreApplication::translate("GameInstance", "缺少 Minecraft 版本或指定了多个加载器。"));
   return result;
 }
@@ -492,7 +515,8 @@ void Tree::add(const QString &relative, Entry entry) {
     if (i)
       prefix += '/';
     prefix += parts[i];
-    const auto folded = prefix.normalized(QString::NormalizationForm_C).toCaseFolded();
+    const auto normalized = prefix.normalized(QString::NormalizationForm_C);
+    const auto folded = caseSensitiveConfig && prefix.startsWith("config/") ? normalized : normalized.toCaseFolded();
     const auto existing = spellings.constFind(folded);
     require(existing == spellings.cend() ||
                 (*existing == prefix && i + 1 < parts.size() && !files.contains(prefix)),
@@ -505,7 +529,7 @@ void Tree::add(const QString &relative, Entry entry) {
 }
 
 bool Tree::matches(const Tree &other) const {
-  return files == other.files && versions == other.versions && configHash == other.configHash &&
+  return prismDocument == other.prismDocument && files == other.files && versions == other.versions && configHash == other.configHash &&
          protectedPaths == other.protectedPaths && runtime == other.runtime &&
          runtimeHash == other.runtimeHash && jvmHash == other.jvmHash;
 }
@@ -540,6 +564,7 @@ Tree capture(const Location &loc, const QString &world, bool portable, const QSt
     if (loc.version)
       captureVersion(loc, result, config);
     result.versions = spec(config);
+    result.caseSensitiveConfig = result.versions.contains("mmcPatchHash") && caseSensitiveDirectory(loc.root);
     if (snapshotKind == fullKind || snapshotKind == versionKind) {
       result.kind = snapshotKind;
       if (snapshotKind == versionKind) {
@@ -564,24 +589,41 @@ Tree capture(const Location &loc, const QString &world, bool portable, const QSt
   return result;
 }
 
-Tree readPrism(const QDir &directory) {
+bool caseSensitiveDirectory(const QDir &directory) {
+  QTemporaryDir probe(directory.filePath(".zml-case-XXXXXX"));
+  if (!probe.isValid()) return false;
+  QFile lower(probe.filePath("a"));
+  return lower.open(QIODevice::WriteOnly | QIODevice::NewOnly) && !QFileInfo::exists(probe.filePath("A"));
+}
+
+Tree readPrism(const QDir &directory, bool sensitive) {
   checkDirectory(directory);
-  for (const auto *part : {"patches", "jarmods"}) {
-    const QDir patches(directory.filePath(part));
-    checkDirectory(patches, true);
-    require(!patches.exists() || patches.isEmpty(allEntries),
-            QCoreApplication::translate("GameInstance", "含自定义补丁的 Prism / MultiMC 实例暂不支持迁移。"));
+  Tree tree;
+  tree.caseSensitiveConfig = sensitive;
+  for (const auto *part : {"patches", "jarmods", "libraries"}) {
+    const QDir folder(directory.filePath(part));
+    checkDirectory(folder, true);
+    if (folder.exists())
+      for (const auto &file : folder.entryInfoList(allEntries)) {
+        const auto name = QString(part) + '/' + file.fileName();
+        require(included(name, true), QCoreApplication::translate("GameInstance", "自定义组件目录包含私密文件。"));
+        addFile(tree, name, file, true);
+      }
   }
   const QDir hidden(directory.filePath(".minecraft"));
   const QDir visible(directory.filePath("minecraft"));
   checkDirectory(hidden, true);
   checkDirectory(visible, true);
-  require(hidden.exists() != visible.exists(), QCoreApplication::translate("GameInstance", "需要一个 .minecraft 或 minecraft 游戏目录。"));
-  Tree tree;
-  tree.versions = prismVersions(parseObject(readSmall(directory.filePath("mmc-pack.json"))));
+  require(hidden.exists() != visible.exists() || (!hidden.exists() && !tree.files.isEmpty()),
+          QCoreApplication::translate("GameInstance", "需要一个 .minecraft 或 minecraft 游戏目录。"));
+  parsePrism(tree, parseObject(readSmall(directory.filePath("mmc-pack.json"))));
+  const QFileInfo config(directory.filePath("instance.cfg"));
+  if (occupied(config))
+    parsePrismSettings(tree, readSmall(config.filePath()));
   tree.instance = directory.dirName();
   tree.kind = "prism";
-  scanInstance(tree, hidden.exists() ? hidden : visible, false, true);
+  if (hidden.exists() || visible.exists())
+    scanInstance(tree, hidden.exists() ? hidden : visible, false, true);
   excludePrivateText(tree);
   return tree;
 }

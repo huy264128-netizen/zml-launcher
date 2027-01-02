@@ -302,7 +302,7 @@ QString restoreDetails(const Restore &restore, const QString &ref) {
     if (!version.isEmpty()) {
       QStringList list;
       for (auto it = version.constBegin(); it != version.constEnd(); ++it)
-        list << it.key() + " " + it.value().toString();
+        list << it.key() + " " + (it.key() == "mmcPatchHash" ? it.value().toString().left(12) : it.value().toString());
       text += QCoreApplication::translate("Agent", "\n目标版本　%1")
                   .arg(list.join(" · "));
     }

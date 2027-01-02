@@ -720,8 +720,8 @@ Saved locally without encryption. Files will not be uploaded and current game co
         <translation>Some files have no download source. Check the mod loader or local backups.</translation>
     </message>
     <message>
-        <source>在首页选中该实例，打开「启动与运行 → 启动诊断」检查并修复缺失的文件。</source>
-        <translation>Select this instance on Home and open Launch and run → Launch diagnostics to check for and repair missing files.</translation>
+        <source>在首页选中该实例，打开「运行管理 → 启动诊断」检查并修复缺失的文件。</source>
+        <translation>Select this instance on Home and open Runtime → Launch diagnostics to check for and repair missing files.</translation>
     </message>
     <message>
         <source>仅可浏览本实例的配置和文档目录。</source>
@@ -1022,16 +1022,16 @@ Only the latest file operation for this instance can be undone. The record expir
         <translation>The instance is running, in use, or unavailable.</translation>
     </message>
     <message>
-        <source>模组目录或索引已变化，请在首页「模组管理」中刷新。</source>
-        <translation>The mod directory or index changed. Refresh on the Home page.</translation>
+        <source>模组目录或索引已变化，请在「资源管理 → 模组管理」中刷新。</source>
+        <translation>The mod directory or index changed. Refresh under Resources → Mods.</translation>
     </message>
     <message>
         <source>未找到唯一的模组，请核对 ID 和重复项。</source>
         <translation>No unique mod found. Check the ID and duplicates.</translation>
     </message>
     <message>
-        <source>模组信息无法安全显示，请在首页「模组管理」中核对。</source>
-        <translation>Mod information cannot be displayed safely. Review it on the Home page.</translation>
+        <source>模组信息无法安全显示，请在「资源管理 → 模组管理」中核对。</source>
+        <translation>Mod information cannot be displayed safely. Review it under Resources → Mods.</translation>
     </message>
     <message>
         <source>模组文件已变化，请刷新后重试。</source>
@@ -1110,8 +1110,8 @@ Only the latest file operation for this instance can be undone. The record expir
         <translation>Mod records changed. Check again.</translation>
     </message>
     <message>
-        <source>无法完成本机依赖检查，请在首页「模组管理」中重新预览。</source>
-        <translation>Could not complete the local dependency check. Preview again on the Home page.</translation>
+        <source>无法完成本机依赖检查，请在「资源管理 → 模组管理」中重新预览。</source>
+        <translation>Could not complete the local dependency check. Preview again under Resources → Mods.</translation>
     </message>
     <message>
         <source>有 %1 项依赖关系可能受影响或无法确认，请先核对。</source>
@@ -1122,8 +1122,8 @@ Only the latest file operation for this instance can be undone. The record expir
         <translation>Affected files&#x3000;%1</translation>
     </message>
     <message>
-        <source>可取消并前往首页「模组管理」查看完整依赖链。</source>
-        <translation>Cancel and open Mods on the Home page to view the full dependency chain.</translation>
+        <source>可取消并前往「资源管理 → 模组管理」查看完整依赖链。</source>
+        <translation>Cancel and open Resources → Mods to view the full dependency chain.</translation>
     </message>
     <message>
         <source>实例可能正在使用，或模组文件和记录已发生变化。请重新预览。</source>
@@ -1162,8 +1162,8 @@ Only the latest file operation for this instance can be undone. The record expir
         <translation>The mod download, verification or installation failed. Close any running game, refresh the mod list and check the files.</translation>
     </message>
     <message>
-        <source>无法获取 Java 线程信息。当前 JVM 可能不支持 JVMTI。请打开「首页 → 启动与运行 → 运行监控」查看详情。</source>
-        <translation>Can’t read Java thread details. This JVM may lack JVMTI support. See Home → Launch and run → Runtime monitoring for details.</translation>
+        <source>无法获取 Java 线程信息。当前 JVM 可能不支持 JVMTI。请打开「运行管理 → 运行监控」查看详情。</source>
+        <translation>Can’t read Java thread details. This JVM may lack JVMTI support. See Runtime → Runtime monitoring for details.</translation>
     </message>
     <message>
         <source>要查看 Java 运行数据，请在「启动设置」中取消勾选「使用 GraalVM 启动」，将运行方式设为「ZML Host」，保存后重新启动游戏。</source>
@@ -1194,8 +1194,8 @@ Only the latest file operation for this instance can be undone. The record expir
         <translation>Can’t capture a thread snapshot right now. Another request may still be in progress. Try again shortly.</translation>
     </message>
     <message>
-        <source>请先在「设置 → 游戏账号」登录微软账号，再到该实例的「启动设置」选择并保存账号。</source>
-        <translation>Sign in with Microsoft under Settings → Game accounts, then select and save the account in this instance’s Launch settings.</translation>
+        <source>请先在「账户中心」登录微软账号，再到该实例的「启动设置」选择并保存账号。</source>
+        <translation>Sign in with Microsoft under Account center, then select and save the account in this instance’s Launch settings.</translation>
     </message>
     <message>
         <source>启动设置已变化，请重新核对。</source>
@@ -1206,8 +1206,8 @@ Only the latest file operation for this instance can be undone. The record expir
         <translation>Launch request denied. Check the account, instance usage, and launch settings.</translation>
     </message>
     <message>
-        <source>启动失败。请在首页选中该实例，打开「启动与运行 → 启动诊断」查看原因。</source>
-        <translation>Launch failed. Select this instance on Home and open Launch and run → Launch diagnostics to find out why.</translation>
+        <source>启动失败。请在首页选中该实例，打开「运行管理 → 启动诊断」查看原因。</source>
+        <translation>Launch failed. Select this instance on Home and open Runtime → Launch diagnostics to find out why.</translation>
     </message>
     <message>
         <source>原实例已不在目录列表中。</source>
@@ -1230,8 +1230,8 @@ Only the latest file operation for this instance can be undone. The record expir
         <translation>The instance may be starting or running, or its launch settings may be invalid. Check its status and linked game version.</translation>
     </message>
     <message>
-        <source>请先在「设置 → 游戏账号」登录微软账号，再将其设为默认账号或选作此实例的启动账号。</source>
-        <translation>Sign in with Microsoft under Settings → Game accounts, then set the account as the default or select it for this instance.</translation>
+        <source>请先在「账户中心」登录微软账号，再将其设为默认账号或选作此实例的启动账号。</source>
+        <translation>Sign in with Microsoft under Account center, then set the account as the default or select it for this instance.</translation>
     </message>
     <message>
         <source>此实例已启用 GraalVM。如需为本次启动指定 Java 运行方式，请在「启动设置」取消勾选「使用 GraalVM 启动」并保存。</source>
@@ -1284,8 +1284,8 @@ The launcher may refresh sign-in online, install missing game and Java files, an
         <translation>Runtime service unavailable.</translation>
     </message>
     <message>
-        <source>模组文件或安装记录已变化，请在「首页 → 模组管理」刷新列表。</source>
-        <translation>Mod files or installation records have changed. Refresh the list under Home → Mods.</translation>
+        <source>模组文件或安装记录已变化，请在「资源管理 → 模组管理」刷新列表。</source>
+        <translation>Mod files or installation records have changed. Refresh the list under Resources → Mods.</translation>
     </message>
     <message>
         <source>不能核对本地模组清单。</source>
@@ -2647,12 +2647,16 @@ The local client JAR differs from the manifest and may be customized. The launch
         <source>本地客户端 JAR 与清单不符。修复会保留该文件，请自行核对定制版本来源和备份。</source>
         <translation>The local client JAR differs from the manifest. Repair will keep it. Check the source and backup of your custom version.</translation>
     </message>
+    <message>
+        <source>已屏蔽</source>
+        <translation>Blocked</translation>
+    </message>
 </context>
 <context>
     <name>AppContext</name>
     <message>
-        <source>主题设置已更改，请重新打开主题中心。</source>
-        <translation>Theme settings have changed. Reopen Theme Center.</translation>
+        <source>主题设置已更改，请重新打开外观设置中心。</source>
+        <translation>Theme settings have changed. Reopen Appearance Settings.</translation>
     </message>
     <message>
         <source>无效的启动器默认设置。</source>
@@ -4137,8 +4141,8 @@ The query results will be sent to the model service at %1.</translation>
         <translation>Launch requested. View progress on the home page.</translation>
     </message>
     <message>
-        <source>已请求停止游戏。可在「首页 → 启动与运行」查看退出状态。</source>
-        <translation>Requested a game stop. Check its status under Home → Launch and run.</translation>
+        <source>已请求停止游戏。可在「运行管理」查看退出状态。</source>
+        <translation>Requested a game stop. Check its status under Runtime.</translation>
     </message>
     <message>
         <source>已恢复实例。可在「首页 → 复制、备份与存档」查看恢复前的快照或配置修订版。</source>
@@ -6477,8 +6481,8 @@ Configuration line changes (− old line number, + new line number)</translation
         <translation>Select a world snapshot under Instance and World Snapshots, then click Preview snapshot restore.</translation>
     </message>
     <message>
-        <source>只有同名实例的完整备份才能覆盖当前实例。要创建副本，请选择「导入实例 ZIP」。</source>
-        <translation>Only a full backup with the same instance name can replace this instance. Choose Import instance ZIP to create a copy.</translation>
+        <source>只有同名实例的完整备份才能覆盖当前实例。要创建副本，请选择「导入整合包」。</source>
+        <translation>Only a full backup with the same instance name can replace this instance. Choose Import Modpack to create a copy.</translation>
     </message>
     <message>
         <source>世界快照</source>
@@ -6629,8 +6633,16 @@ Configuration line changes (− old line number, + new line number)</translation
         <translation>Too many ZIP entries.</translation>
     </message>
     <message>
-        <source>ZIP 包含多个实例清单。</source>
-        <translation>ZIP contains multiple instance manifests.</translation>
+        <source>ZIP 包含多个导入清单，无法确定格式。</source>
+        <translation>The ZIP contains multiple import manifests. The format is ambiguous.</translation>
+    </message>
+    <message>
+        <source>无法读取 ZIP 目录。</source>
+        <translation>Could not read the ZIP directory.</translation>
+    </message>
+    <message>
+        <source>未找到 Prism、MultiMC、Modrinth、CurseForge 或 ZML 清单。</source>
+        <translation>No Prism, MultiMC, Modrinth, CurseForge or ZML manifest found.</translation>
     </message>
     <message>
         <source>未找到 ZML 或 Prism / MultiMC 实例清单。</source>
@@ -8014,6 +8026,18 @@ Some files couldn’t be restored or cleaned up. Keep the original files and the
         <source>加载器版本配置无效。</source>
         <translation>Invalid loader version configuration.</translation>
     </message>
+    <message>
+        <source>版本尚未加载。</source>
+        <translation>The version has not loaded yet.</translation>
+    </message>
+    <message>
+        <source>jvmArgsDeny 必须是参数标识数组。</source>
+        <translation>jvmArgsDeny must be an array of argument identifiers.</translation>
+    </message>
+    <message>
+        <source>JVM 参数标识不能为空或包含空字符。</source>
+        <translation>JVM argument identifiers cannot be empty or contain null characters.</translation>
+    </message>
 </context>
 <context>
     <name>GameLogWidget</name>
@@ -8208,12 +8232,12 @@ Some files couldn’t be restored or cleaned up. Keep the original files and the
         <translation>Language (restart required)</translation>
     </message>
     <message>
-        <source>可在首页的「启动设置」中更改此目录的运行方式。</source>
-        <translation>Change this directory’s launch mode in Launch settings on the Home page.</translation>
+        <source>可在「实例管理 → 启动设置」中更改此目录的运行方式。</source>
+        <translation>Change this directory’s launch mode in Instances → Launch settings.</translation>
     </message>
     <message>
-        <source>此目录使用「%1」。要更改，请在首页打开「启动设置」。</source>
-        <translation>This directory uses “%1”. To change it, open Launch settings on Home.</translation>
+        <source>此目录使用「%1」。可在「实例管理 → 启动设置」中更改。</source>
+        <translation>This directory uses “%1”. To change it, open Instances → Launch settings.</translation>
     </message>
     <message>
         <source>保存后将此目录设为默认游戏目录。</source>
@@ -8224,16 +8248,16 @@ Some files couldn’t be restored or cleaned up. Keep the original files and the
         <translation>This directory will be created when you save.</translation>
     </message>
     <message>
-        <source>主题中心…</source>
-        <translation>Theme Center…</translation>
+        <source>外观设置中心…</source>
+        <translation>Appearance Settings…</translation>
     </message>
     <message>
         <source>当前主题：%1</source>
         <translation>Current theme: %1</translation>
     </message>
     <message>
-        <source>预览、导入和应用主题。不会提交本页的其他更改。</source>
-        <translation>Preview, import and apply themes without saving other changes on this page.</translation>
+        <source>管理主题和外观特效。不会提交本页的其他更改。</source>
+        <translation>Manage themes and visual effects without saving other changes on this page.</translation>
     </message>
     <message>
         <source>常规</source>
@@ -8264,8 +8288,8 @@ Some files couldn’t be restored or cleaned up. Keep the original files and the
         <translation>Check again</translation>
     </message>
     <message>
-        <source>只对新添加的目录生效。已有目录请在「首页 → 启动与运行 → 启动设置」中更改。</source>
-        <translation>Applies only to new game folders. For existing folders, go to Home → Launch and run → Launch settings.</translation>
+        <source>只对新添加的目录生效。已有目录请在「实例管理 → 启动设置」中更改。</source>
+        <translation>Applies only to new game folders. For existing folders, go to Instances → Launch settings.</translation>
     </message>
     <message>
         <source>完成设置</source>
@@ -8405,6 +8429,30 @@ Some files couldn’t be restored or cleaned up. Keep the original files and the
 <context>
     <name>HomePage</name>
     <message>
+        <source>要求沙盒的实例仅支持图形界面启动。</source>
+        <translation> Instances requiring a sandbox must be launched from the GUI.</translation>
+    </message>
+    <message>
+        <source>使用操作系统沙盒（实验性）</source>
+        <translation>Use OS sandbox (experimental)</translation>
+    </message>
+    <message>
+        <source>仅支持外部 Java 和独立 JNI 进程。游戏可联网并修改实例数据，模组 JAR 和共享依赖只读。沙盒不可用时停止启动。</source>
+        <translation>For external Java and separate JNI workers. The game has network access and can write instance data. Mod JARs and shared dependencies are read-only. Launch stops if sandboxing fails.</translation>
+    </message>
+    <message>
+        <source>沙盒不支持 GraalVM 原生镜像。</source>
+        <translation>Sandboxing is unavailable for GraalVM Native Image.</translation>
+    </message>
+    <message>
+        <source>沙盒已选中。隔离失败时将停止启动。</source>
+        <translation>Sandbox selected. Launch will stop if isolation fails.</translation>
+    </message>
+    <message>
+        <source>此构建不含沙盒，无法启动此实例。</source>
+        <translation>This build lacks sandbox support and cannot launch this instance.</translation>
+    </message>
+    <message>
         <source>适用于配有 NVIDIA 独立显卡的双显卡电脑。下次启动此实例时，游戏将请求使用独显渲染，可能增加耗电量。需要支持 PRIME 的 NVIDIA 驱动。</source>
         <translation>On dual-GPU systems, the game will request the dedicated NVIDIA GPU the next time you launch this instance. This may increase power consumption. Requires an NVIDIA driver with PRIME support.</translation>
     </message>
@@ -8457,8 +8505,8 @@ Some files couldn’t be restored or cleaned up. Keep the original files and the
         <translation>Create your first instance</translation>
     </message>
     <message>
-        <source>每个实例都有独立的存档和模组。可以从原版开始，也可以在左侧导入整合包。</source>
-        <translation>Each instance has its own saves and mods. Start with vanilla Minecraft or import a modpack on the left.</translation>
+        <source>每个实例都有独立的存档和模组。可以从原版开始，也可以在右侧导入整合包。</source>
+        <translation>Each instance has its own saves and mods. Start with vanilla Minecraft or import a modpack on the right.</translation>
     </message>
     <message>
         <source>新建实例</source>
@@ -8469,8 +8517,8 @@ Some files couldn’t be restored or cleaned up. Keep the original files and the
         <translation>Choose a game instance</translation>
     </message>
     <message>
-        <source>双击左侧的实例名称，或在「启动设置」中选择要玩的实例。</source>
-        <translation>Double-click an instance on the left or choose one in Launch settings.</translation>
+        <source>双击右侧的实例名称，或在「启动设置」中选择要玩的实例。</source>
+        <translation>Double-click an instance on the right or choose one in Launch settings.</translation>
     </message>
     <message>
         <source>选择实例</source>
@@ -8493,8 +8541,8 @@ Some files couldn’t be restored or cleaned up. Keep the original files and the
         <translation>Sign in to Microsoft</translation>
     </message>
     <message>
-        <source>请登录拥有 Minecraft Java 版的微软账号。登录成功后，点顶栏「首页」继续。</source>
-        <translation>Sign in with a Microsoft account that owns Minecraft Java Edition. Then click Home at the top to continue.</translation>
+        <source>请登录拥有 Minecraft Java 版的微软账号。登录成功后，点左侧「首页」继续。</source>
+        <translation>Sign in with a Microsoft account that owns Minecraft Java Edition. Then click Home on the left to continue.</translation>
     </message>
     <message>
         <source>游戏账号</source>
@@ -8517,8 +8565,8 @@ Some files couldn’t be restored or cleaned up. Keep the original files and the
         <translation>View game status</translation>
     </message>
     <message>
-        <source>在「启动与运行」中查看游戏日志和运行监控。</source>
-        <translation>Open Launch and run to view game logs and performance.</translation>
+        <source>在「运行管理」中查看游戏日志和运行监控。</source>
+        <translation>Open Runtime to view game logs and performance.</translation>
     </message>
     <message>
         <source>检查启动条件</source>
@@ -8877,8 +8925,8 @@ Some files couldn’t be restored or cleaned up. Keep the original files and the
         <translation>The launcher is busy. You can still edit favorites or copy addresses.</translation>
     </message>
     <message>
-        <source>请先双击左侧要用来加入服务器的实例。</source>
-        <translation>To join a server, first double-click an instance on the left.</translation>
+        <source>请先双击右侧要用来加入服务器的实例。</source>
+        <translation>To join a server, first double-click an instance on the right.</translation>
     </message>
     <message>
         <source>无法确认实例目录，请重新加载后再试。</source>
@@ -8905,8 +8953,8 @@ Some files couldn’t be restored or cleaned up. Keep the original files and the
         <translation>The game directory changed. Select Load folder, then select an instance again.</translation>
     </message>
     <message>
-        <source>请先在「设置 → 游戏账号」登录拥有 Minecraft Java 版的微软账号。</source>
-        <translation>Sign in with a Microsoft account that owns Minecraft Java Edition under Settings → Game accounts.</translation>
+        <source>请先在「账户中心」登录拥有 Minecraft Java 版的微软账号。</source>
+        <translation>Sign in with a Microsoft account that owns Minecraft Java Edition under Account center.</translation>
     </message>
     <message>
         <source>保存期间实例目录已改变，请重新选择。</source>
@@ -8917,8 +8965,8 @@ Some files couldn’t be restored or cleaned up. Keep the original files and the
         <translation>Select an instance</translation>
     </message>
     <message>
-        <source>打开「设置 → 游戏账号」，登录或管理微软账号。</source>
-        <translation>Open Settings → Game accounts to sign in or manage Microsoft accounts.</translation>
+        <source>打开「账户中心」，登录或管理微软账号。</source>
+        <translation>Open Account center to sign in or manage Microsoft accounts.</translation>
     </message>
     <message>
         <source>%1（版本读取失败）</source>
@@ -8945,8 +8993,8 @@ Some files couldn’t be restored or cleaned up. Keep the original files and the
         <translation>Stop all and exit</translation>
     </message>
     <message>
-        <source>无法读取微软账号。请检查系统钥匙串，再到「设置 → 游戏账号」点击「重新读取账号」。</source>
-        <translation>Can’t load Microsoft accounts. Check your system keychain, then go to Settings → Game accounts and select Reload accounts.</translation>
+        <source>无法读取微软账号。请检查系统钥匙串，再到「账户中心」点击「重新读取账号」。</source>
+        <translation>Can’t load Microsoft accounts. Check your system keychain, then go to Account center and select Reload accounts.</translation>
     </message>
     <message>
         <source>请在「启动设置」中选择微软账号。</source>
@@ -8959,6 +9007,46 @@ Some files couldn’t be restored or cleaned up. Keep the original files and the
     <message>
         <source>启动游戏 · 账号读取失败</source>
         <translation>Launch game · Can’t load accounts</translation>
+    </message>
+    <message>
+        <source>实例运行期间无法更改版本。</source>
+        <translation>You cannot change the version while this instance is running.</translation>
+    </message>
+    <message>
+        <source>版本读取失败</source>
+        <translation>Failed to load version</translation>
+    </message>
+    <message>
+        <source>在右侧选择或新建一个游戏实例</source>
+        <translation>Choose or create an instance on the right</translation>
+    </message>
+    <message>
+        <source>准备出发</source>
+        <translation>Ready to play</translation>
+    </message>
+    <message>
+        <source>资源管理</source>
+        <translation>Resources</translation>
+    </message>
+    <message>
+        <source>运行管理</source>
+        <translation>Runtime</translation>
+    </message>
+    <message>
+        <source>实例管理</source>
+        <translation>Instances</translation>
+    </message>
+    <message>
+        <source>首页</source>
+        <translation>Home</translation>
+    </message>
+    <message>
+        <source>JVM 参数</source>
+        <translation>JVM arguments</translation>
+    </message>
+    <message>
+        <source>当前实例不可编辑，请重新选择实例。</source>
+        <translation>This instance cannot be edited. Select it again.</translation>
     </message>
 </context>
 <context>
@@ -10126,6 +10214,10 @@ Check the compression library used by Java. Using zlib-ng can produce a differen
         <translation>Check for mod and modpack updates or undo the last update</translation>
     </message>
     <message>
+        <source>请先在实例库中双击选择一个实例。</source>
+        <translation>Double-click an instance in the library to select it first.</translation>
+    </message>
+    <message>
         <source>暂无模组，可拖入 JAR 文件</source>
         <translation>No mods yet — drag JAR files here</translation>
     </message>
@@ -10598,6 +10690,10 @@ Save these settings?</translation>
 <context>
     <name>InstanceLifecycleDialog</name>
     <message>
+        <source>。需要匹配的托管 MMC 版本。仅导入可信来源的自定义组件。</source>
+        <translation>. Requires a matching managed MMC version. Only import custom components you trust.</translation>
+    </message>
+    <message>
         <source>复制、备份与存档</source>
         <translation>Copy, backups and saves</translation>
     </message>
@@ -10666,24 +10762,8 @@ Save these settings?</translation>
         <translation>Check file sources, choose which settings to share and preview the .mrpack file list.</translation>
     </message>
     <message>
-        <source>导入为新实例</source>
-        <translation>Import as New Instance</translation>
-    </message>
-    <message>
-        <source>导入实例 ZIP…</source>
-        <translation>Import instance ZIP…</translation>
-    </message>
-    <message>
-        <source>迁移 Prism / MultiMC 目录…</source>
-        <translation>Migrate Prism / MultiMC Directory…</translation>
-    </message>
-    <message>
-        <source>支持 ZML、Prism 和 MultiMC。不会导入账号、Java 路径、JVM 参数和自定义客户端。</source>
-        <translation>Supports ZML, Prism and MultiMC. Accounts, Java paths, JVM arguments and custom clients are excluded.</translation>
-    </message>
-    <message>
-        <source>这里可以导入新实例。要管理现有实例，请先在首页双击选择该实例。</source>
-        <translation>You can import a new instance here. To manage an existing one, double-click it on Home first.</translation>
+        <source>请先双击选择要管理的实例。要创建新实例，请点击「导入整合包」。</source>
+        <translation>Double-click an instance to manage it. To create one from a pack, click Import Modpack.</translation>
     </message>
     <message>
         <source>复制与迁移</source>
@@ -11022,16 +11102,12 @@ Save these settings?</translation>
         <translation>Saved to %1</translation>
     </message>
     <message>
-        <source>选择含 mmc-pack.json 的目录</source>
-        <translation>Select Directory Containing mmc-pack.json</translation>
+        <source>导入整合包</source>
+        <translation>Import Modpack</translation>
     </message>
     <message>
-        <source>导入实例</source>
-        <translation>Import Instance</translation>
-    </message>
-    <message>
-        <source>ZML / Prism / MultiMC (*.zip)</source>
-        <translation>ZML / Prism / MultiMC (*.zip)</translation>
+        <source>新实例名称</source>
+        <translation>New Instance Name</translation>
     </message>
     <message>
         <source>选择含 level.dat 的文件夹</source>
@@ -11182,10 +11258,6 @@ Total size of source files: %3</translation>
         <translation>Excludes saves, screenshots and local options. Of disabled items, only mods are kept.</translation>
     </message>
     <message>
-        <source>从文件夹迁移时，请选择含 mmc-pack.json 的实例目录。</source>
-        <translation>To migrate from a folder, select the instance directory containing mmc-pack.json.</translation>
-    </message>
-    <message>
         <source>保存当前实例的配置、模组、存档和截图。快照与实例存放在同一游戏目录。</source>
         <translation>Save this instance’s settings, mods, worlds and screenshots. Snapshots are stored in the same game directory as the instance.</translation>
     </message>
@@ -11217,6 +11289,26 @@ Total size of source files: %3</translation>
 <context>
     <name>InstanceManagementPage</name>
     <message>
+        <source>自定义 MMC 版本</source>
+        <translation>Custom MMC version</translation>
+    </message>
+    <message>
+        <source>普通版本</source>
+        <translation>Standard version</translation>
+    </message>
+    <message>
+        <source>缺失或损坏 · %1</source>
+        <translation>Missing or damaged · %1</translation>
+    </message>
+    <message>
+        <source>普通版本（暂无自定义 MMC 版本）</source>
+        <translation>Standard version (no custom MMC versions)</translation>
+    </message>
+    <message>
+        <source>自定义 MMC 版本缺失或损坏，请重新导入原包。</source>
+        <translation>The custom MMC version is missing or damaged. Reimport the original pack.</translation>
+    </message>
+    <message>
         <source>游戏实例</source>
         <translation>Game instances</translation>
     </message>
@@ -11245,12 +11337,16 @@ Total size of source files: %3</translation>
         <translation>Version migration</translation>
     </message>
     <message>
-        <source>导入 Modrinth 或 CurseForge 整合包</source>
-        <translation>Import Modrinth or CurseForge Modpack</translation>
+        <source>导入整合包或选择实例目录中的 mmc-pack.json</source>
+        <translation>Import a modpack or select mmc-pack.json in an instance directory</translation>
     </message>
     <message>
-        <source>Modrinth / CurseForge (*.mrpack *.zip *.json)</source>
-        <translation>Modrinth / CurseForge (*.mrpack *.zip *.json)</translation>
+        <source>Prism / MultiMC / Modrinth / CurseForge / ZML (*.mrpack *.zip *.json)</source>
+        <translation>Prism / MultiMC / Modrinth / CurseForge / ZML (*.mrpack *.zip *.json)</translation>
+    </message>
+    <message>
+        <source>正在识别整合包格式…</source>
+        <translation>Detecting modpack format…</translation>
     </message>
     <message>
         <source>基本设置</source>
@@ -11307,10 +11403,6 @@ Total size of source files: %3</translation>
     <message>
         <source>只读</source>
         <translation>Read only</translation>
-    </message>
-    <message>
-        <source>最多选一个，原版可不选</source>
-        <translation>Choose one or leave empty for vanilla</translation>
     </message>
     <message>
         <source>已选择</source>
@@ -11381,8 +11473,8 @@ Total size of source files: %3</translation>
         <translation>The instance is running or busy. Wait for it to finish and try again.</translation>
     </message>
     <message>
-        <source>请先在左侧选择或新建游戏目录。</source>
-        <translation>Choose or create a game directory on the left first.</translation>
+        <source>请先在右侧选择或新建游戏目录。</source>
+        <translation>Choose or create a game directory on the right first.</translation>
     </message>
     <message>
         <source>原版无需加载器。更换 Minecraft 版本后，请重新选择加载器。</source>
@@ -11798,6 +11890,10 @@ The game will run mods and scripts from the pack. Only import modpacks you trust
     <message>
         <source>共享资源库中的 ZIP</source>
         <translation>ZIP shared with the object store</translation>
+    </message>
+    <message>
+        <source>请先在实例库中双击选择一个实例。</source>
+        <translation>Double-click an instance in the library to select it first.</translation>
     </message>
     <message>
         <source>暂无资源，可下载或导入本地 ZIP</source>
@@ -12220,6 +12316,74 @@ Each world is updated as a whole, and mods are updated as a set. Previous local 
 <context>
     <name>InstanceTreeWidget</name>
     <message>
+        <source>筛选实例</source>
+        <translation>Filter instances</translation>
+    </message>
+    <message>
+        <source>全部实例</source>
+        <translation>All instances</translation>
+    </message>
+    <message>
+        <source>独立实例</source>
+        <translation>Independent</translation>
+    </message>
+    <message>
+        <source>版本实例</source>
+        <translation>Version-bound</translation>
+    </message>
+    <message>
+        <source>原版</source>
+        <translation>Vanilla</translation>
+    </message>
+    <message>
+        <source>有加载器</source>
+        <translation>With loader</translation>
+    </message>
+    <message>
+        <source>已打开</source>
+        <translation>Opened</translation>
+    </message>
+    <message>
+        <source>从未打开</source>
+        <translation>Never opened</translation>
+    </message>
+    <message>
+        <source>排序方式</source>
+        <translation>Sort by</translation>
+    </message>
+    <message>
+        <source>最近打开</source>
+        <translation>Last opened</translation>
+    </message>
+    <message>
+        <source>名称升序</source>
+        <translation>Name A–Z</translation>
+    </message>
+    <message>
+        <source>名称降序</source>
+        <translation>Name Z–A</translation>
+    </message>
+    <message>
+        <source>版本从新到旧</source>
+        <translation>Version ↓</translation>
+    </message>
+    <message>
+        <source>版本从旧到新</source>
+        <translation>Version ↑</translation>
+    </message>
+    <message>
+        <source>加载器</source>
+        <translation>Loader</translation>
+    </message>
+    <message>
+        <source>实例类型</source>
+        <translation>Instance type</translation>
+    </message>
+    <message>
+        <source>最近打开：%1</source>
+        <translation>Last opened: %1</translation>
+    </message>
+    <message>
         <source>双击或按回车选择实例。右键管理分组、重命名或永久删除实例。</source>
         <translation>Double-click or press Enter to select an instance. Right-click to manage groups, rename an instance, or delete it permanently.</translation>
     </message>
@@ -12292,12 +12456,16 @@ Each world is updated as a whole, and mods are updated as a set. Previous local 
         <translation>Right-click to manage groups. Drag an item here to remove it from its group.</translation>
     </message>
     <message>
-        <source>没有其他可移入的分组。请右键点击「所有实例」，选择「新建分组…」。</source>
-        <translation>There’s no other group to move to. Right-click All instances and select New group.</translation>
+        <source>没有其他可移入的分组。请右键点击实例树空白处，选择「新建分组…」。</source>
+        <translation>There’s no other group to move to. Right-click an empty area of the instance tree and select New group.</translation>
     </message>
     <message>
         <source>移动「%1」</source>
         <translation>Move “%1”</translation>
+    </message>
+    <message>
+        <source>搜索实例或分组</source>
+        <translation>Search instances or groups</translation>
     </message>
 </context>
 <context>
@@ -12771,42 +12939,94 @@ Each world is updated as a whole, and mods are updated as a set. Previous local 
     </message>
 </context>
 <context>
-    <name>JvmArgumentsDialog</name>
+    <name>JvmArgumentsPage</name>
     <message>
-        <source>Java 内存和 JVM 参数 · %1</source>
-        <translation>Java memory and JVM arguments · %1</translation>
+        <source>请选择实例</source>
+        <translation>Select an instance</translation>
     </message>
     <message>
-        <source>使用默认值</source>
-        <translation>Use default</translation>
+        <source>刷新</source>
+        <translation>Refresh</translation>
     </message>
     <message>
-        <source>最大堆内存</source>
-        <translation>Maximum heap size</translation>
+        <source>重新读取所选 Java 的参数与系统属性</source>
+        <translation>Reload flags and system properties from the selected Java runtime</translation>
     </message>
     <message>
-        <source>初始堆内存</source>
-        <translation>Initial heap size</translation>
+        <source>常用设置</source>
+        <translation>Common</translation>
     </message>
     <message>
-        <source>垃圾回收器</source>
-        <translation>Garbage collector</translation>
+        <source>全部参数</source>
+        <translation>All flags</translation>
     </message>
     <message>
-        <source>上方设置会同步到下方参数。每行填一个 JVM 参数，路径中的空格可保留。需要单独传入的值请另起一行。</source>
-        <translation>The fields above update the arguments below. Use one JVM argument per line. Keep spaces in paths and put separate argument values on the next line.</translation>
+        <source>系统属性</source>
+        <translation>Properties</translation>
     </message>
     <message>
-        <source>保存</source>
-        <translation>Save</translation>
+        <source>排除列表</source>
+        <translation>Exclusions</translation>
     </message>
     <message>
-        <source>取消</source>
-        <translation>Cancel</translation>
+        <source>原始参数</source>
+        <translation>Raw arguments</translation>
     </message>
     <message>
-        <source>清空全部参数</source>
-        <translation>Clear all arguments</translation>
+        <source>搜索参数名、属性或说明</source>
+        <translation>Search flags, properties or descriptions</translation>
+    </message>
+    <message>
+        <source>仅已修改</source>
+        <translation>Modified only</translation>
+    </message>
+    <message>
+        <source>实例覆盖参数 · 每行一个参数，独立的值另起一行。路径中的空格可保留。</source>
+        <translation>Instance overrides · Enter one argument per line. Put separate values on their own lines. Keep spaces in paths.</translation>
+    </message>
+    <message>
+        <source>自定义 JVM 参数</source>
+        <translation>Custom JVM arguments</translation>
+    </message>
+    <message>
+        <source>全部恢复默认</source>
+        <translation>Reset all to defaults</translation>
+    </message>
+    <message>
+        <source>撤销修改</source>
+        <translation>Discard changes</translation>
+    </message>
+    <message>
+        <source>保存 JVM 参数</source>
+        <translation>Save JVM arguments</translation>
+    </message>
+    <message>
+        <source>未匹配到 Java</source>
+        <translation>No matching Java</translation>
+    </message>
+    <message>
+        <source>读取 Java 参数中…</source>
+        <translation>Reading Java flags…</translation>
+    </message>
+    <message>
+        <source>无法读取 JVM 参数</source>
+        <translation>JVM flags unavailable</translation>
+    </message>
+    <message>
+        <source>Java %1 · %2 项</source>
+        <translation>Java %1 · %2 flags</translation>
+    </message>
+    <message>
+        <source>启动参数预览</source>
+        <translation>Launch preview</translation>
+    </message>
+    <message>
+        <source>%1 · JVM 参数</source>
+        <translation>%1 · JVM arguments</translation>
+    </message>
+    <message>
+        <source>  ·  未保存</source>
+        <translation>  ·  Unsaved</translation>
     </message>
     <message>
         <source>第 %1 组 JVM 参数无效。单独的值应另起一行，请勿填写 Java 命令、主类或游戏参数。</source>
@@ -12825,36 +13045,358 @@ Each world is updated as a whole, and mods are updated as a set. Previous local 
         <translation>The last option is missing a value. Add it on the next line.</translation>
     </message>
     <message>
-        <source>自定义</source>
-        <translation>Custom</translation>
-    </message>
-    <message>
-        <source>初始堆内存不能大于最大堆内存。</source>
-        <translation>Initial heap size can’t exceed maximum heap size.</translation>
-    </message>
-    <message>
         <source>存在重复或互斥的 JVM 参数，请检查后再保存。</source>
         <translation>Duplicate or conflicting JVM arguments found. Review them before saving.</translation>
+    </message>
+    <message>
+        <source>启动参数预览 · %1 项覆盖 · %2 项屏蔽</source>
+        <translation>Launch preview · %1 overrides · %2 blocked</translation>
+    </message>
+    <message>
+        <source>仅实例参数 · %1 项覆盖 · %2 项屏蔽</source>
+        <translation>Instance only · %1 overrides · %2 blocked</translation>
+    </message>
+    <message>
+        <source>初始堆内存不能大于最大堆内存，请检查继承值和覆盖值。</source>
+        <translation>Initial heap size cannot exceed the maximum. Check inherited values and overrides.</translation>
     </message>
     <message>
         <source>无法保存 JVM 参数。%1</source>
         <translation>Couldn’t save JVM arguments. %1</translation>
     </message>
     <message>
-        <source>Java 启动时分配的堆内存（-Xms）。</source>
-        <translation>Heap memory allocated when Java starts (-Xms).</translation>
+        <source>已保存 %1 的 JVM 参数。</source>
+        <translation>Saved JVM arguments for %1.</translation>
     </message>
     <message>
-        <source>Java 堆内存上限（-Xmx）。游戏还需要额外内存，建议为系统和其他程序留出空间。</source>
-        <translation>Maximum Java heap size (-Xmx). The game also uses memory outside the heap. Leave room for the system and other apps.</translation>
+        <source>目标最大暂停时间</source>
+        <translation>Target maximum pause time</translation>
     </message>
     <message>
-        <source>自定义 JVM 参数</source>
-        <translation>Custom JVM arguments</translation>
+        <source>字符串去重</source>
+        <translation>String deduplication</translation>
     </message>
     <message>
-        <source>清除本实例的自定义参数，内存和垃圾回收器恢复默认值。保存后生效。</source>
-        <translation>Remove all custom arguments for this instance and reset heap and garbage collection options to defaults when you save.</translation>
+        <source>G1 区域大小</source>
+        <translation>G1 region size</translation>
+    </message>
+    <message>
+        <source>G1 保留空间比例</source>
+        <translation>G1 reserve percentage</translation>
+    </message>
+    <message>
+        <source>并发标记启动阈值</source>
+        <translation>Heap occupancy threshold for concurrent marking</translation>
+    </message>
+    <message>
+        <source>软堆内存上限</source>
+        <translation>Soft heap limit</translation>
+    </message>
+    <message>
+        <source>归还未使用内存前的等待时间</source>
+        <translation>Delay before releasing unused memory</translation>
+    </message>
+    <message>
+        <source>并行回收线程数</source>
+        <translation>Parallel GC threads</translation>
+    </message>
+    <message>
+        <source>并发回收线程数</source>
+        <translation>Concurrent GC threads</translation>
+    </message>
+    <message>
+        <source>JVM 可用处理器数量</source>
+        <translation>Processors available to the JVM</translation>
+    </message>
+    <message>
+        <source>分层编译</source>
+        <translation>Tiered compilation</translation>
+    </message>
+    <message>
+        <source>JIT 编译线程数</source>
+        <translation>JIT compiler threads</translation>
+    </message>
+    <message>
+        <source>代码缓存上限</source>
+        <translation>Code cache limit</translation>
+    </message>
+    <message>
+        <source>禁止显式垃圾回收</source>
+        <translation>Disable explicit garbage collection</translation>
+    </message>
+    <message>
+        <source>堆转储路径</source>
+        <translation>Heap dump path</translation>
+    </message>
+    <message>
+        <source>JVM 崩溃日志路径</source>
+        <translation>JVM crash log path</translation>
+    </message>
+    <message>
+        <source>浏览</source>
+        <translation>Browse</translation>
+    </message>
+    <message>
+        <source>选择输出路径</source>
+        <translation>Select output path</translation>
+    </message>
+    <message>
+        <source> 操作</source>
+        <translation> actions</translation>
+    </message>
+    <message>
+        <source>恢复默认</source>
+        <translation>Restore default</translation>
+    </message>
+    <message>
+        <source>屏蔽版本参数</source>
+        <translation>Block inherited argument</translation>
+    </message>
+    <message>
+        <source>使用默认值</source>
+        <translation>Use default</translation>
+    </message>
+    <message>
+        <source>开启</source>
+        <translation>On</translation>
+    </message>
+    <message>
+        <source>关闭</source>
+        <translation>Close</translation>
+    </message>
+    <message>
+        <source>内存分配</source>
+        <translation>Memory</translation>
+    </message>
+    <message>
+        <source>最大堆内存</source>
+        <translation>Maximum heap size</translation>
+    </message>
+    <message>
+        <source>初始堆内存</source>
+        <translation>Initial heap size</translation>
+    </message>
+    <message>
+        <source>初始堆内存与最大堆内存联动</source>
+        <translation>Keep initial and maximum heap sizes equal</translation>
+    </message>
+    <message>
+        <source>更多内存设置</source>
+        <translation>More memory settings</translation>
+    </message>
+    <message>
+        <source>线程栈大小</source>
+        <translation>Thread stack size</translation>
+    </message>
+    <message>
+        <source>最大直接内存</source>
+        <translation>Direct memory limit</translation>
+    </message>
+    <message>
+        <source>预分配堆内存</source>
+        <translation>Pre-touch heap memory</translation>
+    </message>
+    <message>
+        <source>大页内存</source>
+        <translation>Large pages</translation>
+    </message>
+    <message>
+        <source>垃圾回收</source>
+        <translation>Garbage collection</translation>
+    </message>
+    <message>
+        <source>垃圾回收器</source>
+        <translation>Garbage collector</translation>
+    </message>
+    <message>
+        <source>更多 GC 参数</source>
+        <translation>More GC flags</translation>
+    </message>
+    <message>
+        <source>性能与线程</source>
+        <translation>Performance and threads</translation>
+    </message>
+    <message>
+        <source>日志与诊断</source>
+        <translation>Logging and diagnostics</translation>
+    </message>
+    <message>
+        <source>内存溢出时转储</source>
+        <translation>Heap dump on out-of-memory errors</translation>
+    </message>
+    <message>
+        <source>GC 日志</source>
+        <translation>GC logging</translation>
+    </message>
+    <message>
+        <source>Java 断言</source>
+        <translation>Java assertions</translation>
+    </message>
+    <message>
+        <source>物理内存 %1 MiB    可用 %2 MiB</source>
+        <translation>Physical memory %1 MiB    Available %2 MiB</translation>
+    </message>
+    <message>
+        <source>每步 256 MiB，最左侧恢复默认</source>
+        <translation>256 MiB per step. Slide left to reset.</translation>
+    </message>
+    <message>
+        <source> · 堆上限超过当前可用内存</source>
+        <translation> · Maximum heap exceeds available memory</translation>
+    </message>
+    <message>
+        <source>已屏蔽</source>
+        <translation>Blocked</translation>
+    </message>
+    <message>
+        <source>自定义</source>
+        <translation>Custom</translation>
+    </message>
+    <message>
+        <source>覆盖 · %1</source>
+        <translation>Override · %1</translation>
+    </message>
+    <message>
+        <source>版本未就绪，暂无法预览</source>
+        <translation>Version unavailable for preview</translation>
+    </message>
+    <message>
+        <source>启动时使用 %1</source>
+        <translation>Launch with %1</translation>
+    </message>
+    <message>
+        <source>探测值 · %1</source>
+        <translation>Detected · %1</translation>
+    </message>
+    <message>
+        <source>由 JVM 决定</source>
+        <translation>JVM decides</translation>
+    </message>
+    <message>
+        <source>
+版本参数 %1</source>
+        <translation>
+Version argument %1</translation>
+    </message>
+    <message>
+        <source>请检查当前 JVM 或收集器是否支持 %1</source>
+        <translation>Check JVM or GC support for %1</translation>
+    </message>
+    <message>
+        <source>参数</source>
+        <translation>Flag</translation>
+    </message>
+    <message>
+        <source>类型</source>
+        <translation>Type</translation>
+    </message>
+    <message>
+        <source>探测值</source>
+        <translation>Detected</translation>
+    </message>
+    <message>
+        <source>启动参数</source>
+        <translation>Launch argument</translation>
+    </message>
+    <message>
+        <source>状态</source>
+        <translation>Status</translation>
+    </message>
+    <message>
+        <source>属性名</source>
+        <translation>Property</translation>
+    </message>
+    <message>
+        <source>值</source>
+        <translation>Value</translation>
+    </message>
+    <message>
+        <source>来源</source>
+        <translation>Source</translation>
+    </message>
+    <message>
+        <source>排除项</source>
+        <translation>Exclusion</translation>
+    </message>
+    <message>
+        <source>显示 JVM 内置属性</source>
+        <translation>Show JVM properties</translation>
+    </message>
+    <message>
+        <source>显示启动器内部属性</source>
+        <translation>Show launcher properties</translation>
+    </message>
+    <message>
+        <source>添加</source>
+        <translation>Add</translation>
+    </message>
+    <message>
+        <source>覆盖</source>
+        <translation>Override</translation>
+    </message>
+    <message>
+        <source>屏蔽</source>
+        <translation>Block</translation>
+    </message>
+    <message>
+        <source>继承</source>
+        <translation>Inherited</translation>
+    </message>
+    <message>
+        <source>默认</source>
+        <translation>Default</translation>
+    </message>
+    <message>
+        <source>实例</source>
+        <translation>Instance</translation>
+    </message>
+    <message>
+        <source>启动器</source>
+        <translation>Launcher</translation>
+    </message>
+    <message>
+        <source>版本</source>
+        <translation>Version</translation>
+    </message>
+    <message>
+        <source>JVM 参数</source>
+        <translation>JVM Arguments</translation>
+    </message>
+    <message>
+        <source>依赖库</source>
+        <translation>Library</translation>
+    </message>
+    <message>
+        <source>添加排除项</source>
+        <translation>Add exclusion</translation>
+    </message>
+    <message>
+        <source>参数标识，如 -Xmx、gc、-Dexample、-XX:AlwaysPreTouch</source>
+        <translation>Argument ID, e.g. -Xmx, gc, -Dexample or -XX:AlwaysPreTouch</translation>
+    </message>
+    <message>
+        <source>启动器内部属性只读。</source>
+        <translation>Launcher properties are read-only.</translation>
+    </message>
+    <message>
+        <source>请输入有效的参数标识。</source>
+        <translation>Enter a valid argument ID.</translation>
+    </message>
+    <message>
+        <source>名称=值，可粘贴 -D 参数</source>
+        <translation>Name=value or paste a -D argument</translation>
+    </message>
+    <message>
+        <source>请输入有效的属性名和值，启动器内部属性只读。</source>
+        <translation>Enter a valid property and value. Launcher properties are read-only.</translation>
+    </message>
+    <message>
+        <source>覆盖值</source>
+        <translation>Override value</translation>
+    </message>
+    <message>
+        <source>参数值与类型不符。</source>
+        <translation>Invalid value for this flag type.</translation>
     </message>
 </context>
 <context>
@@ -13062,6 +13604,18 @@ Verifying client, dependencies and resources…</translation>
         <translation>In theme.qss, use theme() with a valid color role name.</translation>
     </message>
     <message>
+        <source>默认主题 · 强制浅色</source>
+        <translation>Default theme · Always light</translation>
+    </message>
+    <message>
+        <source>默认主题 · 强制深色</source>
+        <translation>Default theme · Always dark</translation>
+    </message>
+    <message>
+        <source>保留 ZML 默认样式，配色不随系统明暗变化。</source>
+        <translation>Keep the default ZML style and ignore system light and dark mode changes.</translation>
+    </message>
+    <message>
         <source>默认主题</source>
         <translation>Default theme</translation>
     </message>
@@ -13181,9 +13735,17 @@ The old version is backed up at %2</translation>
         <source>ZML Launcher  ·  非官方 Minecraft 启动器，未经 Mojang 或 Microsoft 批准，与两家公司无关联。</source>
         <translation>ZML Launcher  ·  Unofficial Minecraft launcher. Not approved by or affiliated with Mojang or Microsoft.</translation>
     </message>
+    <message>
+        <source>展开或收起实例库</source>
+        <translation>Toggle instance library</translation>
+    </message>
 </context>
 <context>
     <name>ManagedInstall</name>
+    <message>
+        <source>正在补齐 Prism / MultiMC 游戏文件…</source>
+        <translation>Installing missing Prism / MultiMC game files…</translation>
+    </message>
     <message>
         <source>无效的 Minecraft 版本标识。</source>
         <translation>Invalid Minecraft version identifier.</translation>
@@ -14977,8 +15539,8 @@ The old version is backed up at %2</translation>
         <translation>The instance has no usable Minecraft version and mod loader configured.</translation>
     </message>
     <message>
-        <source>当前索引不可用，请在首页「模组管理」中刷新。</source>
-        <translation>Current index unavailable. Refresh it on the Home page.</translation>
+        <source>当前索引不可用，请在「资源管理 → 模组管理」中刷新。</source>
+        <translation>Current index unavailable. Refresh it under Resources → Mods.</translation>
     </message>
     <message>
         <source>由整合包管理 · </source>
@@ -15659,6 +16221,22 @@ The old version is backed up at %2</translation>
 </context>
 <context>
     <name>OfflineLaunchController</name>
+    <message>
+        <source>此启动方式或构建不支持沙盒，已停止启动。</source>
+        <translation>Launch stopped. This build or launch mode does not support sandboxing.</translation>
+    </message>
+    <message>
+        <source>沙盒准备失败。%1</source>
+        <translation>Sandbox setup failed. %1</translation>
+    </message>
+    <message>
+        <source>正在沙盒内启动游戏…</source>
+        <translation>Starting game in sandbox…</translation>
+    </message>
+    <message>
+        <source>正在沙盒内运行游戏…</source>
+        <translation>Running game in sandbox…</translation>
+    </message>
     <message>
         <source>已有游戏启动任务正在进行。
 </source>
@@ -17156,6 +17734,46 @@ Mods and scripts may run at launch. Copied worlds may be incompatible. Only use 
 <context>
     <name>QObject</name>
     <message>
+        <source>使用操作系统沙盒</source>
+        <translation>Use OS sandbox</translation>
+    </message>
+    <message>
+        <source>沙盒路径无效、含符号链接或与启动器配置重叠。</source>
+        <translation>Sandbox path is invalid, contains symlinks or overlaps launcher settings.</translation>
+    </message>
+    <message>
+        <source>沙盒实例包含符号链接。</source>
+        <translation>Sandbox instance contains symbolic links.</translation>
+    </message>
+    <message>
+        <source>可写目录包含共享文件或特殊文件。</source>
+        <translation>Shared or special file in a writable directory. </translation>
+    </message>
+    <message>
+        <source>无法检查实例文件。</source>
+        <translation>Cannot check instance files.</translation>
+    </message>
+    <message>
+        <source>JVM 参数与沙盒认证服务冲突。</source>
+        <translation>JVM options conflict with sandbox authentication.</translation>
+    </message>
+    <message>
+        <source>缺少类路径。</source>
+        <translation>Classpath missing.</translation>
+    </message>
+    <message>
+        <source>无法安全挂载文件。</source>
+        <translation>Cannot mount file safely. </translation>
+    </message>
+    <message>
+        <source>沙盒认证服务未就绪。</source>
+        <translation>Sandbox authentication is unavailable.</translation>
+    </message>
+    <message>
+        <source>主类无效。</source>
+        <translation>Invalid main class.</translation>
+    </message>
+    <message>
         <source>该微软账号尚未创建 Xbox 档案，请先登录 Xbox 创建玩家代号。</source>
         <translation>This Microsoft account has no Xbox profile yet. Sign in to Xbox to create a gamertag first.</translation>
     </message>
@@ -17573,8 +18191,8 @@ Mods and scripts may run at launch. Copied worlds may be incompatible. Only use 
         <translation>Graphics initialization failed. Check graphics drivers and OpenGL support, then try disabling shaders.</translation>
     </message>
     <message>
-        <source>请在「设置 → 游戏账号」中刷新登录，并检查系统时间。</source>
-        <translation>Refresh your sign-in under Settings → Game accounts and check your system clock.</translation>
+        <source>请在「账户中心」中刷新登录，并检查系统时间。</source>
+        <translation>Refresh your sign-in under Account center and check your system clock.</translation>
     </message>
     <message>
         <source>未找到 Java %1 或更高版本（%2）。请检查路径，或在「设置 → Java 运行时」中安装。</source>
@@ -18218,6 +18836,10 @@ Mods and scripts may run at launch. Copied worlds may be incompatible. Only use 
         <source>实例管理正忙，请稍后再导入整合包。</source>
         <translation>Instance management is busy. Try importing the modpack again later.</translation>
     </message>
+    <message>
+        <source>账户中心</source>
+        <translation>Account center</translation>
+    </message>
 </context>
 <context>
     <name>ResourceDownloadPage</name>
@@ -18426,8 +19048,8 @@ Mods and scripts may run at launch. Copied worlds may be incompatible. Only use 
         <translation>Create an instance on Home, then return here and refresh the instance list.</translation>
     </message>
     <message>
-        <source>此实例未配置支持的模组加载器。请选择其他实例，或在「首页 → 基本设置」中配置加载器。</source>
-        <translation>This instance has no supported mod loader. Select another instance or configure a loader under Home → Basic settings.</translation>
+        <source>此实例未配置支持的模组加载器。请选择其他实例，或在「实例管理 → 基本设置」中配置加载器。</source>
+        <translation>This instance has no supported mod loader. Select another instance or configure a loader under Instances → Basic settings.</translation>
     </message>
     <message>
         <source>使用光影包需要兼容的光影加载器。</source>
@@ -18526,8 +19148,8 @@ Mods and scripts may run at launch. Copied worlds may be incompatible. Only use 
         <translation>Select a target instance first.</translation>
     </message>
     <message>
-        <source>所选实例没有支持的模组加载器。请选择其他实例，或在「首页 → 基本设置」配置加载器。</source>
-        <translation>This instance has no supported mod loader. Choose another instance or configure a loader under Home → Basic settings.</translation>
+        <source>所选实例没有支持的模组加载器。请选择其他实例，或在「实例管理 → 基本设置」配置加载器。</source>
+        <translation>This instance has no supported mod loader. Choose another instance or configure a loader under Instances → Basic settings.</translation>
     </message>
     <message>
         <source>所选版本与当前实例不兼容。</source>
@@ -18614,8 +19236,8 @@ Mods and scripts may run at launch. Copied worlds may be incompatible. Only use 
         <translation>Select the save that will use this data pack.</translation>
     </message>
     <message>
-        <source>此实例还没有存档。请先在游戏中创建世界，或在「首页 → 地图」中导入存档。</source>
-        <translation>This instance has no saves. Create a world in the game or import one under Home → Map.</translation>
+        <source>此实例还没有存档。请先在游戏中创建世界，或在「资源管理 → 地图」中导入存档。</source>
+        <translation>This instance has no saves. Create a world in the game or import one under Resources → Map.</translation>
     </message>
     <message>
         <source>勾选后可在安装前查看前置、可选依赖和文件变更。取消勾选仍会检查依赖，涉及已禁用的模组时仍需确认。</source>
@@ -18788,8 +19410,8 @@ Mods and scripts may run at launch. Copied worlds may be incompatible. Only use 
         <translation>ZML Host</translation>
     </message>
     <message>
-        <source>正在查看「%1」的日志和运行数据。切换查看对象不会影响左侧选中的实例。</source>
-        <translation>Showing logs and performance data for %1. Switching views leaves the instance selection on the left unchanged.</translation>
+        <source>正在查看「%1」的日志和运行数据。切换查看对象不会影响选中的实例。</source>
+        <translation>Showing logs and performance data for %1. Switching views leaves the instance selection on the right unchanged.</translation>
     </message>
     <message>
         <source>移除运行记录</source>
@@ -19074,8 +19696,8 @@ Other games will keep running.</translation>
         <translation>Address copied.</translation>
     </message>
     <message>
-        <source>请先双击左侧要用来加入服务器的实例。</source>
-        <translation>To join a server, first double-click an instance on the left.</translation>
+        <source>请先双击右侧要用来加入服务器的实例。</source>
+        <translation>To join a server, first double-click an instance on the right.</translation>
     </message>
     <message>
         <source>查询时服务器会看到你的网络地址，不会收到账号信息。</source>
@@ -19316,8 +19938,8 @@ Enter a name and address, then select Add to favorites. To join once, just enter
         <translation>Settings categories</translation>
     </message>
     <message>
-        <source>使用上、下方向键切换分类</source>
-        <translation>Use the Up and Down arrow keys to switch categories</translation>
+        <source>使用左、右方向键切换分类</source>
+        <translation>Use the Left and Right arrow keys to switch categories</translation>
     </message>
     <message>
         <source>暂无可用的设置。</source>
@@ -20254,8 +20876,108 @@ Shareable files: %5 (%6) · Data shared across snapshots: %7</translation>
         <translation>Your saved theme is missing or invalid. The default is in use for now.</translation>
     </message>
     <message>
-        <source>主题中心</source>
-        <translation>Theme Center</translation>
+        <source>主题</source>
+        <translation>Themes</translation>
+    </message>
+    <message>
+        <source>毛玻璃会模糊壁纸，液态玻璃会在边缘产生折射和高光。关闭后保留半透明底色。</source>
+        <translation>Frosted glass blurs the wallpaper. Liquid glass adds refraction and highlights along the edges. Turning effects off keeps the translucent tint.</translation>
+    </message>
+    <message>
+        <source>更改后自动保存，切换主题时保留。</source>
+        <translation>Changes are saved automatically and kept when you switch themes.</translation>
+    </message>
+    <message>
+        <source>纯色 %1</source>
+        <translation>Solid %1</translation>
+    </message>
+    <message>
+        <source>选择纯色…</source>
+        <translation>Solid color…</translation>
+    </message>
+    <message>
+        <source>背景透明度</source>
+        <translation>Background transparency</translation>
+    </message>
+    <message>
+        <source>已保存背景透明度：%1%</source>
+        <translation>Saved background transparency: %1%</translation>
+    </message>
+    <message>
+        <source>窗口背景</source>
+        <translation>Window background</translation>
+    </message>
+    <message>
+        <source>跟随主题</source>
+        <translation>Follow theme</translation>
+    </message>
+    <message>
+        <source>山谷</source>
+        <translation>Valley</translation>
+    </message>
+    <message>
+        <source>自定义图片</source>
+        <translation>Custom image</translation>
+    </message>
+    <message>
+        <source>选择图片…</source>
+        <translation>Choose image…</translation>
+    </message>
+    <message>
+        <source>跟随主题时，应用主题会同时更换背景。选择固定背景或本地图片后，切换主题会保留背景。</source>
+        <translation>Follow theme changes the background when you apply a theme. A fixed background or local image stays in place across themes.</translation>
+    </message>
+    <message>
+        <source>无法读取背景，请选择有效的 PNG 或 JPEG 图片。</source>
+        <translation>Cannot read the background. Choose a valid PNG or JPEG image.</translation>
+    </message>
+    <message>
+        <source>已保存背景：%1</source>
+        <translation>Saved background: %1</translation>
+    </message>
+    <message>
+        <source>选择背景图片</source>
+        <translation>Choose background image</translation>
+    </message>
+    <message>
+        <source>图片 (*.png *.jpg *.jpeg *.PNG *.JPG *.JPEG)</source>
+        <translation>Images (*.png *.jpg *.jpeg *.PNG *.JPG *.JPEG)</translation>
+    </message>
+    <message>
+        <source>保存的背景不可用，暂时跟随主题。</source>
+        <translation>The saved background is unavailable. Using the theme background for now.</translation>
+    </message>
+    <message>
+        <source>外观选项</source>
+        <translation>Appearance Options</translation>
+    </message>
+    <message>
+        <source>视觉特效</source>
+        <translation>Visual effects</translation>
+    </message>
+    <message>
+        <source>无法保存外观选项，请检查配置目录的写入权限。</source>
+        <translation>Could not save appearance options. Check write permissions for the configuration folder.</translation>
+    </message>
+    <message>
+        <source>毛玻璃</source>
+        <translation>Frosted glass</translation>
+    </message>
+    <message>
+        <source>关闭</source>
+        <translation>Off</translation>
+    </message>
+    <message>
+        <source>已保存视觉特效：%1</source>
+        <translation>Visual effect saved: %1</translation>
+    </message>
+    <message>
+        <source>液态玻璃</source>
+        <translation>Liquid glass</translation>
+    </message>
+    <message>
+        <source>外观设置中心</source>
+        <translation>Appearance Settings</translation>
     </message>
     <message>
         <source>当前主题：%1</source>
@@ -20326,8 +21048,8 @@ Shareable files: %5 (%6) · Data shared across snapshots: %7</translation>
         <translation>Preview unavailable</translation>
     </message>
     <message>
-        <source>暂时无法更改主题，请等待正在进行的操作结束后重试。</source>
-        <translation>Themes are temporarily read-only. Wait for current tasks to finish and try again.</translation>
+        <source>暂时无法更改外观，请等待正在进行的操作结束后重试。</source>
+        <translation>Appearance settings are temporarily read-only. Wait for current tasks to finish and try again.</translation>
     </message>
     <message>
         <source>导入可信主题</source>
@@ -20346,8 +21068,8 @@ Shareable files: %5 (%6) · Data shared across snapshots: %7</translation>
         <translation>The previewed theme changed or is unavailable. Select it again. Your current theme is unchanged.</translation>
     </message>
     <message>
-        <source>主题设置已更改，请重新打开主题中心。</source>
-        <translation>Theme settings have changed. Reopen Theme Center.</translation>
+        <source>主题设置已更改，请重新打开外观设置中心。</source>
+        <translation>Theme settings have changed. Reopen Appearance Settings.</translation>
     </message>
     <message>
         <source>无法保存主题。请检查配置目录的写入权限后重试，当前主题未变。</source>
@@ -20492,8 +21214,8 @@ Shareable files: %5 (%6) · Data shared across snapshots: %7</translation>
 <context>
     <name>TopBar</name>
     <message>
-        <source>切换主题，当前为「%1」</source>
-        <translation>Switch theme. Current theme: %1</translation>
+        <source>外观设置，当前为「%1」</source>
+        <translation>Appearance settings. Current theme: %1</translation>
     </message>
     <message>
         <source>最小化</source>
@@ -20983,6 +21705,13 @@ SHA-256  %4</translation>
     <message>
         <source>存储服务未返回有效的目录响应。</source>
         <translation>The storage service did not return a valid directory response.</translation>
+    </message>
+</context>
+<context>
+    <name>GameProcess</name>
+    <message>
+        <source>无法初始化沙盒管道。</source>
+        <translation>Could not initialize sandbox pipes.</translation>
     </message>
 </context>
 </TS>

@@ -55,6 +55,7 @@ class Rules(unittest.TestCase):
                 release.check_ref(TAG, COMMIT)
 
     def test_version_order_and_existing_draft(self):
+        release.check_versions("v1.0.0", [dict(tag_name="v0.3.1", draft=False, prerelease=False)], expect_draft=False)
         previous = dict(tag_name="v0.1.9", draft=False, prerelease=False)
         release.check_versions(TAG, [previous], expect_draft=False)
         for other in ("0.1.10", "v0.1.10", "v0.2.0", "v1.0.0"):
@@ -65,9 +66,12 @@ class Rules(unittest.TestCase):
 
     def test_source_scope(self):
         for name in (*source.REQUIRED, "include/MaoTL/LICENSE", "scripts/ci/smoke-windows.ps1",
-                     "docs/themes/青竹.qss"):
+                     "docs/themes/青竹.qss", "sandbox/modrinth-sandbox/src/backend/linux/mod.rs",
+                     "sandbox/modrinth-sandbox/agent/src/main/resources/com/modrinth/sandboxagent/method_673.csv"):
             self.assertTrue(source.approved(name))
         for name in (".aws/credentials", "build/windows-sdk/private.hpp", "src/.secret.cpp", "docs/../key.md",
+                     "sandbox/target/debug/libzml_sandbox.a", "sandbox/agent.jar", "sandbox/.cargo/config.toml",
+                     "sandbox/modrinth-sandbox/src/tokens.json", "src/Render/shaders/unreviewed.frag",
                      "src/mod.jar", "tests/accounts.json", "scripts/.env", "/src/path.cpp", "src//evil.cpp",
                      "src/Gui/instance-icons/private.png", "tests/private.h", "packaging/other.spec",
                      "tests/offline/LauncherScenarios.hpp.rej", "docs/next-wave/03-download-consumers.patch"):
@@ -75,7 +79,8 @@ class Rules(unittest.TestCase):
 
     def test_icon_dependencies_are_in_the_snapshot(self):
         qrc = ET.parse(source.ROOT / source.ICONS / "instance_icons.qrc")
-        icons = {source.ICONS + entry.text for entry in qrc.iter("file")}
+        icons = {(source.ROOT / source.ICONS / entry.text).resolve().relative_to(source.ROOT).as_posix()
+                 for entry in qrc.iter("file")}
         logos = {f"assets/themes/{theme}/logo.png" for theme in source.THEME_IDS}
         self.assertEqual(icons | {"assets/zml.png"} | logos,
                          {name for name in source.REQUIRED if name.endswith(".png")})
@@ -163,7 +168,8 @@ class Bundle(unittest.TestCase):
                 archive.writestr(folder + "/SOURCE.txt", packages.source_reference(COMMIT, packages.sha256(snapshot)))
                 archive.writestr(folder + "/Privacy.md", "test")
                 if exe == "zml":
-                    extras = ["INSTALL.txt", "licenses/MaoTL-LICENSE",
+                    extras = ["INSTALL.txt", "licenses/MaoTL-LICENSE", "SandboxAgent.jar",
+                              *("licenses/modrinth-sandbox/" + name for name in packages.SANDBOX_NOTICES),
                               *(f"licenses/{name}.txt" for name in packages.LINUX_LIBRARIES)]
                 else:
                     archive.writestr(folder + "/windows-dependencies.json", sdk)
@@ -173,6 +179,18 @@ class Bundle(unittest.TestCase):
                 for name in extras:
                     archive.writestr(folder + "/" + name, "test")
         packages.seal(self.directory, VERSION, COMMIT, source_archive=self.snapshot)
+
+    def test_linux_zip_needs_agent_and_licenses(self):
+        path = self.directory / "zml-linux-x64.zip"
+        with zipfile.ZipFile(path) as archive:
+            files = {name: archive.read(name) for name in archive.namelist()}
+        for missing in ("SandboxAgent.jar", "licenses/modrinth-sandbox/ASM-LICENSE"):
+            with self.subTest(missing=missing), zipfile.ZipFile(path, "w") as archive:
+                for name, data in files.items():
+                    if name != "zml-linux-x64/" + missing:
+                        archive.writestr(name, data)
+                with self.assertRaisesRegex(ValueError, "Unexpected"):
+                    packages.check_inventory(archive, "zml-linux-x64")
 
     def test_native_packages_required_and_bound_to_manifest(self):
         manifest = json.loads((self.directory / "manifest.json").read_text())

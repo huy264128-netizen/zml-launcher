@@ -17,6 +17,14 @@ BuildRequires:  qt6-qttools-devel
 BuildRequires:  qt6-linguist
 BuildRequires:  qtkeychain-qt6-devel
 BuildRequires:  libarchive-devel
+BuildRequires:  rust >= 1.89
+BuildRequires:  cargo
+BuildRequires:  python3
+BuildRequires:  pkgconf-pkg-config
+BuildRequires:  openssl-devel
+BuildRequires:  libseccomp-devel
+Requires:       bubblewrap
+Requires:       xdg-dbus-proxy
 Requires:       qt6-qtbase-gui >= 6.9
 Requires:       ca-certificates
 Requires:       libsecret
@@ -44,6 +52,8 @@ install -Dm644 docs/Privacy.md %{buildroot}%{_docdir}/zml/Privacy.md
 
 %files
 %{_bindir}/zml
+%{_bindir}/SandboxAgent.jar
+%license %{_datadir}/zml/modrinth-sandbox
 %{_datadir}/applications/zml.desktop
 %{_datadir}/icons/hicolor/256x256/apps/zml.png
 %dir %{_datadir}/zml

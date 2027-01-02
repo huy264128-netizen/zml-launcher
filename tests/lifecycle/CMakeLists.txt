@@ -4,6 +4,7 @@ set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_AUTOMOC ON)
 find_package(Qt6 6.9 REQUIRED COMPONENTS Core Concurrent Test Widgets Network)
+find_package(Qt6Keychain CONFIG REQUIRED)
 find_package(LibArchive REQUIRED)
 enable_testing()
 add_executable(lifecycle_test LifecycleTest.cpp
@@ -13,8 +14,12 @@ add_executable(lifecycle_test LifecycleTest.cpp
   ../../src/InstallVersion/PackExport.cpp ../../src/InstallVersion/PackExportFiles.cpp
   ../../src/InstallVersion/PackExportModrinth.cpp ../../src/File/ResourceZip.cpp
   ../../src/ModLibrary/ModLibrary.cpp ../../src/ModLibrary/ModHashIndex.cpp
+  ../../src/GameInstance/instance.cpp ../../src/AppContext/ConfigManager.cpp
+  ../../src/JvmArgManager/JvmArgConfig.cpp ../../src/GameInstance/VersionLaunch.cpp
+  ../../src/JvmArgManager/JvmArgs.cpp ../../src/JvmArgManager/JvmArgParser.cpp
   ../../src/GameInstance/InstanceLifecycle.cpp
   ../../src/GameInstance/InstanceLifecycleFiles.cpp
+  ../../src/GameInstance/InstanceLifecyclePrism.cpp ../../src/GameInstance/version.cpp
   ../../src/GameInstance/InstanceLifecycleArchive.cpp
   ../../src/GameInstance/InstanceSnapshots.cpp
   ../../src/GameInstance/InstanceSnapshotSettings.cpp
@@ -28,7 +33,8 @@ else()
   target_sources(lifecycle_test PRIVATE ../../src/File/linux/HardLink.cpp)
 endif()
 target_include_directories(lifecycle_test PRIVATE ../../include)
-target_link_libraries(lifecycle_test PRIVATE Qt6::Core Qt6::Concurrent Qt6::Test
+target_compile_definitions(lifecycle_test PRIVATE ZML_FIXTURE_TESTS)
+target_link_libraries(lifecycle_test PRIVATE Qt6Keychain::Qt6Keychain Qt6::Core Qt6::Concurrent Qt6::Test
   Qt6::Widgets Qt6::Network LibArchive::LibArchive)
 add_test(NAME lifecycle_test COMMAND lifecycle_test)
 set_tests_properties(lifecycle_test PROPERTIES TIMEOUT 90

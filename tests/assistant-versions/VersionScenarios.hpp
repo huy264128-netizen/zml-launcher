@@ -99,6 +99,7 @@ inline void runtime(Scenario &app) {
   QCOMPARE(applyPlan(*edit)["status"].toString(), "applied");
   QCOMPARE(applyPlan(*edit)["status"].toString(), "failed");
   QVERIFY(read(savedJvm).contains("PRIVATE_JVM_VALUE"));
+  QVERIFY(read(savedJvm).contains("-XX:AlwaysPreTouch"));
   QVERIFY(read(savedJvm).contains("java.base/java.lang=ALL-UNNAMED"));
   QCOMPARE(config(app.game), initial);
   const auto java = tools(app)["check_java"].invoke({});

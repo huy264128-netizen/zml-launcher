@@ -35,7 +35,7 @@ JavaRuntimeDialog::JavaRuntimeDialog(AppContext &context, DownloadManager &downl
     };
     const auto target = zml::java::targetFor(context, minimum);
     const auto title = mode == Mode::Missing
-        ? tr("需要 Java %1 或更高版本。安装后会继续启动游戏。").arg(minimum)
+        ? tr("将安装 Java %1，安装后会继续启动游戏。").arg(target ? target->major : minimum)
         : mode == Mode::Update ? tr("正在检查 Java 更新…")
         : tr("安装不会更改实例指定的 Java。");
     label(title);

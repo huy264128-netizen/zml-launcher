@@ -70,6 +70,7 @@ struct Outcome {
   QString managedVersion;
   bool reused = false;
   int javaMajor = 0;
+  QString javaRequirementLabel;
   QStringList warnings;
   Undo undo;
 };

@@ -55,7 +55,7 @@ std::optional<Runtime> inspect(const Scope &scope, const jvmInfo &item) {
       file.error() != QFile::NoError)
     return {};
   stamp += ':' + digest(bytes).toLatin1();
-  const auto found = JvmScanner::selectBest({item}, minimum, scope.arch);
+  const auto found = JvmScanner::selectBest({item}, scope.current->javaRequirement(), scope.arch);
   if (!found || found->path != home)
     return {};
   stamp += ':' + found->version.toUtf8() + ':' +
@@ -75,13 +75,14 @@ QJsonArray installable(const Scope &scope) {
   if (!scope.recommended || !scope.current)
     return result;
   const auto &platform = *scope.recommended;
-  QList<int> choices{8, 11, 17, 21, 25};
+  const auto requirement = scope.current->javaRequirement();
+  QList<int> choices = requirement.exact() ? requirement.allowedMajors : QList<int>{8, 11, 17, 21, 25};
   if (!choices.contains(platform.major))
     choices.append(platform.major);
   for (int major : std::as_const(choices)) {
     const auto supported = java::targetFor(major, platform.os, platform.arch);
     if (supported && supported->major == major &&
-        major >= scope.current->requiredJavaMajorVersion())
+        requirement.accepts(major))
       result.append(major);
   }
   return result;
@@ -122,7 +123,7 @@ std::expected<void, QJsonObject> editJvm(Plan &plan, const QJsonObject &args) {
     return std::unexpected(error(QCoreApplication::translate(
         "Agent", "现有 JVM 参数格式不完整或有冲突，请先在启动设置里检查。")));
   };
-  // 只改对话框支持的堆和 GC 项。保留每个其他 argv 组及相对顺序，
+  // 只改实例的堆和 GC 项。保留每个其他 argv 组及相对顺序，
   // 不允许把原先作为某个选项的值的字符串重新解释为可执行选项。
   QStringList before, after;
   const auto &scope = *plan.scope;
@@ -134,10 +135,24 @@ std::expected<void, QJsonObject> editJvm(Plan &plan, const QJsonObject &args) {
   QStringList lines;
   try {
     const auto options = parseJvmArgList(before);
-    if (options.size() != scope.jvm.size())
-      return unusable();
-    for (qsizetype i = 0; i < options.size(); ++i) {
-      const auto &option = options.at(i).argContent;
+    qsizetype index = 0;
+    QSet<QString> masked;
+    for (qsizetype i = 0; i < scope.jvm.size(); ++i) {
+      const auto &entry = scope.jvm.at(i);
+      if (!entry.blocked.isEmpty()) {
+        if (!entry.arguments.isEmpty() || plan.before.arguments.at(i).toObject().size() != 2)
+          return unusable();
+        const auto key = entry.blocked == "-Xms" ? "initialMiB" :
+                         entry.blocked == "-Xmx" ? "maximumMiB" :
+                         entry.blocked == "gc" ? "collector" : "";
+        if (*key && args.contains(key))
+          masked.insert(key);
+        else
+          plan.jvm.append(entry);
+        continue;
+      }
+      if (index >= options.size()) return unusable();
+      const auto &option = options.at(index++).argContent;
       if (option != scope.jvm.at(i).arguments ||
           plan.before.arguments.at(i).toObject().size() != 1 ||
           (option.size() > 1 && option.last().startsWith('-')))
@@ -163,13 +178,14 @@ std::expected<void, QJsonObject> editJvm(Plan &plan, const QJsonObject &args) {
       plan.jvm.append({option});
       after.append(option);
     }
+    if (index != options.size()) return unusable();
     const auto standard = QCoreApplication::translate("Agent", "默认");
     const auto change = [&](const QString &key, const QString &name,
                             const QString &token, QString shown = {}) {
       if (!args.contains(key) ||
-          (key == "collector"
+          (!masked.contains(key) && (key == "collector"
                ? args[key].toString() == prior.value(key, "default")
-               : (args[key].toInteger() << 20) == heapBytes(prior.value(key))))
+               : (args[key].toInteger() << 20) == heapBytes(prior.value(key)))))
         return;
       if (!token.isEmpty()) {
         plan.jvm.prepend(JvmArgConfig{{token}});
@@ -178,7 +194,7 @@ std::expected<void, QJsonObject> editJvm(Plan &plan, const QJsonObject &args) {
       if (shown.isEmpty())
         shown = token.isEmpty() ? standard : token;
       lines << QCoreApplication::translate("Agent", "%1　%2 → %3")
-                   .arg(name, prior.value(key, standard), shown);
+                   .arg(name, masked.contains(key) ? QCoreApplication::translate("Agent", "已屏蔽") : prior.value(key, standard), shown);
       plan.summary[key] = args[key];
     };
     const int initial = args["initialMiB"].toInt();
@@ -209,7 +225,7 @@ std::expected<void, QJsonObject> editJvm(Plan &plan, const QJsonObject &args) {
     const auto proposed = parseJvmArgs(after).toArgs();
     if (previous.size() != before.size() || proposed.size() != after.size())
       return unusable();
-    if (lines.isEmpty() || previous == proposed)
+    if (lines.isEmpty() || (masked.isEmpty() && previous == proposed))
       return std::unexpected(
           QJsonObject{{"status", "unchanged"}, {"changed", false}});
   } catch (const std::invalid_argument &) {
@@ -254,14 +270,13 @@ QJsonObject javaOptions(const Scope &scope, int offset, std::stop_token token) {
       {"entries", rows},
       {"total", seen.size()},
       {"automatic", scope.selectedJvm.isEmpty()},
-      {"requiredMajor",
-       scope.current ? scope.current->requiredJavaMajorVersion() : 0},
       {"directoryMode",
        LaunchModes::parse(scope.mode) ? scope.mode : "unknown"},
       {"oneShotModes", modes},
       {"nativeImageRequested", scope.native},
       {"launchTarget", scope.native ? "nativeImage" : "jvm"},
       {"installableMajors", installable(scope)}};
+  (scope.current ? scope.current->javaRequirement() : JavaRequirement{}).describe(result);
   if (scope.recommended)
     result["recommendedMajor"] = scope.recommended->major;
   if (offset + rows.size() < seen.size())

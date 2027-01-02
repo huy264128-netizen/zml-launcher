@@ -1,7 +1,13 @@
+#include "LauncherSpacing_p.hpp"
 #include "Gui/InstanceTreeWidget.hpp"
 #include "Gui/ThemeColors.hpp"
 #include "GameInstance/dotMinecraft.hpp"
 #include <QAction>
+#include <QCollator>
+#include <QComboBox>
+#include <QDateTime>
+#include <QSignalBlocker>
+#include <QVersionNumber>
 #include <QDrag>
 #include <QDragEnterEvent>
 #include <QDragLeaveEvent>
@@ -31,7 +37,36 @@
 namespace {
 constexpr int nameRole = Qt::UserRole;
 constexpr int folderRole = Qt::UserRole + 1;
+enum Sort { Recent, Name, NameDescending, Newest, Oldest, Loader, Type };
+enum Filter { All, Independent, Bound, Vanilla, Modded, Opened, Unopened, SpecificLoader };
+
+QString loaderName(const VersionSpec &spec) {
+    if (!spec.fabricVersion.isEmpty()) return "Fabric";
+    if (!spec.quiltVersion.isEmpty()) return "Quilt";
+    if (!spec.neoforgeVersion.isEmpty()) return "NeoForge";
+    if (!spec.cleanroomLoaderVersion.isEmpty()) return "CleanroomLoader";
+    if (!spec.forgeVersion.isEmpty()) return "Forge";
+    if (!spec.optifineVersion.isEmpty()) return "OptiFine";
+    if (!spec.liteloaderVersion.isEmpty()) return "LiteLoader";
+    if (!spec.riftVersion.isEmpty()) return "Rift";
+    return {};
+}
+
 constexpr auto nodeMime = "application/x-zml-instance-node";
+
+LauncherIcon::Shape instanceShape(const Instance &instance) {
+    const auto &spec = instance.usingVersion ? instance.usingVersion->spec : instance.requiredVersion;
+    // 派生加载器优先于兼容的基础加载器，组合安装时优先展示主加载器。
+    if (!spec.cleanroomLoaderVersion.isEmpty()) return LauncherIcon::CleanroomLoader;
+    if (!spec.neoforgeVersion.isEmpty()) return LauncherIcon::NeoForge;
+    if (!spec.quiltVersion.isEmpty()) return LauncherIcon::Quilt;
+    if (!spec.fabricVersion.isEmpty()) return LauncherIcon::Fabric;
+    if (!spec.forgeVersion.isEmpty()) return LauncherIcon::Forge;
+    if (!spec.liteloaderVersion.isEmpty()) return LauncherIcon::LiteLoader;
+    if (!spec.riftVersion.isEmpty()) return LauncherIcon::Rift;
+    if (!spec.optifineVersion.isEmpty()) return LauncherIcon::OptiFine;
+    return spec.minecraftVersion.isEmpty() ? LauncherIcon::Instance : LauncherIcon::Vanilla;
+}
 
 // 不调用 QTreeWidget 默认的 dropEvent/startDrag：默认实现会先移动或删除模型行，
 // 无法满足校验及保存成功后才更新树的要求。
@@ -107,7 +142,7 @@ protected:
             return;
         }
         auto *target = itemAt(event->position().toPoint());
-        setDropTarget(target ? target : topLevelItem(0));
+        setDropTarget(target);
         if (target) target->setExpanded(true);
         event->setDropAction(Qt::MoveAction);
         event->accept();
@@ -199,12 +234,49 @@ InstanceTreeWidget::InstanceTreeWidget(DotMinecraft &minecraft, QWidget *parent)
     : QWidget(parent), minecraft(minecraft) {
     auto *layout = new QVBoxLayout(this);
     layout->setContentsMargins(0, 0, 0, 0);
-    layout->setSpacing(8);
+    layout->setSpacing(LauncherSpacing::gap);
     create = new QAction(tr("新建分组…"), this);
     rename = new QAction(tr("重命名分组…"), this);
     removeEmpty = new QAction(tr("删除空分组"), this);
     removeEmpty->setObjectName("removeEmptyFolderAction");
     move = new QAction(tr("移至分组…"), this);
+    search = new QLineEdit(this);
+    search->setObjectName("instanceSearch");
+    search->setPlaceholderText(tr("搜索实例或分组"));
+    search->setAccessibleName(search->placeholderText());
+    search->setClearButtonEnabled(true);
+    layout->addWidget(search);
+    connect(search, &QLineEdit::textChanged, this, &InstanceTreeWidget::filterTree);
+    auto *controls = new QHBoxLayout;
+    controls->setSpacing(LauncherSpacing::gap);
+    layout->addLayout(controls);
+    auto combo = [&](const QString &name, const QString &label) {
+        auto *box = new QComboBox(this);
+        box->setObjectName(name);
+        box->setAccessibleName(label);
+        box->setToolTip(label);
+        box->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+        controls->addWidget(box, 1);
+        return box;
+    };
+    filter = combo("instanceFilter", tr("筛选实例"));
+    filter->addItem(tr("全部实例"), All);
+    filter->addItem(tr("独立实例"), Independent);
+    filter->addItem(tr("版本实例"), Bound);
+    filter->addItem(tr("原版"), Vanilla);
+    filter->addItem(tr("有加载器"), Modded);
+    filter->addItem(tr("已打开"), Opened);
+    filter->addItem(tr("从未打开"), Unopened);
+    sortOrder = combo("instanceSort", tr("排序方式"));
+    sortOrder->addItem(tr("最近打开"), Recent);
+    sortOrder->addItem(tr("名称升序"), Name);
+    sortOrder->addItem(tr("名称降序"), NameDescending);
+    sortOrder->addItem(tr("版本从新到旧"), Newest);
+    sortOrder->addItem(tr("版本从旧到新"), Oldest);
+    sortOrder->addItem(tr("加载器"), Loader);
+    sortOrder->addItem(tr("实例类型"), Type);
+    connect(filter, &QComboBox::currentIndexChanged, this, &InstanceTreeWidget::filterTree);
+    connect(sortOrder, &QComboBox::currentIndexChanged, this, &InstanceTreeWidget::refresh);
     selection = new QLabel(this);
     selection->setObjectName("selectedInstanceLabel");
     selection->setTextFormat(Qt::PlainText);
@@ -251,7 +323,7 @@ InstanceTreeWidget::InstanceTreeWidget(DotMinecraft &minecraft, QWidget *parent)
     };
     connect(tree, &QTreeWidget::itemDoubleClicked, this, view->activateInstance);
     connect(tree, &QTreeWidget::customContextMenuRequested, this, [this](const QPoint &pos) {
-        tree->setCurrentItem(tree->itemAt(pos) ? tree->itemAt(pos) : items.value(QString{}));
+        tree->setCurrentItem(tree->itemAt(pos));
         QMenu menu(this);
         menu.addAction(create);
         if (!renameInstance || !renameInstance->isEnabled()) menu.addAction(rename);
@@ -295,50 +367,145 @@ void InstanceTreeWidget::refresh() {
         showError(valid.error());
         return;
     }
-    auto *root = new QTreeWidgetItem(tree, {tr("所有实例")});
-    root->setData(0, nameRole, QString{});
-    root->setData(0, folderRole, true);
     const auto folderIcon = LauncherIcon::make(LauncherIcon::Folder);
-    const auto instanceIcon = LauncherIcon::make(LauncherIcon::Instance);
-    root->setIcon(0, folderIcon);
-    root->setToolTip(0, tr("右键管理分组，拖到这里可移出分组。"));
-    root->setFlags((root->flags() & ~Qt::ItemIsDragEnabled) | Qt::ItemIsDropEnabled);
-    items.insert(QString{}, root);
+    QHash<QString, QIcon> instanceIcons;
+    QHash<LauncherIcon::Shape, QIcon> icons;
+    for (const auto &instance : std::as_const(minecraft.instances)) {
+        const auto shape = instanceShape(instance);
+        auto &icon = icons[shape];
+        if (icon.isNull()) icon = LauncherIcon::make(shape);
+        instanceIcons.insert(instance.name(), icon);
+    }
     const auto folderNames = minecraft.instanceFolderNames();
     const QSet<QString> folders(folderNames.cbegin(), folderNames.cend());
     QHash<QString, QStringList> children;
     children.insert(QString{}, minecraft.instanceChildren());
     for (const auto &node : minecraft.instanceNodes)
         if (!node.parent.isEmpty()) children[node.parent].append(node.child);
-    for (auto it = children.begin(); it != children.end(); ++it)
-        std::sort(it.value().begin(), it.value().end());
+    struct Details {
+        qint64 opened;
+        bool bound;
+        QString version;
+        QVersionNumber number;
+        QString loader;
+    };
+    QHash<QString, Details> details;
+    QStringList loaders;
+    for (const auto &instance : std::as_const(minecraft.instances)) {
+        const auto &version = instance.requiredVersion.minecraftVersion;
+        const auto loader = loaderName(instance.requiredVersion);
+        if (!loader.isEmpty() && !loaders.contains(loader)) loaders.append(loader);
+        details.insert(instance.name(), Details{instance.lastOpenedMs, instance.versionAsInstance,
+                                               version, QVersionNumber::fromString(version), loader});
+    }
+    {
+        const QSignalBlocker blocked(filter);
+        const auto previous = filter->currentText();
+        while (filter->count() > SpecificLoader) filter->removeItem(SpecificLoader);
+        loaders.sort();
+        for (const auto &loader : loaders) filter->addItem(loader, SpecificLoader);
+        filter->setCurrentIndex(qMax(0, filter->findText(previous)));
+    }
+    const auto order = sortOrder->currentData().toInt();
+    QCollator collator;
+    collator.setCaseSensitivity(Qt::CaseInsensitive);
+    collator.setNumericMode(true);
+    const auto before = [&](const QString &a, const QString &b) {
+        const auto left = details.constFind(a), right = details.constFind(b);
+        if ((left == details.cend()) != (right == details.cend())) return left == details.cend();
+        if (left != details.cend()) {
+            if (order == Recent && left->opened != right->opened) return left->opened > right->opened;
+            if (order == Type && left->bound != right->bound) return !left->bound;
+            if (order == Loader && left->loader != right->loader) return left->loader < right->loader;
+            if ((order == Newest || order == Oldest) && left->version != right->version) {
+                if (left->version.isEmpty() || right->version.isEmpty()) return right->version.isEmpty();
+                int cmp = QVersionNumber::compare(left->number, right->number);
+                if (!cmp) cmp = collator.compare(left->version, right->version);
+                if (cmp) return order == Newest ? cmp > 0 : cmp < 0;
+            }
+        }
+        const int cmp = collator.compare(a, b);
+        if (!cmp) return a < b;
+        return order == NameDescending ? cmp > 0 : cmp < 0;
+    };
+    for (auto &siblings : children) std::sort(siblings.begin(), siblings.end(), before);
     // 迭代构树，深层分组不依赖 C++ 递归调用栈。
     QStringList pending{QString{}};
     for (qsizetype i = 0; i < pending.size(); ++i) {
         const auto parentName = pending.at(i);
+        auto *parent = parentName.isEmpty() ? tree->invisibleRootItem() : items.value(parentName);
         for (const auto &name : children.value(parentName)) {
             const bool folder = folders.contains(name);
-            auto *item = new QTreeWidgetItem(items.value(parentName), {name});
+            auto *item = new QTreeWidgetItem(parent, {name});
             item->setData(0, nameRole, name);
-            item->setToolTip(0, Qt::convertFromPlainText(name));
+            QStringList tip{name};
+            if (const auto info = details.constFind(name); info != details.cend()) {
+                if (!info->version.isEmpty()) tip << "Minecraft " + info->version;
+                if (!info->loader.isEmpty()) tip << info->loader;
+                tip << (info->opened ? tr("最近打开：%1").arg(locale().toString(
+                    QDateTime::fromMSecsSinceEpoch(info->opened), QLocale::ShortFormat)) : tr("从未打开"));
+            }
+            item->setToolTip(0, Qt::convertFromPlainText(tip.join('\n')));
             item->setData(0, folderRole, folder);
             item->setFlags((item->flags() | Qt::ItemIsDragEnabled) & ~Qt::ItemIsDropEnabled);
             if (folder) item->setFlags(item->flags() | Qt::ItemIsDropEnabled);
-            item->setIcon(0, folder ? folderIcon : instanceIcon);
+            item->setIcon(0, folder ? folderIcon : instanceIcons.value(name));
             items.insert(name, item);
             if (folder) pending.append(name);
         }
     }
-    root->setExpanded(true);
     for (const auto &name : expanded)
         if (auto *item = items.value(name)) item->setExpanded(true);
-    tree->setCurrentItem(items.value(selected, root));
+    tree->setCurrentItem(items.value(selected));
     if (auto *item = items.value(selected))
         for (auto *parent = item->parent(); parent; parent = parent->parent()) parent->setExpanded(true);
     validTree = true;
+    filterTree();
     updateSelectedInstance();
     error->hide();
     updateActions();
+}
+
+void InstanceTreeWidget::filterTree() {
+    const auto term = search->text().trimmed();
+    if (!validTree) return;
+    const int mode = filter->currentData().toInt();
+    const auto matches = [&](const Instance &instance) {
+        switch (mode) {
+        case Independent: return !instance.versionAsInstance;
+        case Bound: return instance.versionAsInstance;
+        case Vanilla: return loaderName(instance.requiredVersion).isEmpty();
+        case Modded: return !loaderName(instance.requiredVersion).isEmpty();
+        case Opened: return instance.lastOpenedMs > 0;
+        case Unopened: return instance.lastOpenedMs == 0;
+        case SpecificLoader: return loaderName(instance.requiredVersion) == filter->currentText();
+        default: return true;
+        }
+    };
+    const bool active = mode != All || !term.isEmpty();
+    for (auto *item : std::as_const(items)) item->setHidden(active);
+    if (!active) return;
+    auto reveal = [](QTreeWidgetItem *item) {
+        item->setHidden(false);
+        for (auto *parent = item->parent(); parent; parent = parent->parent()) {
+            parent->setHidden(false);
+            parent->setExpanded(true);
+        }
+    };
+    if (mode == All)
+        for (auto *item : std::as_const(items))
+            if (item->data(0, folderRole).toBool() && item->text(0).contains(term, Qt::CaseInsensitive))
+                reveal(item);
+    for (const auto &instance : std::as_const(minecraft.instances)) {
+        auto *item = items.value(instance.name());
+        if (!item || !matches(instance)) continue;
+        for (auto *node = item; node; node = node->parent()) {
+            if (!node->text(0).contains(term, Qt::CaseInsensitive)) continue;
+            reveal(item);
+            break;
+        }
+    }
+    if (tree->currentItem() && tree->currentItem()->isHidden()) tree->setCurrentItem(nullptr);
 }
 
 void InstanceTreeWidget::updateSelectedInstance() {
@@ -427,8 +594,11 @@ void InstanceTreeWidget::promptMove() {
     const auto *moving = items.value(name);
     if (name.isEmpty() || !moving) return;
     QStringList groups = minecraft.instanceFolderNames();
-    groups.prepend(QString{});
     QStringList targets, labels;
+    if (moving->parent()) {
+        targets.append(QString{});
+        labels.append(tr("所有实例"));
+    }
     // 展示完整层级，略过当前归属、分组自身和子分组。保存前仍由目录模型校验。
     for (const auto &group : std::as_const(groups)) {
         auto *item = items.value(group);
@@ -437,11 +607,12 @@ void InstanceTreeWidget::promptMove() {
         for (; item && item != moving; item = item->parent())
             path.prepend(item->text(0));
         if (item == moving) continue;
+        path.prepend(tr("所有实例"));
         targets.append(group);
         labels.append(path.join(" / "));
     }
     if (targets.isEmpty()) {
-        showError(tr("没有其他可移入的分组。请右键点击「所有实例」，选择「新建分组…」。"));
+        showError(tr("没有其他可移入的分组。请右键点击实例树空白处，选择「新建分组…」。"));
         return;
     }
     bool accepted = false;

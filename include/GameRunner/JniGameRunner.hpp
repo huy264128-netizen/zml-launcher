@@ -5,6 +5,7 @@
 #include <QThread>
 #include <QTimer>
 #include <memory>
+#include <optional>
 
 // 仅依赖启动快照，宿主无需加载启动器配置或账号。
 class JniRuntime final : public QObject {
@@ -12,6 +13,7 @@ class JniRuntime final : public QObject {
 public:
     explicit JniRuntime(const LaunchPlan &plan, bool monitor = false);
     void requestThreadSnapshot();
+    [[nodiscard]] std::optional<int> requestedExitCode() const;
     ~JniRuntime() override;
     void launch();
     void terminate();

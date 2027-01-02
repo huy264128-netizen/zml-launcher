@@ -8,6 +8,7 @@
 #include <QtEndian>
 #include <cerrno>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #ifdef Q_OS_WIN
 #include <fcntl.h>
@@ -198,6 +199,22 @@ int JniProcessGameRunner::runHost(int argc, char **argv) {
         app.exit(!invalid && sendPacket(output, Exit, QByteArrayView(bytes, 4)) ? 0 : 2);
     };
     connect(&runtime, &JniRuntime::streamFinished, &app, finish);
+    // Only this disposable worker may exit the process. After halt0 has been
+    // intercepted some modpacks leave non-daemon threads blocking DestroyJavaVM.
+    QTimer exitDeadline;
+    exitDeadline.setSingleShot(true);
+    connect(&monitor, &QTimer::timeout, &app, [&] {
+        if (runtime.requestedExitCode() && !exitDeadline.isActive()) exitDeadline.start(5000);
+    });
+    connect(&exitDeadline, &QTimer::timeout, &app, [&] {
+        const auto code = runtime.requestedExitCode();
+        if (!code) return;
+        publish(Log, "JNI: Java requested exit but the JVM did not shut down within 5 s. Closing worker.\n");
+        char bytes[4];
+        qToLittleEndian(qint32(*code), bytes);
+        const bool sent = !invalid && sendPacket(output, Exit, QByteArrayView(bytes, 4)) && output.flush();
+        std::_Exit(sent ? 0 : 2);
+    });
     QTimer::singleShot(0, &runtime, [&] {
         // Launch 同批到达的 Stop 必须在创建 JVM 前处理。半包留给后续轮询。
         bool snapshot = false;
@@ -216,15 +233,15 @@ JniProcessGameRunner::JniProcessGameRunner(AppContext &context, DotMinecraft &di
         Instance &instance, const LaunchPlan &snapshot, QObject *parent)
     : AbstractGameRunner(context, directory, instance, parent), plan(snapshot) {
     killTimer.setSingleShot(true);
-    connect(&killTimer, &QTimer::timeout, &process, &QProcess::kill);
-    connect(&process, &QProcess::started, this, [this] { emit processStarted(process.processId()); });
-    connect(&process, &QProcess::readyReadStandardError, this, [this] {
+    connect(&killTimer, &QTimer::timeout, &process, &GameProcess::kill);
+    connect(&process, &GameProcess::started, this, [this] { emit processStarted(process.processId()); });
+    connect(&process, &GameProcess::readyReadStandardError, this, [this] {
         emit sendLog(process.readAllStandardError());
     });
-    connect(&process, &QProcess::readyReadStandardOutput, this, [this] {
+    connect(&process, &GameProcess::readyReadStandardOutput, this, [this] {
         drainOutput();
     });
-    connect(&process, &QProcess::errorOccurred, this, [this](QProcess::ProcessError error) {
+    connect(&process, &GameProcess::errorOccurred, this, [this](QProcess::ProcessError error) {
         if (error == QProcess::FailedToStart) {
             active = false;
             killTimer.stop();
@@ -234,7 +251,7 @@ JniProcessGameRunner::JniProcessGameRunner(AppContext &context, DotMinecraft &di
         if (guard && error == QProcess::FailedToStart)
             emit streamFinished(-1);
     });
-    connect(&process, &QProcess::finished, this, [this](int code, QProcess::ExitStatus status) {
+    connect(&process, &GameProcess::finished, this, [this](int code, QProcess::ExitStatus status) {
         killTimer.stop();
         QPointer guard(this);
         drainOutput();
@@ -314,7 +331,12 @@ void JniProcessGameRunner::launch() {
     result.reset();
     snapshotPending = false;
     protocolError = false;
+#ifdef ZML_SANDBOX
+    process.sandbox = plan.sandbox;
+    configureGameProcess(process.normal, plan.workingDirectory);
+#else
     configureGameProcess(process, plan.workingDirectory);
+#endif
     QPointer guard(this);
     process.start(QCoreApplication::applicationFilePath(), {QString::fromLatin1(hostFlag)});
     if (guard && active && !sendPacket(process, Launch, bytes))

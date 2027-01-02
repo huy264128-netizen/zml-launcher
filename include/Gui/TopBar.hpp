@@ -4,7 +4,7 @@
 #include <qwidget.h>
 class TabManager;
 class QToolButton;
-// 自定义无边框标题栏：显示标签、最小化、最大化/还原与关闭按钮，支持拖动窗口和双击最大化。
+// 顶栏承载品牌、主题、设置、头像和窗口控制，空白区域支持拖动与双击最大化。
 class TopBar : public QWidget {
   Q_OBJECT
 public:

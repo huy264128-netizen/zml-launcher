@@ -86,7 +86,7 @@ QString threadLabel(const QString &name) {
 
 QJsonObject filterSnapshot(const QJsonObject &raw, std::stop_token token) {
   if (raw.contains("error") || !raw["threads"].isArray())
-    return error(QCoreApplication::translate("Agent", "无法获取 Java 线程信息。当前 JVM 可能不支持 JVMTI。请打开「首页 → 启动与运行 → 运行监控」查看详情。"));
+    return error(QCoreApplication::translate("Agent", "无法获取 Java 线程信息。当前 JVM 可能不支持 JVMTI。请打开「运行管理 → 运行监控」查看详情。"));
   static const QSet<QString> states{"BLOCKED", "WAITING", "TIMED_WAITING",
                                     "RUNNABLE", "TERMINATED"};
   static const QRegularExpression method(
@@ -292,7 +292,7 @@ QJsonObject start(const Sessions &sessions, const AppContext &context,
                        .compare(expected.account, Qt::CaseInsensitive) == 0;
       });
   if (account == context.OnlineProfiles.cend())
-    return failed(QCoreApplication::translate("Agent", "请先在「设置 → 游戏账号」登录微软账号，再到该实例的「启动设置」选择并保存账号。"));
+    return failed(QCoreApplication::translate("Agent", "请先在「账户中心」登录微软账号，再到该实例的「启动设置」选择并保存账号。"));
   for (const auto &directory : context.minecraftDirs) {
     for (const auto &candidate : directory.instances) {
       if (candidate.directory.absolutePath() != sessions.game.path)
@@ -308,7 +308,7 @@ QJsonObject start(const Sessions &sessions, const AppContext &context,
         return failed(QCoreApplication::translate("Agent", "启动请求被拒绝，请检查账号、实例占用和启动设置。"));
       const auto *entry = sessions.manager->find(*started);
       if (!entry || (!entry->active() && entry->exitCode() != 0))
-        return failed(QCoreApplication::translate("Agent", "启动失败。请在首页选中该实例，打开「启动与运行 → 启动诊断」查看原因。"));
+        return failed(QCoreApplication::translate("Agent", "启动失败。请在首页选中该实例，打开「运行管理 → 启动诊断」查看原因。"));
       return {{"status", "applied"},
               {"kind", "run"},
               {"action", "start"},
@@ -367,7 +367,7 @@ ReviewTool controls(const Sessions &sessions, const AppContext &context,
           error(QCoreApplication::translate("Agent", "实例可能正在启动或运行，或启动配置无效。请核对运行状态和关联的游戏版本。")));
     if (!stop && !hasAccount)
       return std::unexpected(
-          error(QCoreApplication::translate("Agent", "请先在「设置 → 游戏账号」登录微软账号，再将其设为默认账号或选作此实例的启动账号。")));
+          error(QCoreApplication::translate("Agent", "请先在「账户中心」登录微软账号，再将其设为默认账号或选作此实例的启动账号。")));
     if (!stop && native && args.contains("mode"))
       return std::unexpected(
           error(QCoreApplication::translate("Agent", "此实例已启用 GraalVM。如需为本次启动指定 Java 运行方式，请在「启动设置」取消勾选「使用 GraalVM 启动」并保存。")));

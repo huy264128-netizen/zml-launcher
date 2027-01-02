@@ -16,6 +16,8 @@ add_library(automation_support STATIC ${cloud_sources}
   ../../src/GameInstance/InstanceLifecycle.cpp
   ../../src/GameInstance/InstanceLifecycleArchive.cpp
   ../../src/GameInstance/InstanceLifecycleFiles.cpp
+  ../../src/GameInstance/InstanceLifecyclePrism.cpp
+  ../../src/JvmArgManager/JvmArgParser.cpp ../../src/JvmArgManager/JvmArgs.cpp
   ../../src/GameInstance/InstanceSnapshots.cpp
   ../../src/GameInstance/InstanceSnapshotSettings.cpp
   ../../src/ModLibrary/InstanceMods.cpp

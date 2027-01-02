@@ -10,6 +10,7 @@ class MainWindow;
 class TabManager;
 class TopBar;
 class QBoxLayout;
+class QTabBar;
 class QLabel;
 class QListWidget;
 class QPushButton;
@@ -28,7 +29,7 @@ public:
   ThemePage(TabManager &tabs, AppContext &context, Services services);
   void attach(MainWindow &window, bool skipStartupTheme = false);
   const LauncherTheme::Theme &current() const { return applied; }
-  QString notice() const { return startupNotice; }
+  QString notice() const { return startupNotice + wallpaperNotice; }
   void open();
 
 signals:
@@ -42,6 +43,7 @@ protected:
 private:
   enum class Phase { Ready, Choosing, Importing, Saving };
   void build();
+  void updateWallpaper(const QImage &image);
   void refreshPreview();
   void arrange();
   void phaseChanged(Phase next);
@@ -49,7 +51,7 @@ private:
   void addCard(const QString &key, LauncherTheme::Source source);
   void rebuild(const QString &preferred);
   void select();
-  bool allowed();
+  bool allowed(QLabel *message = nullptr);
   void browse();
   void save();
   void cancel();
@@ -61,7 +63,7 @@ private:
   MainWindow *host = nullptr;
   TopBar *bar = nullptr;
   LauncherTheme::Theme applied;
-  QString startupNotice;
+  QString startupNotice, wallpaperNotice;
   const QDir profile;
   QString baseline;
   std::optional<LauncherTheme::Theme> candidate;
@@ -70,7 +72,10 @@ private:
   QListWidget *list = nullptr;
   QScrollArea *sampleArea = nullptr;
   ThemePreview *preview = nullptr;
+  QImage currentWallpaper;
+  QLabel *wallpaperPreview = nullptr;
   QLabel *caption = nullptr, *status = nullptr, *currentLabel = nullptr;
   QLabel *details = nullptr, *previewLogo = nullptr;
+  QTabBar *navigation = nullptr;
   QPushButton *importButton = nullptr, *restore = nullptr, *apply = nullptr;
 };

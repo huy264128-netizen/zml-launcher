@@ -1,3 +1,4 @@
+#include "LauncherSpacing_p.hpp"
 #include "Gui/GameLogWidget.hpp"
 #include "Gui/ThemeColors.hpp"
 
@@ -171,7 +172,7 @@ void writeLine(QTextCursor &cursor, const Line &line, const QString &keyword, bo
 GameLogWidget::GameLogWidget(QWidget *parent) : QWidget(parent) {
     auto *layout = new QVBoxLayout(this);
     layout->setContentsMargins(0, 0, 0, 0);
-    layout->setSpacing(8);
+    layout->setSpacing(LauncherSpacing::gap);
     auto *toolbar = new QHBoxLayout;
     levels = new QComboBox(this);
     levels->setObjectName("gameLogLevelFilter");
@@ -311,7 +312,9 @@ void GameLogWidget::render(qsizetype first, int removeCount) {
     const bool follow = bar->value() == bar->maximum() && anchor == position;
     int scroll = bar->value();
     int removedChars = 0;
-    const bool dark = view->palette().color(QPalette::Base).lightness() < 128;
+    // Qt clears the Base brush on scroll views with a translucent stylesheet.
+    const auto base = view->palette().color(QPalette::Base);
+    const bool dark = (base.alpha() == 255 ? base : palette().color(QPalette::Base)).lightness() < 128;
     QTextCursor cursor(view->document());
     cursor.beginEditBlock();
     if (removeCount > 0) {

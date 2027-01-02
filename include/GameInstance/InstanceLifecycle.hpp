@@ -75,6 +75,7 @@ public:
   [[nodiscard]] QStringList removed() const;
   [[nodiscard]] qint64 bytes() const;
   [[nodiscard]] bool createsTarget() const;
+  [[nodiscard]] bool createsVersion() const;
   [[nodiscard]] bool configurationOnly() const;
 
 private:
@@ -99,6 +100,9 @@ private:
 [[nodiscard]] Result<QString> createWorldSnapshot(const QDir &game, const QString &world,
                                                   const QString &label, Reservation reservation = {});
 
+// 本地导入分流。true 使用实例预览，false 交给 Modrinth / CurseForge 安装器。
+[[nodiscard]] Result<bool> isInstanceImport(const QString &path);
+
 enum class ArchiveKind { Backup, Export, Prism };
 // 备份含世界和截图，导出不含世界、截图和本机选项。目标必须是新文件。
 [[nodiscard]] Result<void> writeArchive(const QDir &game, const QString &path, ArchiveKind kind,
@@ -109,7 +113,7 @@ enum class ArchiveKind { Backup, Export, Prism };
 
 [[nodiscard]] Result<RestorePreview> previewCopy(const QDir &game, const QString &newName,
                                                  Reservation reservation = {});
-// 导入到游戏根下的新独立实例。支持 ZML ZIP 和 Prism Launcher / MultiMC 目录或 ZIP。
+// 导入新实例，可转换的自定义 Prism 组件使用版本绑定实例。支持 ZML ZIP 和 Prism Launcher / MultiMC 目录或 ZIP。
 [[nodiscard]] Result<RestorePreview> previewImport(const QDir &root, const QString &path,
                                                    const QString &newName);
 // 原位恢复本实例的实例快照、配置修订版或完整 ZML 备份，预览与提交之间允许释放实例锁。

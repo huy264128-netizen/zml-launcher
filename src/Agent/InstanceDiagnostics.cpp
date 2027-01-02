@@ -92,6 +92,10 @@ QJsonObject checkJava(CrashEvidence &evidence, const QJsonObject &report) {
   QJsonObject result{{"available", true}};
   flags(result, report, {"compatibleRuntimeFound", "automatic"});
   integers(result, report, {"requiredMajor", "matchedMajor", "selectedMajor"});
+  QJsonArray allowed;
+  for (const auto &value : report["allowedMajors"].toArray())
+    if (value.toInt() > 0) allowed.append(value.toInt());
+  if (!allowed.isEmpty()) result["allowedMajors"] = allowed;
   const auto options = report["jvmOptions"].toObject();
   for (const auto *key : {"initialMiB", "maximumMiB"})
     if (options[key].toDouble(-1) > 0 &&

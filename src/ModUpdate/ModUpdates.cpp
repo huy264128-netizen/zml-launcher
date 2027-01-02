@@ -427,7 +427,7 @@ Catalog checkMods(const Target &target, const Source &source, Channel channel,
         return out;
       }
     } else if (!target.index.error().isEmpty()) {
-      out.errors << QCoreApplication::translate("ModUpdate", "当前索引不可用，请在首页「模组管理」中刷新。");
+      out.errors << QCoreApplication::translate("ModUpdate", "当前索引不可用，请在「资源管理 → 模组管理」中刷新。");
       return out;
     }
     out.records = target.index.records(ModScope::All);

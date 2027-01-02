@@ -1,9 +1,11 @@
+#include "LauncherSpacing_p.hpp"
 #include "Gui/RunSessionsWidget.hpp"
 
 #include "GameRunner/RunSessionManager.hpp"
 #include "Gui/GameLogWidget.hpp"
 #include "Gui/RuntimeMonitorWidget.hpp"
 #include "RuntimeMonitorScale_p.hpp"
+#include "../Render/CardBackdrop_p.hpp"
 #include <QCoreApplication>
 #include <QComboBox>
 #include <QFile>
@@ -113,7 +115,7 @@ public:
 protected:
     void paintEvent(QPaintEvent *) override {
         QPainter p(this);
-        p.fillRect(rect(), palette().base());
+        p.fillRect(rect(), zml::render::cardTint(palette().base().color()));
         const QRectF area = QRectF(rect()).adjusted(12, 12, -12, -fontMetrics().height() - 8);
         p.setPen(palette().midlight().color());
         for (int i = 0; i <= 4; ++i) {
@@ -202,7 +204,7 @@ RunSessionsWidget::RunSessionsWidget(RunSessionManager &source, QWidget *parent)
     monitors->setObjectName("sessionMonitors");
     auto *layout = new QVBoxLayout(this);
     layout->setContentsMargins(0, 0, 0, 0);
-    layout->setSpacing(4);
+    layout->setSpacing(LauncherSpacing::gap);
     auto *row = new QHBoxLayout;
     count = new QLabel(this);
     count->setObjectName("runSessionCount");
@@ -367,7 +369,7 @@ void RunSessionsWidget::sampleProcesses() {
 void RunSessionsWidget::updateDetails() {
     auto *entry = manager.find(selector->currentData().toUuid());
     if (!entry) return;
-    const auto description = tr("正在查看「%1」的日志和运行数据。切换查看对象不会影响左侧选中的实例。")
+    const auto description = tr("正在查看「%1」的日志和运行数据。切换查看对象不会影响选中的实例。")
                                  .arg(QDir::toNativeSeparators(entry->instancePath()));
     selector->setToolTip(formatToolTip(selector->currentText() + '\n' + description));
     const bool running = entry->phase() == Phase::Running && entry->processId();

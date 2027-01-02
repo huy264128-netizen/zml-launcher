@@ -1,4 +1,5 @@
 #include "JvmArgManager/JvmArgs.hpp"
+#include "JvmArgManager/JvmProbe.hpp"
 #include "JvmArgManager/JvmArgParser.hpp"
 #include "GameInstance/instance.hpp"
 #include "AppContext/ConfigManager.hpp"
@@ -13,6 +14,36 @@ AppContext::AppContext() {}
 class JvmArgsTest : public QObject {
   Q_OBJECT
 private slots:
+  void runtimeProbe() {
+    const auto info = JvmProbe::parse(R"([Global flags]
+    uintx MaxHeapSize := 4294967296 {product}
+    bool UseG1GC = true {product} {ergonomic}
+    ccstr HeapDumpPath =     {manageable} {default}
+    ccstr ErrorFile = C:/Some Path/error.log {product} {command line}
+Property settings:
+    java.version = 1.8.0_402
+    java.library.path = /opt/java
+        /opt/lib
+)");
+    QCOMPARE(info.major, 8);
+    QCOMPARE(info.collector, "-XX:+UseG1GC");
+    QCOMPARE(info.flags.size(), 4);
+    QCOMPARE(info.flags.value("MaxHeapSize").value, "4294967296");
+    QCOMPARE(info.flags.value("ErrorFile").value, "C:/Some Path/error.log");
+    QCOMPARE(info.properties.value("java.library.path"), "/opt/java\n/opt/lib");
+    QVERIFY(JvmProbe::parse("Unsupported option").flags.isEmpty());
+  }
+
+  void memoryAliases() {
+    auto upper = parseJvmArgs({"-Xmx2G", "-XX:InitialHeapSize=1G", "-Xss1M"});
+    const auto lower = parseJvmArgs({"-XX:MaxHeapSize=4G", "-Xms2G", "-XX:ThreadStackSize=512"});
+    QCOMPARE(upper.mergedOver(lower).toArgs(), upper.toArgs());
+    JvmArgs masks;
+    masks.blockInherited("-Xmx");
+    masks.blockInherited("-Xss");
+    QCOMPARE(masks.mergedOver(lower).toArgs(), QStringList{"-Xms2G"});
+  }
+
   void collectorPrecedence() {
     for (const auto &selected : jvmCollectors) {
       const auto option = QString::fromLatin1(selected.option);
@@ -55,6 +86,50 @@ private slots:
     auto instance = parseJvmArgs({"-Djava.class.path=/custom/libs"});
     auto version = parseJvmArgs({"-cp", "/version/libs"});
     QCOMPARE(instance.mergedOver(version).toArgs(), QStringList{"-Djava.class.path=/custom/libs"});
+  }
+
+  void layeredDenyLists() {
+    JvmDenyList version;
+    version.denyArgument("-Dkeep");
+    version.denyArgument("gc");
+    version.denyLibrary("demo:core:1@jar");
+    version.denyLibrary("demo:core:1:linux");
+    version.denyLibraryPath("demo/old.jar");
+    auto overrides = parseJvmArgs({"-Dkeep=version"});
+    overrides.applyDenyList(version);
+    auto instance = parseJvmArgs({"-XX:+UseZGC"});
+    instance.blockInherited("-Xmx");
+    auto result = instance.mergedOver(overrides).mergedOver(
+        parseJvmArgs({"-Xmx1G", "-XX:+UseSerialGC", "-Dkeep=base", "-Dextra=ok"}));
+    QCOMPARE(result.toArgs(), (QStringList{"-XX:+UseZGC", "-Dkeep=version", "-Dextra=ok"}));
+    QVERIFY(result.denyList().deniesLibrary("demo:core:1"));
+    QVERIFY(result.denyList().deniesNative("demo:core:1@jar", "linux"));
+    QVERIFY(!result.denyList().deniesLibrary("demo:core:1@zip"));
+    QVERIFY(!instance.denyList().hasLibraryPaths());
+    auto lower = overrides.mergedOver(parseJvmArgs({"-XX:+UseG1GC", "-Xmx1G"}));
+    QCOMPARE(lower.toArgs(), (QStringList{"-Dkeep=version", "-Xmx1G"}));
+    QTemporaryDir temp;
+    QDir game(temp.path()), global(game.filePath("global")), local(game.filePath("local"));
+    QStringList argv{"--class-path=global/demo/old.jar;keep.jar", "--patch-module", "mod=local/demo/old.jar",
+                     "-Djava.class.path=keep.jar;global/demo/old.jar", "-Dother=global/demo/old.jar"};
+    result.denyList().filterLibraryPaths(argv, game, global, local, ";", {});
+    QCOMPARE(argv, (QStringList{"--class-path=keep.jar", "-Djava.class.path=keep.jar", "-Dother=global/demo/old.jar"}));
+  }
+
+  void blockedConfigRoundTrip() {
+    QTemporaryDir temporary;
+    AppContext context;
+    Instance original{context};
+    original.directory = QDir(temporary.path());
+    QVERIFY(original.saveJvmArguments({{{}, "-Xmx"}, {{}, "gc"}, {{}, "-XX:AlwaysPreTouch"}, {{"-Xms64M"}}}));
+    Instance loaded{context};
+    loaded.directory = original.directory;
+    loaded.readJvmArgsConfig();
+    QCOMPARE(loaded.jvmArguments, original.jvmArguments);
+    const auto version = parseJvmArgs({"-Xmx2G", "-XX:+UseG1GC", "-XX:-AlwaysPreTouch", "-Dkeep=value"});
+    auto merged = loaded.getJvmArgs().mergedOver(version);
+    QCOMPARE(merged.toArgs(), (QStringList{"-Xms64M", "-Dkeep=value"}));
+    QCOMPARE(merged.mergedOver(parseJvmArgs({"-Xmx1G", "-XX:+UseZGC"})).toArgs(), merged.toArgs());
   }
 
   void instanceConfigRoundTrip() {

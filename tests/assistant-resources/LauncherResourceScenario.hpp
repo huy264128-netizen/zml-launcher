@@ -26,13 +26,13 @@ static void assistantResources(Scenario &app, bool english) {
   au::Policy policy;
   policy.beforeInstall = policy.beforeDisable = true;
   QVERIFY(app.manage->automation().savePolicy(app.game, policy));
-  auto *tabs = app.manage->findChild<QTabWidget *>("managementTabs");
+  QVERIFY(app.visit(app.localResources));
   InstanceResourcesWidget *resources = nullptr;
-  for (auto *page : app.manage->findChildren<InstanceResourcesWidget *>())
+  for (auto *page : app.localResources->findChildren<InstanceResourcesWidget *>())
     if (page->resourceKind() == ResourceKind::ResourcePack)
       resources = page;
-  QVERIFY(tabs && resources);
-  tabs->setCurrentWidget(resources);
+  QVERIFY(resources);
+  app.localResources->setCurrentWidget(resources);
   auto *table = resources->findChild<QTableWidget *>("instanceResourcesTable");
   QTRY_VERIFY(table && table->isVisible() && !resources->hasActiveWork());
   QCOMPARE(table->rowCount(), 0);
@@ -147,8 +147,8 @@ static void assistantResources(Scenario &app, bool english) {
   QVERIFY(!QJsonDocument(resourceTransfers).toJson().contains("bright.zip"));
   const auto checkpoints = lc::configurationVersions(app.game);
   QVERIFY(checkpoints && checkpoints->size() == 1);
-  QVERIFY(app.visit(app.manage));
-  tabs->setCurrentWidget(resources);
+  QVERIFY(app.visit(app.localResources));
+  app.localResources->setCurrentWidget(resources);
   QTRY_COMPARE(table->rowCount(), 1);
   QCOMPARE(table->item(0, 0)->text(), "bright.zip");
   QCOMPARE(table->item(0, 1)->checkState(), Qt::Checked);
@@ -175,8 +175,8 @@ static void assistantResources(Scenario &app, bool english) {
   QCOMPARE(read(app.game.filePath(
                "zml/disabled-resources/resourcepacks/bright.zip")),
            zip);
-  QVERIFY(app.visit(app.manage));
-  tabs->setCurrentWidget(resources);
+  QVERIFY(app.visit(app.localResources));
+  app.localResources->setCurrentWidget(resources);
   QTRY_VERIFY(table->item(0, 1) &&
               table->item(0, 1)->checkState() == Qt::Unchecked);
   QVERIFY(app.visit(chat));

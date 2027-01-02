@@ -6,6 +6,7 @@
 #include <QCheckBox>
 #include <QLineEdit>
 #include <QTabBar>
+#include <QToolButton>
 #include <qt6keychain/keychain.h>
 
 using namespace launcher_test;
@@ -25,7 +26,7 @@ private slots:
     window->resize(1280, 820);
     auto *tabs = window->findChild<QTabBar *>("launcherTabs");
     auto *page = window->findChild<ChatPage *>();
-    auto *settings = window->findChild<SettingsPage *>();
+    auto *settings = window->findChild<SettingsPage *>("settingsPage");
     QVERIFY(tabs && page && settings);
     int index = -1;
     for (int i = 0; i < tabs->count(); ++i)
@@ -33,8 +34,7 @@ private slots:
         index = i;
     QVERIFY(index >= 0);
     const auto openChat = [&] {
-      QTest::mouseClick(tabs, Qt::LeftButton, Qt::NoModifier,
-                        tabs->tabRect(index).center());
+      QTest::mouseClick(tabs->window()->findChildren<QToolButton *>("dockButton").at(index), Qt::LeftButton);
     };
     openChat();
     AssistantUi ui{page};

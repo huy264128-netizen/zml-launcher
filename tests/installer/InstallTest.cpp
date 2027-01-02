@@ -4,6 +4,7 @@
 #include "Download/AriaInstaller.hpp"
 #include "GameRunner/JvmGameRunner.hpp"
 #include "InstallVersion/GameInstaller.hpp"
+#include "InstallVersion/ManagedInstall.hpp"
 #include "../../src/InstallVersion/LegacyLoaders_p.hpp"
 
 #include <QCryptographicHash>
@@ -736,6 +737,55 @@ private slots:
         QVERIFY(manager->requests.isEmpty());
         QVERIFY(!version.spec.managed);
         QVERIFY(!installed().IsManaged);
+    }
+
+    void missingMmcCannotInstallPlainForge() {
+        VersionSpec spec;
+        spec.minecraftVersion = "1.7.10";
+        spec.forgeVersion = "10.13.4.1614";
+        spec.mmcPatchHash = QString(64, 'a');
+        auto *job = new ManagedInstall(*installer, *minecraft, spec, this);
+        QSignalSpy failures(job, &ManagedInstall::failed);
+        QSignalSpy tasks(job, &ManagedInstall::taskAdded);
+        job->start();
+        QCOMPARE(failures.count(), 1);
+        QVERIFY(failures.first().first().toString().contains("MMC"));
+        QCOMPARE(tasks.count(), 0);
+        QVERIFY(manager->requests.isEmpty());
+    }
+
+    void repairLocalLibrary() {
+        QSignalSpy finished(installer.get(), &GameInstaller::installationFinished);
+        installer->installVanilla(*minecraft, source, targetName, false);
+        QTRY_COMPARE_WITH_TIMEOUT(finished.count(), 1, 10000);
+        const auto root = minecraft->dotMinecraftDirectory;
+        const auto local = targetDirectory() + '/' + root.relativeFilePath(libraryPath());
+        QVERIFY(write(targetDirectory() + "/zml/version.json", R"({"enableLibOverride":true,"requireJavaOverride":[17,21]})"));
+        QVERIFY(write(local, "broken"));
+        QVERIFY(write(libraryPath(), "untouched"));
+        auto version = installed();
+        const auto check = GameInstaller::checkInstallation(root, version, std::make_shared<std::atomic_bool>(false));
+        QVERIFY(check);
+        QCOMPARE(check->examples, QStringList{root.relativeFilePath(local)});
+        manager->requests.clear();
+        installer->installJson(*minecraft, version, false);
+        QTRY_COMPARE_WITH_TIMEOUT(finished.count(), 2, 10000);
+        QCOMPARE(manager->requests.size(), 1);
+        QCOMPARE(read(local), library);
+        QCOMPARE(read(libraryPath()), "untouched");
+        QVERIFY(installed().enableLibOverride);
+        QCOMPARE(installed().javaRequirement().allowedMajors, (QList<int>{17, 21}));
+
+        const auto deny = targetDirectory() + "/zml/denyLibraries.json";
+        QVERIFY(write(deny, R"(["test:core:1"])"));
+        QVERIFY(write(local, "still broken"));
+        manager->requests.clear();
+        installer->installJson(*minecraft, version, false);
+        QTRY_COMPARE_WITH_TIMEOUT(finished.count(), 3, 10000);
+        QVERIFY(manager->requests.isEmpty());
+        QCOMPARE(read(deny), R"(["test:core:1"])");
+        QCOMPARE(read(local), "still broken");
+        QCOMPARE(read(libraryPath()), "untouched");
     }
 
     void inheritedJson() {

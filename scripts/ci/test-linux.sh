@@ -32,17 +32,21 @@ for project in "${projects[@]}"; do
     suite=$(basename "$dir")
     target="$PWD/build/tests/$suite"
     flags=()
+    display=()
     visual=
     case "$suite" in
         theme-entry|settings-page|assistant-entry)
             visual="$logs/$suite.visual.log"
             : > "$visual" ;;
+        render)
+            # QRhiWidget needs a window system, even with Mesa software rendering.
+            display=(xvfb-run -a env QT_QPA_PLATFORM=xcb LIBGL_ALWAYS_SOFTWARE=1) ;;
         agent|cloud|offline) flags+=(-DZML_TEST_KEYCHAIN=ON) ;;
     esac
     echo "::group::Test $suite"
     if ! (cmake -S "$dir" -B "$target" -G Ninja -DCMAKE_BUILD_TYPE=Release "${flags[@]}" &&
           cmake --build "$target" --parallel "${JOBS:-3}" &&
-          ZML_VISUAL_REPORT="$visual" ctest --test-dir "$target" --no-tests=error --timeout 180 --output-on-failure \
+          ZML_VISUAL_REPORT="$visual" "${display[@]}" ctest --test-dir "$target" --no-tests=error --timeout 180 --output-on-failure \
                 --output-junit "$logs/$suite.xml") 2>&1 | tee "$logs/$suite.log"; then
         echo "::error::Failed test project $suite"
         failed=1

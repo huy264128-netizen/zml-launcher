@@ -85,7 +85,7 @@ static void assistantWorkflow(Scenario &app, bool english) {
   // 已有两份配置时显示全部四个操作，英文按钮不能撑破 720 像素窗口。
   auto *fields = settings->findChild<QScrollArea *>("assistantSettingsScroll");
   auto *footer = settings->findChild<QWidget *>("assistantSettingsActions");
-  auto *outer = qobject_cast<QScrollArea *>(app.window->layout()->itemAt(1)->widget());
+  auto *outer = app.window->findChild<QScrollArea *>("workspace");
   QVERIFY(fields && outer && footer && !fields->isAncestorOf(footer));
   app.window->resize(720, 480);
   QCoreApplication::processEvents();
@@ -469,7 +469,7 @@ static void assistantNavigation(Scenario &app, bool english) {
   ui.input->clear();
   const auto light = QApplication::palette();
   const auto restore = qScopeGuard([&] { QApplication::setPalette(light); });
-  auto *outer = qobject_cast<QScrollArea *>(app.window->layout()->itemAt(1)->widget());
+  auto *outer = app.window->findChild<QScrollArea *>("workspace");
   QVERIFY(outer);
   app.window->resize(720, 480);
   const auto suffix = english ? QString("en") : QString("zh");
@@ -545,8 +545,7 @@ static void assistantNavigation(Scenario &app, bool english) {
   dialog->reject();
   QTRY_VERIFY(!app.manage->hasActiveWork());
   jump("profile")->click();
-  QTRY_VERIFY(app.home->isVisible());
-  QVERIFY(app.home->findChild<QWidget *>("launchSettingsPage")->isVisible());
+  QTRY_VERIFY(app.window->findChild<QWidget *>("launchSettingsPage")->isVisible());
   QCOMPARE(app.home->selectedInstanceDirectory(), app.game.absolutePath());
   QVERIFY(app.visit(chat));
   const auto other = app.root.dotMinecraftDirectory.filePath("instances/Other");

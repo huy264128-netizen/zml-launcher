@@ -25,7 +25,7 @@ constexpr char usage[] =
     "zml --launch --instance <实例名称> [--root <已登记的游戏根目录>]\n"
     "使用实例的版本、Java 和微软账号，在当前 ZML 进程中通过 JNI 启动游戏。\n"
     "未绑定账号时使用全局默认账号，或唯一已登录的账号。\n"
-    "首次登录请在 ZML 的「设置 → 游戏账号」中完成。\n";
+    "首次登录请在 ZML 的「账户中心」中完成。\n";
 
 void output(std::FILE *stream, QByteArrayView bytes) {
 #ifdef Q_OS_WIN
@@ -103,10 +103,11 @@ class Launch final : public QObject {
         });
         if (target == instances.end()) return fail("在所选游戏目录中找不到该实例，请检查 --instance 和 --root。");
 
+        if (target->useSandbox) return fail("--launch 不支持沙盒，请从图形界面启动此实例。");
         const auto &profiles = std::as_const(context.OnlineProfiles);
         const auto id = target->selectedOnlineAccount.isEmpty() ? context.settings.defaultAccount
                                                                : target->selectedOnlineAccount;
-        if (profiles.isEmpty()) return fail("请先在 ZML「设置 → 游戏账号」中登录微软账号。");
+        if (profiles.isEmpty()) return fail("请先在 ZML「账户中心」中登录微软账号。");
         if (id.isEmpty() && profiles.size() != 1)
             return fail("有多个微软账号，请在 ZML 中为此实例选择账号或设置默认账号。");
         for (qsizetype i = 0; i < profiles.size(); ++i) {
@@ -126,8 +127,7 @@ class Launch final : public QObject {
 #ifdef Q_OS_LINUX
         // 此进程只承载一次游戏，直接给将要加载的图形库设置 PRIME 环境。
         if (instance.usePrimeRun) {
-            for (const auto &[name, value] : zml::primeEnvironment)
-                qputenv(name, value);
+            zml::applyPrimeEnvironment([](const char *name, const char *value) { qputenv(name, value); });
         }
 #endif
         const auto result = sessions.start(host, instance, profiles[account]);

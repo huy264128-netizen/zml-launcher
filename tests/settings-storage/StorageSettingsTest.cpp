@@ -1,3 +1,4 @@
+#include "../FieldFill.hpp"
 #include "AppContext/AppContext.hpp"
 #include "File/HardLink.hpp"
 #include "Gui/MainWindow.hpp"
@@ -838,7 +839,7 @@ private slots:
     QTRY_VERIFY(section && section->canWrite());
     auto *stack = settings->findChild<QStackedWidget *>("settingsContent");
     auto *area = qobject_cast<QScrollArea *>(stack->currentWidget());
-    auto *outer = qobject_cast<QScrollArea *>(host.layout()->itemAt(1)->widget());
+    auto *outer = host.findChild<QScrollArea *>("workspace");
     QVERIFY(area && outer);
     QVERIFY(host.styleSheet().contains("QTableView"));
     QVERIFY(!table()->isColumnHidden(5));
@@ -879,7 +880,7 @@ private slots:
     dark.setColor(QPalette::Button, QColor("#25272b"));
     QApplication::setPalette(dark);
     QTRY_VERIFY(host.styleSheet() != light);
-    QTRY_COMPARE(table()->palette().base().color(), dark.base().color());
+    QTRY_VERIFY(zml::test::hasFieldFill(table(), dark));
     QVERIFY(section->state().dirty && box()->isChecked());
     capture("dark");
     QTest::mouseClick(nav, Qt::LeftButton, Qt::NoModifier, nav->tabRect(0).center());

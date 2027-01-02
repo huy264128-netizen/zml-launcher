@@ -14,6 +14,7 @@ file(GLOB operations CONFIGURE_DEPENDS ../../src/GameInstance/InstanceOperations
 add_library(operations_support STATIC ${operations}
     ../../src/Gui/InstanceTreeWidget.cpp ../../include/Gui/InstanceTreeWidget.hpp
     ../../src/GameInstance/InstanceLifecycle.cpp ../../src/GameInstance/InstanceLifecycleFiles.cpp
+    ../../src/GameInstance/InstanceLifecyclePrism.cpp
     ../../src/GameInstance/InstanceLifecycleArchive.cpp ../../src/GameInstance/InstanceSnapshots.cpp
     ../../src/GameInstance/InstanceSnapshotSettings.cpp
     ../../src/GameInstance/InstanceNodes.cpp ../../src/GameInstance/InstanceStorage.cpp

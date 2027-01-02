@@ -121,7 +121,7 @@ ServerDialog::ServerDialog(const QDir &config, QWidget *parent)
         selected = *value;
         emit joinRequested(*value);
     });
-    setLaunchTarget({}, tr("请先双击左侧要用来加入服务器的实例。"));
+    setLaunchTarget({}, tr("请先双击右侧要用来加入服务器的实例。"));
     reloadBookmarks();
 }
 

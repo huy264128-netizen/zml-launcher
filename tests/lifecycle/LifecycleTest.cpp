@@ -1,3 +1,5 @@
+#include "../FixtureAccount.hpp"
+#include "AppContext/AppContext.hpp"
 #include "GameInstance/InstanceLifecycle.hpp"
 #include "Gui/InstanceLifecycleDialog.hpp"
 #include <QComboBox>
@@ -24,6 +26,8 @@
 #ifdef Q_OS_LINUX
 #include <fcntl.h>
 #endif
+
+AppContext::AppContext() {}
 
 using namespace zml::lifecycle;
 
@@ -344,9 +348,8 @@ private slots:
     dialog.show();
     QVERIFY(!dialog.findChild<QPushButton *>("lifecycleCopy")->isEnabled());
     QSignalSpy accepted(&dialog, &QDialog::accepted);
-    auto *button = dialog.findChild<QPushButton *>("lifecycleImport");
-    QVERIFY(button && button->isEnabled());
-    QTest::mouseClick(button, Qt::LeftButton);
+    QVERIFY(isInstanceImport(file).value_or(false));
+    dialog.importInstance(file);
     QTRY_COMPARE(accepted.size(), 1);
     QCOMPARE(dialog.publishedInstance(), "FromArchive");
     QCOMPARE(read(root.filePath("instances/FromArchive/saves/家/level.dat")), "world");
@@ -1171,6 +1174,331 @@ private slots:
     QVERIFY(!root.exists("instances/便携"));
   }
 
+  void completePrismLibraryDenyList() {
+    const QDir profile(temp->filePath("CompletePack"));
+    const QByteArray pack = R"({"formatVersion":1,"components":[{"uid":"net.minecraft","version":"1.21"},{"uid":"demo.replace"}]})";
+    const auto download = [](const QByteArray &bytes) {
+      return QJsonObject{{"url", "https://libraries.minecraft.net/demo.jar"}, {"size", bytes.size()},
+                         {"sha1", QString::fromLatin1(QCryptographicHash::hash(bytes, QCryptographicHash::Sha1).toHex())}};
+    };
+    const auto library = [&](const QString &name) {
+      return QJsonObject{{"name", name}, {"downloads", QJsonObject{{"artifact", download("lib")}}}};
+    };
+    const QByteArray index = R"({"objects":{}})";
+    auto assets = download(index);
+    assets.insert("id", "demo");
+    const QJsonObject base{{"uid", "net.minecraft"}, {"version", "1.21"}, {"mainClass", "demo.Main"},
+                           {"minecraftArguments", "--demo"}, {"assetIndex", assets},
+                           {"mainJar", QJsonObject{{"downloads", QJsonObject{{"artifact", download("client")}}}}},
+                           {"libraries", QJsonArray{library("demo:core:1")}}};
+    const QJsonObject patch{{"uid", "demo.replace"}, {"order", 1}, {"+libraries", QJsonArray{library("demo:core:2")}}};
+    QVERIFY(put(profile.filePath("mmc-pack.json"), pack));
+    QVERIFY(put(profile.filePath("patches/net.minecraft.json"), QJsonDocument(base).toJson()));
+    QVERIFY(put(profile.filePath("patches/demo.replace.json"), QJsonDocument(patch).toJson()));
+    QVERIFY(put(profile.filePath(".minecraft/config/demo.cfg"), "ok"));
+    const auto imported = previewImport(root, profile.path(), "Complete");
+    CHECK_OK(imported);
+    CHECK_OK(restore(*imported));
+    const QDir runtime(root.filePath("versions/[MMC]" + imported->versions()["mmcPatchHash"].toString()));
+    const auto deny = runtime.filePath("zml/denyLibraries.json");
+    QCOMPARE(QJsonDocument::fromJson(read(deny)).array(), QJsonArray{"demo:core:1"});
+    AppContext app;
+    Version version(app);
+    version.directory = runtime;
+    QVERIFY(version.loadJson());
+    QVERIFY(put(runtime.filePath(runtime.dirName() + ".jar"), "client"));
+    QVERIFY(put(root.filePath("assets/indexes/demo.json"), index));
+    QVERIFY(put(root.filePath("libraries/demo/core/2/core-2.jar"), "lib"));
+    LaunchContext launch;
+    launch.target = LaunchTarget::NativeImage;
+    launch.account = FixtureAccount::make("fixture");
+    launch.minecraftDirectory = root;
+    launch.gameDirectory = QDir(root.filePath("instances/Complete"));
+    launch.instanceJvmArguments.addArg(JvmArg(QStringList{"-p", "${library_directory}/demo/core/1/core-1.jar"}));
+    const auto plan = version.prepareLaunch(launch);
+    QVERIFY2(plan, plan ? "" : qPrintable(plan.error().message));
+    QVERIFY(!plan->jvmArguments.contains("-p"));
+    QVERIFY(plan->jvmArguments.join(' ').contains("core-2.jar"));
+    QVERIFY(put(deny, "[]"));
+    QVERIFY(!version.loadJson());
+    const auto reuse = previewImport(root, profile.path(), "Tampered");
+    CHECK_OK(reuse);
+    QVERIFY(!restore(*reuse));
+    QVERIFY(!root.exists("instances/Tampered"));
+  }
+
+  void sharedPrismRuntime() {
+    const QDir profile(temp->filePath("SharedPack"));
+    const QDir base(root.filePath("versions/Vanilla"));
+    QVERIFY(put(base.filePath("zml/version.json"), R"({"minecraftVersion":"1.21","managed":true})"));
+    QVERIFY(put(base.filePath("Vanilla.json"), R"({"id":"1.21","mainClass":"original.Main"})"));
+    QVERIFY(zip(base.filePath("Vanilla.jar"), {{"info.txt","original"}}));
+    const QByteArray pack = R"({"formatVersion":1,"components":[{"uid":"net.minecraft","version":"1.21"},{"uid":"demo.extra"}]})";
+    const QByteArray patch = R"({"uid":"demo.extra","version":"1","order":3,"mainClass":"demo.Main",
+        "+jvmArgs":["-Dfile.encoding=UTF-8"],"compatibleJavaMajors":[17,21],"libraries":[{"name":"demo:local:1","MMC-hint":"local"}]})";
+    const auto jar = profile.filePath("libraries/local-1.jar");
+    QVERIFY(zip(jar, {{"info","data"}}));
+    const auto original = read(jar);
+    QVERIFY(put(profile.filePath("mmc-pack.json"), pack));
+    QVERIFY(put(profile.filePath("patches/demo.extra.json"), patch));
+    QVERIFY(put(profile.filePath(".minecraft/config/demo.cfg"), "one"));
+    QVERIFY(put(profile.filePath("instance.cfg"), "OverrideMemory=true\nMaxMemAlloc=8192\n"));
+    const auto first = previewImport(root, profile.path(), "First");
+    CHECK_OK(first);
+    QVERIFY(!first->createsVersion());
+    const auto hash = first->versions()["mmcPatchHash"].toString();
+    QCOMPARE(hash.size(), 64);
+    CHECK_OK(restore(*first));
+    const QDir runtime(root.filePath("versions/[MMC]" + hash));
+    QVERIFY(!runtime.exists("zml/jvmArgs.json"));
+    QVERIFY(read(root.filePath("instances/First/zml/jvmArgs.json")).contains("-Xmx8192m"));
+    AppContext app;
+    Version version(app);
+    version.directory = runtime;
+    QVERIFY(version.loadJson());
+    QVERIFY(version.canUseForIndependentInstance());
+    QCOMPARE(version.spec.mmcPatchHash, hash);
+    QCOMPARE(version.jvmArgsOverride(), QStringList{"-Dfile.encoding=UTF-8"});
+    const auto configPath = runtime.filePath("zml/version.json");
+    const auto settings = read(configPath);
+    QVERIFY(settings.contains("jvmArgsOverride"));
+    const auto gameJson = QJsonDocument::fromJson(read(runtime.filePath(runtime.dirName() + ".json"))).object();
+    QVERIFY(!gameJson["arguments"].toObject().contains("jvm"));
+    QVERIFY(put(configPath, QByteArray(settings).replace("UTF-8", "UTF-16")));
+    QVERIFY(!version.loadJson());
+    QVERIFY(put(configPath, settings));
+    QVERIFY(version.loadJson());
+    auto ordinary = version.spec;
+    ordinary.mmcPatchHash.clear();
+    QVERIFY(ordinary != version.spec);
+    QCOMPARE(QSet<VersionSpec>({ordinary, version.spec}).size(), 2);
+    const auto archive = temp->filePath("Second.zip");
+    QVERIFY(zip(archive, {{"renamed/.minecraft/config/demo.cfg","two"}, {"renamed/.minecraft/mods/extra.jar","data"},
+      {"renamed/patches/demo.extra.json",patch}, {"renamed/libraries/local-1.jar",original},
+      {"renamed/mmc-pack.json",pack}}));
+    auto second = previewImport(root, archive, "Second");
+    CHECK_OK(second);
+    QCOMPARE(second->versions(), first->versions());
+    CHECK_OK(restore(*second));
+    QVERIFY(!root.exists("instances/Second/zml/jvmArgs.json"));
+    QCOMPARE(read(root.filePath("instances/First/config/demo.cfg")), "one");
+    QCOMPARE(read(root.filePath("instances/Second/config/demo.cfg")), "two");
+    const QDir instance(root.filePath("instances/Second"));
+    const auto copy = previewCopy(instance, "Copy");
+    CHECK_OK(copy);
+    QCOMPARE(copy->versions(), first->versions());
+    const auto portable = temp->filePath("portable-mmc.zip");
+    CHECK_OK(writeArchive(instance, portable, ArchiveKind::Export));
+    auto restored = previewImport(root, portable, "Restored");
+    CHECK_OK(restored);
+    QCOMPARE(restored->versions(), first->versions());
+    QVERIFY(!writeArchive(instance, temp->filePath("bad.zip"), ArchiveKind::Prism));
+    QVERIFY(put(profile.filePath("patches/demo.extra.json"), QByteArray(patch).replace("demo.Main","demo.Other")));
+    const auto changed = previewImport(root, profile.path(), "Changed");
+    CHECK_OK(changed);
+    QVERIFY(changed->versions() != first->versions());
+    QVERIFY(put(profile.filePath("patches/demo.extra.json"), patch));
+    QVERIFY(zip(jar, {{"info","other"}}));
+    const auto different = previewImport(root, profile.path(), "Different");
+    CHECK_OK(different);
+    QVERIFY(different->versions() != first->versions());
+    const auto local = runtime.filePath("libraries/demo/local/1/local-1.jar");
+    QVERIFY(put(local, "corrupt"));
+    QVERIFY(!version.loadJson());
+    const auto damaged = previewImport(root, archive, "Damaged");
+    CHECK_OK(damaged);
+    QVERIFY(!restore(*damaged));
+    QVERIFY(!root.exists("instances/Damaged"));
+    QVERIFY(put(local, original));
+    QVERIFY(version.loadJson());
+    const auto json = runtime.filePath(runtime.dirName() + ".json");
+    QVERIFY(put(json, read(json).replace("demo.Main","other.Main")));
+    QVERIFY(!version.loadJson());
+  }
+
+  void customPrism() {
+    const QDir profile(temp->filePath("Custom"));
+    const QDir base(root.filePath("versions/Shared"));
+    const QString lib = "libraries/demo/local/1/local-1.jar";
+    const auto archive = temp->filePath("custom.zip");
+    QVERIFY(put(base.filePath("zml/version.json"), R"({"minecraftVersion":"1.21","managed":true})"));
+    QVERIFY(put(base.filePath("Shared.json"), R"({"id":"1.21","mainClass":"original.Main","arguments":{"game":["--demo"]}})"));
+    QVERIFY(zip(base.filePath("Shared.jar"), {{"original.txt","base"},{"replace.txt","old"},{"META-INF/signature","old"}}));
+    QVERIFY(zip(profile.filePath("libraries/local.jar"), {{"data.txt","inert"}}));
+    QVERIFY(zip(profile.filePath("jarmods/mod.jar"), {{"replace.txt","new"}}));
+    QVERIFY(zip(profile.filePath("jarmods/early.jar"), {{"replace.txt","early"}}));
+    QVERIFY(put(root.filePath(lib), "global"));
+    const QByteArray pack = R"({"formatVersion":1,"components":[{"uid":"net.minecraft","version":"1.21"},{"uid":"demo.custom","custom":true}]})";
+    const QByteArray patch = R"({"formatVersion":1,"uid":"demo.custom","mainClass":"demo.Main",
+        "+jvmArgs":["-Dfile.encoding=UTF-8"],"+tweakers":["demo.Tweak"],"libraries":[{"name":"demo:local:1","MMC-hint":"local","MMC-filename":"local.jar"}],
+        "jarMods":[{"name":"custom.jarmods:early:1","MMC-hint":"local","MMC-filename":"early.jar"},
+                   {"name":"custom.jarmods:mod:1","MMC-hint":"local","MMC-filename":"mod.jar"}]})";
+    QList<QPair<QByteArray,QByteArray>> files{{"mmc-pack.json",pack},{"patches/demo.custom.json",patch},
+      {"libraries/local.jar",read(profile.filePath("libraries/local.jar"))},
+      {"jarmods/mod.jar",read(profile.filePath("jarmods/mod.jar"))},
+      {"jarmods/early.jar",read(profile.filePath("jarmods/early.jar"))},
+      {"instance.cfg", "[General]\n"
+        "ConfigVersion=1.3\n"
+        "PreLaunchCommand=ignored\n"
+        "OverrideJavaArgs=true\n"
+        "JvmArgs=\"-Dname=\\\"A B\\\" -Xmx1G --add-opens java.base/java.lang=ALL-UNNAMED\"\n"
+        "OverrideMemory=true\n"
+        "MinMemAlloc=8192\n"
+        "MaxMemAlloc=2048\n"},{"minecraft/options.txt","demo"},
+      {"minecraft/config/credentials.json","private"},{"minecraft/mods/demo.jar","content"}};
+    for (const auto &[key, bytes] : files) QVERIFY(put(profile.filePath(QString::fromUtf8(key)), bytes));
+    QVERIFY(zip(archive, files));
+    for (const QString name : {"Directory", "Archive"}) {
+      const auto source = name == "Archive" ? archive : profile.path();
+      const QDir dest(root.filePath("versions/" + name));
+      const auto preview = previewImport(root, source, name);
+      CHECK_OK(preview);
+      QVERIFY(preview->createsVersion());
+      QVERIFY(preview->added().contains(lib));
+      QVERIFY(!dest.exists());
+      {
+        QApplication::setAttribute(Qt::AA_DontUseNativeDialogs);
+        InstanceLifecycleDialog dialog(root, std::nullopt);
+        dialog.show();
+        QTimer modals;
+        connect(&modals, &QTimer::timeout, this, [&] {
+          auto *modal = QApplication::activeModalWidget();
+          if (auto *input = qobject_cast<QInputDialog *>(modal)) {
+            input->setTextValue(name);
+            input->accept();
+          } else if (modal && modal->objectName() == "lifecyclePreview") {
+            modal->findChild<QPushButton *>("lifecycleApply")->click();
+          }
+        });
+        modals.start(10);
+        QVERIFY(isInstanceImport(source).value_or(false));
+        dialog.importInstance(source);
+        QTRY_COMPARE(dialog.publishedInstance(), name);
+      }
+      QVERIFY(!root.exists("instances/" + name));
+      QVERIFY(!dest.exists("instance.cfg") && !dest.exists("config/credentials.json"));
+      QCOMPARE(read(dest.filePath("options.txt")), "demo");
+      QVERIFY(linked(library, dest.filePath("mods/demo.jar")));
+      QCOMPARE(read(dest.filePath(lib)), files.at(2).second);
+      QCOMPARE(read(root.filePath(lib)), "global");
+      AppContext app;
+      Instance instance(app);
+      instance.versionAsInstance = true;
+      instance.directory = dest;
+      instance.readJvmArgsConfig();
+      instance.minecraftDirectory = root;
+      QVERIFY(instance.associateVersion(dest));
+      QVERIFY(!instance.usingVersion->IsManaged && instance.usingVersion->enableLibOverride);
+      instance.selectedJvm = temp->filePath("fake-jdk");
+#ifdef Q_OS_WIN
+      const auto java = instance.selectedJvm + "/bin/java.exe";
+#else
+      const auto java = instance.selectedJvm + "/bin/java";
+#endif
+      QVERIFY(put(java, "never run"));
+      QVERIFY(QFile::setPermissions(java, QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner));
+      QVERIFY(put(instance.selectedJvm + "/release", "JAVA_VERSION=\"21\"\n"));
+      const auto plan = instance.generateBootArg(FixtureAccount::make("fixture"));
+      QVERIFY2(plan, plan ? "" : qPrintable(plan.error().message));
+      QCOMPARE(plan->mainClass, "demo.Main");
+      QCOMPARE(plan->jvmArguments.count("-Dfile.encoding=UTF-8"), 1);
+      QVERIFY(plan->jvmArguments.contains("-Dname=A B"));
+      QVERIFY(plan->jvmArguments.contains("-Xms2048m"));
+      QVERIFY(plan->jvmArguments.contains("-Xmx8192m"));
+      QVERIFY(!plan->jvmArguments.contains("-Xmx1G"));
+      QVERIFY(plan->jvmArguments.contains("java.base/java.lang=ALL-UNNAMED"));
+      QVERIFY(plan->jvmArguments.join(' ').contains(dest.filePath(lib)));
+      QVERIFY(plan->jvmArguments.join(' ').contains(dest.filePath(name + ".jar")));
+      QVERIFY(plan->gameArguments.contains("demo.Tweak"));
+      const auto bytes = read(dest.filePath(name + ".jar"));
+      auto *reader = archive_read_new();
+      auto cleanup = qScopeGuard([&]{ archive_read_free(reader); });
+      archive_read_support_format_zip(reader);
+      QCOMPARE(archive_read_open_memory(reader, bytes.data(), bytes.size()), ARCHIVE_OK);
+      archive_entry *header;
+      QMap<QString,QByteArray> contents;
+      while (archive_read_next_header(reader, &header) == ARCHIVE_OK) {
+        QByteArray data(archive_entry_size(header), Qt::Uninitialized);
+        QCOMPARE(archive_read_data(reader, data.data(), data.size()), data.size());
+        contents.insert(QString::fromUtf8(archive_entry_pathname_utf8(header)), data);
+      }
+      QCOMPARE(contents.size(), 2);
+      QCOMPARE(contents["replace.txt"], "new");
+      QCOMPARE(contents["original.txt"], "base");
+    }
+    const auto stale = previewImport(root, profile.path(), "Stale");
+    CHECK_OK(stale);
+    const auto original = read(base.filePath("Shared.jar"));
+    QVERIFY(put(base.filePath("Shared.jar"), "changed"));
+    QVERIFY(!restore(*stale));
+    QVERIFY(!root.exists("versions/Stale"));
+    QVERIFY(put(base.filePath("Shared.jar"), original));
+    const auto changed = previewImport(root, profile.path(), "Changed");
+    CHECK_OK(changed);
+    QVERIFY(put(profile.filePath("minecraft/options.txt"), "after preview"));
+    QVERIFY(!restore(*changed));
+    QVERIFY(!root.exists("versions/Changed"));
+    for (const QByteArray bad : {QByteArray("not zip"), QByteArray{}}) {
+      files[3].second = bad;
+      QVERIFY(zip(archive, files));
+      QVERIFY(!previewImport(root, archive, "Broken"));
+    }
+    QVERIFY(put(profile.filePath("patches/demo.custom.json"), R"({"uid":"demo.custom","+jvmArgs":["-agentlib:test"]})"));
+    QVERIFY(!previewImport(root, profile.path(), "Unsafe"));
+    for (const auto &bad : {QByteArray(patch).replace("local.jar", "../outside.jar"),
+                            QByteArray(patch).replace("\"demo:local:1\"", "\"demo:local:1\",\"size\":1"),
+                            QByteArray(patch).replace("demo.custom", "other")}) {
+      QVERIFY(put(profile.filePath("patches/demo.custom.json"), bad));
+      QVERIFY(!previewImport(root, profile.path(), "Bad"));
+    }
+    files.removeAt(4);
+    files.removeAt(3);
+    files[1].second = R"({"uid":"demo.custom","mainJar":{"name":"demo:local:1","MMC-hint":"local","MMC-filename":"local.jar"}})";
+    QVERIFY(zip(archive, files));
+    const auto replacement = previewImport(root, archive, "Replacement");
+    CHECK_OK(replacement);
+    CHECK_OK(restore(*replacement));
+    QCOMPARE(read(root.filePath("versions/Replacement/Replacement.jar")), files.at(2).second);
+    QVERIFY(!QJsonDocument::fromJson(read(root.filePath("versions/Replacement/zml/version.json")))
+                 .object()["enableLibOverride"].toBool());
+    files.removeAt(2);
+    files[1].second = R"({"uid":"demo.custom","mainClass":"fixture.Main"})";
+    QVERIFY(zip(archive, files));
+    const auto inherited = previewImport(root, archive, "Inherited");
+    CHECK_OK(inherited);
+    CHECK_OK(restore(*inherited));
+    QVERIFY(!root.exists("versions/Inherited/Inherited.jar"));
+    QVERIFY(!root.exists("versions/Inherited/libraries"));
+    QVERIFY(put(base.filePath("zml/version.json"), R"({"managed":true})"));
+    CHECK_OK(previewImport(root, archive, "OldManaged"));
+    QVERIFY(QFile::remove(base.filePath("zml/version.json")));
+    QVERIFY(!previewImport(root, archive, "NoBase"));
+  }
+
+  void prismSettings() {
+    const QDir profile(temp->filePath("Settings"));
+    QVERIFY(put(profile.filePath("mmc-pack.json"),
+                R"({"formatVersion":1,"components":[{"uid":"net.minecraft","version":"1.21"}]})"));
+    QVERIFY(put(profile.filePath("minecraft/options.txt"), "demo"));
+    const auto config = profile.filePath("instance.cfg");
+    QVERIFY(put(config, "OverrideMemory=false\nMaxMemAlloc=bad\nOverrideJavaArgs=false\nJvmArgs=-Dold=true"));
+    const auto disabled = previewImport(root, profile.path(), "Disabled");
+    CHECK_OK(disabled);
+    QVERIFY(!disabled->added().contains("zml/jvmArgs.json"));
+    QVERIFY(put(config, "OverrideJavaArgs=true\nJvmArgs=-Dname='A B' -XX:+UseG1GC\nOverrideMemory=false\nMaxMemAlloc=512"));
+    QVERIFY(!restore(*disabled));
+    const auto enabled = previewImport(root, profile.path(), "Enabled");
+    CHECK_OK(enabled);
+    CHECK_OK(restore(*enabled));
+    const auto data = read(root.filePath("instances/Enabled/zml/jvmArgs.json"));
+    QVERIFY(data.contains("-Dname=A B") && data.contains("-XX:+UseG1GC") && !data.contains("-Xmx"));
+    for (const auto bad : {"OverrideMemory=true\nMinMemAlloc=-1", "OverrideJavaArgs=true\nJvmArgs=--add-opens",
+                           "OverrideJavaArgs=true\nJvmArgs=-Dname='missing", "OverrideJavaArgs=true\nJvmArgs=-Dpassword=hidden"}) {
+      QVERIFY(put(config, bad));
+      QVERIFY(!previewImport(root, profile.path(), "Invalid"));
+    }
+  }
+
   void migration() {
     const QDir profile(temp->filePath("Prism"));
     QVERIFY(put(
@@ -1183,6 +1511,7 @@ private slots:
     QVERIFY(put(profile.filePath(".minecraft/zml/config.json"), "ignored"));
     const auto import = previewImport(root, profile.path(), "迁移");
     CHECK_OK(import);
+    QVERIFY(!import->createsVersion());
     QCOMPARE(import->versions().value("forgeVersion").toString(), "47.2.0");
     CHECK_OK(restore(*import));
     QCOMPARE(read(root.filePath("instances/迁移/zml/disabled-mods/a.jar")), "jar");
@@ -1208,6 +1537,20 @@ private slots:
     QVERIFY(!previewImport(root, profile.path(), "冲突"));
   }
 
+  void importFormats() {
+    const auto path = temp->filePath("pack.zip");
+    for (const QByteArray name : {"manifest.json", "modrinth.index.json"}) {
+      QVERIFY(zip(path, {{name, "{}"}}));
+      QVERIFY(!isInstanceImport(path).value_or(true));
+      QVERIFY(zip(path, {{name, "{}"}, {"Instance/mmc-pack.json", "{}"}}));
+      QVERIFY(!isInstanceImport(path));
+    }
+    QVERIFY(zip(path, {{"other.json", "{}"}}));
+    QVERIFY(!isInstanceImport(path));
+    QVERIFY(zip(path, {{"mmc-pack.json", "{}"}}));
+    QVERIFY(isInstanceImport(path).value_or(false));
+  }
+
   void prismZip() {
     const auto archive = temp->filePath("Prism.zip");
     CHECK_OK(writeArchive(game, archive, ArchiveKind::Prism));
@@ -1226,14 +1569,15 @@ private slots:
         R"({"formatVersion":1,"components":[{"uid":"net.minecraft","version":"1.20.1"},{"uid":"net.neoforged","version":"20.1.0"}]})";
     QVERIFY(zip(nested, {{"Profile/minecraft/saves/map/level.dat", "ok"},
                          {"Profile/minecraft/launcher_accounts.json", "ignored"},
-                         {"Profile/instance.cfg", "PreLaunchCommand=ignored"},
+                         {"Profile/instance.cfg", "OverrideMemory=true\nMaxMemAlloc=4096\nPreLaunchCommand=ignored"},
                          {"Profile/mmc-pack.json", manifest},
                          {"Profile/minecraft/zml/disabled-mods/ignored.jar", "ignored"},
                          {"Profile/minecraft/mods/m.jar.disabled", "ok"}}));
     const auto other = previewImport(root, nested, "MultiMC");
     CHECK_OK(other);
     QCOMPARE(other->versions().value("neoforgeVersion").toString(), "20.1.0");
-    QCOMPARE(other->added().size(), 3);
+    QCOMPARE(other->added().size(), 4);
+    QVERIFY(other->added().contains("zml/jvmArgs.json"));
     QVERIFY(other->added().contains("saves/map/level.dat"));
     QVERIFY(other->added().contains("zml/disabled-mods/m.jar"));
     QVERIFY(zip(nested, {{"mmc-pack.json", manifest}, {"patches/custom.json", "{}"}}));

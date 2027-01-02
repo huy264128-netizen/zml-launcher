@@ -25,7 +25,7 @@ QJsonObject relations(const Folder &game, const InstalledModRecord &mod,
       regularFileIdentity(file.filesystemFilePath()) != *mod.identity ||
       file.size() != mod.fileSize ||
       file.lastModified().toMSecsSinceEpoch() != mod.lastModifiedMs)
-    return error(QCoreApplication::translate("Agent", "模组文件或安装记录已变化，请在「首页 → 模组管理」刷新列表。"));
+    return error(QCoreApplication::translate("Agent", "模组文件或安装记录已变化，请在「资源管理 → 模组管理」刷新列表。"));
   const auto metadata = readModMetadata(file.absoluteFilePath());
   if (!metadata || !game.allows(relative) ||
       regularFileIdentity(file.filesystemFilePath()) != *mod.identity)

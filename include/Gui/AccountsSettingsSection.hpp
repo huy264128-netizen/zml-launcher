@@ -39,6 +39,7 @@ public:
     // 同步提交这一个字段，检查基线，保留 initialized，成功后更新 context。
     // 未提供时仅在已完成首次设置后使用 AppContext::saveLauncherSettings。
     std::function<bool(QString baseline, QString desired)> saveDefault;
+    std::function<void(QUuid, const QImage &)> skinChanged;
     QPointer<SkinService> skins; // 本页独占请求通道，生命周期由装配方管理
   };
 

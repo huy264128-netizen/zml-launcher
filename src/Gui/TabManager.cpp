@@ -1,16 +1,27 @@
 #include "Gui/TabManager.hpp"
 #include "Gui/TopBar.hpp"
 #include <QShortcut>
+#include <QToolButton>
+#include "LauncherIcon_p.hpp"
 #include <QString>
 #include <QTabBar>
 #include <QStackedWidget>
 #include <QWidget>
 #include <cassert>
 #include <utility>
-void TabManager::createTab(QString title, QWidget *content, Entry entry) {
+
+static QKeySequence pageShortcut(int index) {
+  if (index < 0 || index >= 10) return {};
+  const auto key = index == 9 ? Qt::Key_0 : static_cast<Qt::Key>(Qt::Key_1 + index);
+  return QKeySequence(Qt::ControlModifier | key);
+}
+
+void TabManager::createTab(QString title, QWidget *content, Entry entry, QIcon icon) {
   // 标题与页面同步追加，二者的相同索引用于切换页面。
   tabTitles.append(title);
-  actionTabs.append(entry == Entry::Button);
+  entries.append(entry);
+  icons.append(icon);
+  buttons.append(nullptr);
   assert(content != nullptr);
   tabContents.append(content);
 }
@@ -32,9 +43,8 @@ void TabManager::setTabTitle(QWidget *page, const QString &title) {
     return;
   const int tabIndex = static_cast<int>(index);
   launcherTabs->setTabText(tabIndex, title);
-  if (tabIndex < 9) {
-    const QKeySequence keys(Qt::ControlModifier |
-                            static_cast<Qt::Key>(Qt::Key_1 + tabIndex));
+  if (auto *button = buttons[index]) { button->setToolTip(title); button->setAccessibleName(title); }
+  if (const auto keys = pageShortcut(tabIndex); !keys.isEmpty()) {
     launcherTabs->setTabToolTip(tabIndex, title + "  " +
                                               keys.toString(QKeySequence::NativeText));
   } else {
@@ -54,14 +64,22 @@ void TabManager::setupTopBar(QHBoxLayout *layout, TopBar *topbar) {
   tabBar->setFocusPolicy(Qt::StrongFocus);
   for (const auto &title : std::as_const(tabTitles)) {
     const auto index = tabBar->addTab(title);
-    if (actionTabs.at(index))
-      tabBar->setTabVisible(index, false);
-    if (index >= 9) continue;
-    const QKeySequence keys(Qt::ControlModifier | static_cast<Qt::Key>(Qt::Key_1 + index));
+    const auto keys = pageShortcut(index);
+    if (keys.isEmpty()) continue;
     tabBar->setTabToolTip(index, title + "  " + keys.toString(QKeySequence::NativeText));
-    new QShortcut(keys, tabBar, [tabBar, index] { tabBar->setCurrentIndex(index); });
+    new QShortcut(keys, topbar, [tabBar, index] { tabBar->setCurrentIndex(index); });
   }
-  layout->addWidget(tabBar);
+  // QTabBar 统一保存当前索引、标题和快捷键提示，实际入口由图标按钮绘制。
+  tabBar->hide();
+  auto *brand = new QToolButton(topbar);
+  brand->setObjectName("launcherBrand");
+  brand->setIcon(QIcon(":/assets/zml.png"));
+  brand->setIconSize({30, 30});
+  brand->setText("ZML");
+  brand->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+  brand->setCursor(Qt::PointingHandCursor);
+  layout->addWidget(brand);
+  QObject::connect(brand, &QToolButton::clicked, tabBar, [tabBar] { tabBar->setCurrentIndex(0); });
   // 同步当前标签，鼠标和键盘切换都与页面保持一致。
   topbar->connect(tabBar, &QTabBar::currentChanged, topbar,
                   [this, topbar](int index) {
@@ -69,9 +87,50 @@ void TabManager::setupTopBar(QHBoxLayout *layout, TopBar *topbar) {
                       return;
                     previous = current;
                     current = index;
+                    for (int i = 0; i < buttons.size(); ++i)
+                      if (buttons[i]) buttons[i]->setChecked(index == i);
                     emit topbar->switchPage(index);
                   });
 }
+void TabManager::setupDock(QVBoxLayout *layout) {
+  for (int i = 0; i < entries.size(); ++i) {
+    if (entries[i] == Entry::Button) continue;
+    const bool dock = entries[i] == Entry::Tab;
+    auto *button = new QToolButton;
+    button->setFocusPolicy(Qt::StrongFocus);
+    buttons[i] = button;
+    button->setObjectName(dock ? "dockButton" : entries[i] == Entry::Account ? "accountButton" : "settingsButton");
+    button->setCheckable(true);
+    button->setChecked(current == i);
+    button->setToolTip(launcherTabs->tabToolTip(i).isEmpty() ? tabTitles[i] : launcherTabs->tabToolTip(i));
+    button->setAccessibleName(tabTitles[i]);
+    button->setCursor(Qt::PointingHandCursor);
+    button->setFixedSize(dock ? 44 : 36, dock ? 44 : 36);
+    button->setIconSize(dock ? QSize(24,24) : QSize(22,22));
+    button->setIcon(icons[i].isNull() ? LauncherIcon::make(LauncherIcon::Section) : icons[i]);
+    QObject::connect(button, &QToolButton::clicked, launcherTabs, [this, i] {
+      launcherTabs->setCurrentIndex(i);
+      buttons[i]->setChecked(current == i);
+    });
+    if (dock) layout->addWidget(button);
+    else {
+      auto *bar = static_cast<QHBoxLayout *>(launcherTabs->parentWidget()->layout());
+      auto *minimize = launcherTabs->parentWidget()->findChild<QToolButton *>("windowMinimizeButton");
+      bar->insertWidget(bar->indexOf(minimize), button);
+    }
+  }
+}
+
+void TabManager::setAvatar(const QIcon &icon, const QString &name) {
+  const auto index = entries.indexOf(Entry::Account);
+  if (index < 0) return;
+  icons[index] = icon;
+  if (auto *button = buttons[index]) {
+    button->setIcon(icon);
+    button->setToolTip(name.isEmpty() ? tabTitles[index] : tabTitles[index] + " · " + name);
+  }
+}
+
 void TabManager::setupPageContainer(QWidget *pageContainer,
                                     QStackedLayout *pageLayout) {
   // 设置父对象后，页面的生命周期由 pageContainer 管理。

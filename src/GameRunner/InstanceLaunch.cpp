@@ -84,6 +84,7 @@ void OfflineLaunchController::startReserved(const DotMinecraft &minecraft, const
             if (!candidates.contains(path)) candidates.append(path);
         }
     }
+    bool repairMmc = false;
     for (const auto &path : candidates) {
         const auto json = path.filePath(path.dirName() + ".json");
         if (!QFileInfo::exists(json)) continue;
@@ -111,6 +112,15 @@ void OfflineLaunchController::startReserved(const DotMinecraft &minecraft, const
         }
         if (matches(instance->usingVersion->spec, required)) {
             instance->requiredVersion = required;
+            // 完整 MMC 补丁自带版本清单，但客户端和远程依赖可能尚未下载。
+            if (!source.versionAsInstance && !required.mmcPatchHash.isEmpty()) {
+                const auto plan = instance->usingVersion->installationPlan(instance->minecraftDirectory);
+                if (!plan) { fail(plan.error().message, plan.error().path); return; }
+                repairMmc = std::ranges::any_of(plan->files, [](const VersionInstallFile &file) {
+                    return !file.url.isEmpty() && !QFileInfo::exists(file.path);
+                });
+                if (repairMmc) break;
+            }
             launch();
             return;
         }
@@ -170,8 +180,9 @@ void OfflineLaunchController::startReserved(const DotMinecraft &minecraft, const
         launch();
     });
     setPhase(Phase::Resolving);
-    if (resolution == operation)
+    if (resolution == operation && !repairMmc)
         emit statusChanged(tr("正在查询缺失版本 %1…").arg(required.minecraftVersion));
-    if (resolution == operation) job->start();
-    else job->deleteLater();
+    if (resolution != operation) job->deleteLater();
+    else if (repairMmc) job->repairMmc(*instance->usingVersion);
+    else job->start();
 }

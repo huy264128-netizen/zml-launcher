@@ -92,7 +92,7 @@ QPushButton[danger="true"]:enabled:checked:!hover:!pressed {
 }
 ```
 
-读第一条规则时，`QTabBar` 是控件类型，`#launcherTabs` 指定顶栏，`::tab` 指其中一个标签，`:selected` 限定选中状态。把 `#launcherTabs` 换成 `#homeTabs` 就能单独调整首页底部标签。启动按钮只改圆角，切换到停止模式时仍会使用危险操作配色。
+读第一条规则时，`QTabBar` 是控件类型，`#launcherTabs` 指定顶栏，`::tab` 指其中一个标签，`:selected` 限定选中状态。把 `#launcherTabs` 换成 `#homeTabs` 就能单独调整运行管理顶部标签。启动按钮只改圆角，切换到停止模式时仍会使用危险操作配色。
 
 最后一条规则可以在「设置」预览里验证。点「移除示例」后移开鼠标，按钮进入选中状态，文字变成「还原示例」。这时为它同时指定浅红底和深红字，避免白字落在浅底上。`:!hover:!pressed` 让悬停和按下时继续使用原有反馈。
 

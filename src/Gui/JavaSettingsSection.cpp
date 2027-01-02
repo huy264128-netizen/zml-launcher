@@ -1,3 +1,4 @@
+#include "LauncherSpacing_p.hpp"
 #include "Gui/JavaSettingsSection.hpp"
 #include "AppContext/JvmScanner.hpp"
 #include "Download/DownloadManager.hpp"
@@ -108,7 +109,7 @@ JavaSettingsSection::JavaSettingsSection(AppContext &context,
   setObjectName("javaSettingsSection");
   auto *column = new QVBoxLayout(this);
   column->setContentsMargins(0, 0, 6, 6);
-  column->setSpacing(8);
+  column->setSpacing(LauncherSpacing::gap);
 
   const auto heading = [this, column](const QString &text) {
     auto *title = label(this, text);

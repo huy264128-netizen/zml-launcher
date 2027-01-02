@@ -1,3 +1,4 @@
+#include "../FieldFill.hpp"
 #include "Gui/SettingsPage.hpp"
 #include "../VisualCheck.hpp"
 #include "Gui/LauncherStyle.hpp"
@@ -267,7 +268,7 @@ void SettingsPageTest::selectionAndRefresh() {
     QTest::keyClick(QApplication::focusWidget(), Qt::Key_Tab);
   QVERIFY(pages.draft->field->hasFocus());
   nav->setFocus();
-  QTest::keyClick(nav, Qt::Key_Down);
+  QTest::keyClick(nav, Qt::Key_Right);
   QCOMPARE(page.currentPageKey(), "alerts");
   QCOMPARE(changed.count(), 1);
   QCOMPARE(changed.first().first().toString(), "alerts");
@@ -307,7 +308,7 @@ void SettingsPageTest::selectionAndRefresh() {
   QCOMPARE(page.currentPageKey(), "general");
   QVERIFY(nav->currentItem()->isSelected());
   QCOMPARE(changed.count(), 4);
-  QTest::keyClick(nav, Qt::Key_Down, Qt::ControlModifier);
+  QTest::keyClick(nav, Qt::Key_Right, Qt::ControlModifier);
   QCOMPARE(page.currentPageKey(), "alerts");
   QVERIFY(nav->currentItem()->isSelected());
   QCOMPARE(nav->selectedItems().size(), 1);
@@ -567,8 +568,7 @@ void SettingsPageTest::hostNavigationAndClose() {
   QCOMPARE(top->currentIndex(), 1);
   pages.draft->field->setText("Unsaved");
   QVERIFY(settings->selectPage("alerts"));
-  QTest::mouseClick(top, Qt::LeftButton, Qt::NoModifier,
-                    top->tabRect(0).center());
+  QTest::mouseClick(host.findChild<QToolButton *>("dockButton"), Qt::LeftButton);
   QVERIFY(!settings->isVisible());
   QCOMPARE(pages.draft->attempts, 0);
   QSignalSpy blocked(settings, &SettingsPage::closeBlocked);
@@ -714,8 +714,7 @@ void SettingsPageTest::layoutAndPalette() {
   const auto scale = qEnvironmentVariable("QT_SCALE_FACTOR").toDouble(&ok);
   if (ok)
     QCOMPARE(host.devicePixelRatioF(), scale);
-  QTRY_VERIFY(nav->mapTo(settings, QPoint{}).x() + wide <
-              stack->mapTo(settings, QPoint{}).x());
+  QTRY_VERIFY(nav->geometry().bottom() < stack->mapTo(settings, QPoint{}).y());
   QVERIFY(stack->currentWidget()->isAncestorOf(pages.draft));
   QCoreApplication::processEvents();
   preview(host, "wide");
@@ -724,14 +723,20 @@ void SettingsPageTest::layoutAndPalette() {
   auto *top = host.findChild<QTabBar *>("launcherTabs");
   QVERIFY(top && top->count() == 7);
   QCOMPARE(top->currentIndex(), 6);
-  QTRY_VERIFY(top->rect().contains(top->tabRect(6).center()));
-  QTRY_VERIFY(nav->geometry().right() < stack->mapTo(settings, QPoint{}).x());
-  auto *outer = qobject_cast<QScrollArea *>(host.layout()->itemAt(1)->widget());
+  const auto dock = host.findChildren<QToolButton *>("dockButton");
+  QCOMPARE(dock.size(), 7);
+  QVERIFY(dock.last()->isChecked() && dock.last()->isVisible());
+  QTRY_VERIFY(nav->geometry().bottom() < stack->mapTo(settings, QPoint{}).y());
+  auto *outer = host.findChild<QScrollArea *>("workspace");
   QVERIFY(outer);
   QTRY_COMPARE(outer->horizontalScrollBar()->maximum(), 0);
   QCOMPARE(outer->verticalScrollBar()->maximum(), 0);
   QVERIFY(nav->width() >= 100);
-  QVERIFY(stack->width() > nav->width() * 2);
+  QTRY_VERIFY(stack->width() > nav->width() * 0.8);
+  QCOMPARE(nav->flow(), QListView::LeftToRight);
+  QVERIFY(dock.first()->y() < dock.last()->y());
+  QVERIFY(dock.first()->mapTo(&host, dock.first()->rect().topRight()).x() <
+          outer->mapTo(&host, QPoint{}).x());
   QVERIFY(nav->item(1)->toolTip().contains("通知与提醒"));
   auto *button = settings->findChild<QPushButton *>("settingsApply");
   QVERIFY(button->isVisible() &&
@@ -753,7 +758,7 @@ void SettingsPageTest::layoutAndPalette() {
   dark.setColor(QPalette::ButtonText, QColor("#f1f3f7"));
   QApplication::setPalette(dark);
   QTRY_VERIFY(host.styleSheet() != sheet);
-  QTRY_COMPARE(nav->palette().base().color(), dark.base().color());
+  QTRY_VERIFY(zml::test::hasFieldFill(nav, dark));
   QCOMPARE(pages.draft->field->text(), "Demo");
   QCoreApplication::processEvents();
   preview(host, "dark");

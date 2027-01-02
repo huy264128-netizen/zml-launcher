@@ -1,4 +1,5 @@
 #include "Gui/InstanceManagementPage.hpp"
+#include "CardStrip_p.hpp"
 #include "File/ResourceZip.hpp"
 #include "LauncherSpacing_p.hpp"
 #include "../Download/InstanceTaskObserver_p.hpp"
@@ -13,6 +14,7 @@
 #include "Gui/InstalledModsWidget.hpp"
 #include "Gui/InstanceResourcesWidget.hpp"
 #include "Gui/ModUpdatesDialog.hpp"
+#include "Gui/TabManager.hpp"
 #include <QTabBar>
 #include <QTabWidget>
 #include <QCheckBox>
@@ -44,6 +46,7 @@
 #include <QTextDocument>
 #include <QVBoxLayout>
 #include <algorithm>
+#include <QAbstractItemView>
 
 namespace {
 void updateDirectoryToolTip(QComboBox *directories) {
@@ -86,7 +89,7 @@ QString suggestedImportName(QString name) {
 }
 }
 
-InstanceManagementPage::InstanceManagementPage(AppContext &context, GameInstaller &installer, QWidget *parent)
+InstanceManagementPage::InstanceManagementPage(AppContext &context, GameInstaller &installer, QWidget *parent, TabManager *workspace)
     : QWidget(parent), context(context), installer(installer) {
     policies = new zml::automation::InstanceAutomation(context.launcherProfileDir, context.storageAccounts(), this);
     auto *layout = new QHBoxLayout(this);
@@ -104,7 +107,7 @@ InstanceManagementPage::InstanceManagementPage(AppContext &context, GameInstalle
     sidebarLayout->addWidget(navigation, 1);
     auto *leftLayout = new QVBoxLayout(navigation);
     leftLayout->setContentsMargins(0, 0, 0, 0);
-    leftLayout->setSpacing(8);
+    leftLayout->setSpacing(LauncherSpacing::gap);
     auto *title = new QLabel(tr("游戏实例"), navigation);
     sidebarHeading = new QHBoxLayout;
     sidebarHeading->addWidget(title, 1);
@@ -112,10 +115,10 @@ InstanceManagementPage::InstanceManagementPage(AppContext &context, GameInstalle
     directoryControls = new QWidget(navigation);
     auto *directoryLayout = new QVBoxLayout(directoryControls);
     directoryLayout->setContentsMargins(0, 0, 0, 0);
-    directoryLayout->setSpacing(6);
+    directoryLayout->setSpacing(LauncherSpacing::gap);
     auto *row = new QHBoxLayout;
     row->setContentsMargins(0, 0, 0, 0);
-    row->setSpacing(4);
+    row->setSpacing(LauncherSpacing::gap);
     directories = new QComboBox(directoryControls);
     directories->setAccessibleName(tr("游戏目录"));
     directories->setObjectName("managementMinecraftDirectory");
@@ -175,8 +178,8 @@ InstanceManagementPage::InstanceManagementPage(AppContext &context, GameInstalle
     automationStatus->hide();
     leftLayout->addWidget(automationStatus);
     connect(importButton, &QPushButton::clicked, this, [this] {
-        const auto path = QFileDialog::getOpenFileName(this, tr("导入 Modrinth 或 CurseForge 整合包"), {},
-                                                       tr("Modrinth / CurseForge (*.mrpack *.zip *.json)"));
+        const auto path = QFileDialog::getOpenFileName(this, tr("导入整合包或选择实例目录中的 mmc-pack.json"), {},
+            tr("Prism / MultiMC / Modrinth / CurseForge / ZML (*.mrpack *.zip *.json)"));
         if (!path.isEmpty()) importModpack(path);
     });
     layout->addWidget(left, 1);
@@ -193,19 +196,31 @@ InstanceManagementPage::InstanceManagementPage(AppContext &context, GameInstalle
     heading->setTextFormat(Qt::PlainText);
     heading->setWordWrap(true);
 
+    setProperty("standaloneCards", true);
     tabs = new QTabWidget(right);
+    tabs->setDocumentMode(true);
+    tabs->tabBar()->setExpanding(false);
     tabs->setObjectName("managementTabs");
     tabs->tabBar()->setObjectName("managementTabBar");
     settings = new QWidget(tabs);
-    mods = new InstalledModsWidget(tabs);
+    // 独立嵌入时没有主导航，资源工具仍由本页承载。
+    resourceTabs = workspace ? new QTabWidget(this) : tabs;
+    if (workspace) {
+        resourceTabs->setObjectName("resourceManagementTabs");
+        resourceTabs->setProperty("standaloneCards", true);
+        resourceTabs->setDocumentMode(true);
+        resourceTabs->tabBar()->setExpanding(false);
+        resourceTabs->tabBar()->setObjectName("managementTabBar");
+    }
+    mods = new InstalledModsWidget(resourceTabs);
     mods->setChangeGuards(policies->changeGuards());
     tabs->addTab(settings, tr("基本设置"));
-    tabs->addTab(mods, tr("模组管理"));
+    resourceTabs->addTab(mods, tr("模组管理"));
     for (auto kind : {ResourceKind::ResourcePack, ResourceKind::ShaderPack,
                       ResourceKind::DataPack, ResourceKind::World}) {
-        auto *page = new InstanceResourcesWidget(kind, tabs);
+        auto *page = new InstanceResourcesWidget(kind, resourceTabs);
         resourcePages.append(page);
-        tabs->addTab(page, InstanceResources::label(kind));
+        resourceTabs->addTab(page, InstanceResources::label(kind));
         connect(page, &InstanceResourcesWidget::downloadRequested,
                 this, &InstanceManagementPage::downloadResourcesRequested);
     }
@@ -213,6 +228,8 @@ InstanceManagementPage::InstanceManagementPage(AppContext &context, GameInstalle
     const auto addTool = [this](const QString &name, const QString &title) {
         auto *page = new QScrollArea(tabs);
         page->setObjectName(name);
+        page->viewport()->setAutoFillBackground(false);
+        new zml::render::CardGlass(page->viewport(), 10);
         page->setFrameShape(QFrame::NoFrame);
         page->setWidgetResizable(true);
         tabs->addTab(page, title);
@@ -228,7 +245,7 @@ InstanceManagementPage::InstanceManagementPage(AppContext &context, GameInstalle
     rightLayout->addWidget(tabs, 1);
     connect(mods, &InstalledModsWidget::downloadRequested, this, &InstanceManagementPage::downloadModsRequested);
     connect(mods, &InstalledModsWidget::updatesRequested, this,
-            [this](const QString &game, const QStringList &files) {
+            [this, workspace](const QString &game, const QStringList &files) {
         if (busy || !minecraft) return;
         std::optional<ModUpdate::Target> current;
         QList<ModUpdate::Target> packs;
@@ -255,12 +272,13 @@ InstanceManagementPage::InstanceManagementPage(AppContext &context, GameInstalle
             refreshMods(game);
             refreshResources(game);
         });
-        connect(dialog, &ModUpdatesDialog::migrationRequested, this, [this, dialog, game] {
+        connect(dialog, &ModUpdatesDialog::migrationRequested, this, [this, dialog, game, workspace] {
             dialog->reject();
             if (busy || !minecraft || creating) return;
             for (const auto &item : std::as_const(minecraft->instances)) {
                 if (item.directory.absolutePath() == game && item.name() == instanceName->text()) {
                     tabs->setCurrentWidget(migrationPage);
+                    if (workspace) workspace->selectTab(this);
                     return;
                 }
             }
@@ -303,8 +321,8 @@ int InstanceManagementPage::heightForWidth(int width) const {
 
 void InstanceManagementPage::setupSettings() {
     auto *settingsLayout = new QVBoxLayout(settings);
-    settingsLayout->addWidget(heading);
-    settingsLayout->setSpacing(6);
+    settingsLayout->setContentsMargins(0, 0, 0, 0);
+    settingsLayout->setSpacing(LauncherSpacing::gap);
     auto *buttons = new QHBoxLayout;
     refresh = new QPushButton(tr("刷新版本列表"), settings);
     refresh->setObjectName("refreshManagementManifests");
@@ -317,12 +335,12 @@ void InstanceManagementPage::setupSettings() {
     automationButton->setObjectName("openInstanceAutomation");
     connect(automationButton, &QPushButton::clicked, this, &InstanceManagementPage::openAutomation);
     InstalledCards::iconButton(refresh, LauncherIcon::Refresh);
+    buttons->addWidget(heading, 1);
     buttons->addWidget(apply);
     buttons->addWidget(syncButton);
     buttons->addWidget(automationButton);
-    buttons->addStretch();
     buttons->addWidget(refresh);
-    settingsLayout->addLayout(buttons);
+    settingsLayout->addWidget(cardStrip(buttons));
 
     settingsScroll = new QScrollArea(settings);
     settingsScroll->setObjectName("managementSettingsScroll");
@@ -331,6 +349,8 @@ void InstanceManagementPage::setupSettings() {
     settingsLayout->addWidget(settingsScroll, 1);
     form = new InstanceSettingsForm;
     settingsScroll->setWidget(form);
+    settingsScroll->viewport()->setAutoFillBackground(false);
+    form->setAutoFillBackground(false);
     instanceName = new QLineEdit(form);
     instanceName->setAccessibleName(tr("实例名称"));
     instanceName->setObjectName("managementInstanceName");
@@ -344,13 +364,22 @@ void InstanceManagementPage::setupSettings() {
     });
     nameCard->row->addWidget(asVersion);
 
+    mmcVersion = new QComboBox(form);
+    mmcVersion->setObjectName("managementMmcVersion");
+    mmcVersion->setAccessibleName(tr("自定义 MMC 版本"));
+    mmcVersion->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+    mmcVersion->setMinimumContentsLength(14);
+    auto *mmcCard = form->addVersion(mmcVersion);
+    mmcCard->row->setStretch(0, 1);
+    mmcCard->row->setStretch(1, 2);
+    connect(mmcVersion, &QComboBox::currentIndexChanged, this, &InstanceManagementPage::updateMmcSelection);
     minecraftVersion = new QComboBox(form);
     minecraftVersion->setAccessibleName(tr("Minecraft 版本"));
     minecraftVersion->setObjectName("managementMinecraftVersion");
-    form->addField(minecraftVersion, QStringLiteral("Minecraft"));
+    form->addVersion(minecraftVersion, QStringLiteral("Minecraft"));
     auto *title = new QLabel(tr("模组加载器"), form);
     title->setObjectName("instanceLoaderTitle");
-    loaderHint = new QLabel(form);
+    loaderHint = new QLabel(tr("只读"), form);
     loaderHint->setObjectName("instanceLoaderHint");
     form->header->addWidget(title);
     form->header->addStretch();
@@ -419,10 +448,12 @@ void InstanceManagementPage::fetchWhenVisible() {
     }
 }
 void InstanceManagementPage::setupHome(QWidget *runtime, QWidget *launchPanel) {
-    sidebarLayout->addWidget(launchPanel);
     runtimePage = runtime;
-    tabs->insertTab(0, runtimePage, tr("启动与运行"));
-    tabs->setCurrentWidget(runtimePage);
+    if (launchPanel) {
+        sidebarLayout->addWidget(launchPanel);
+        tabs->insertTab(0, runtimePage, tr("启动与运行"));
+        tabs->setCurrentWidget(runtimePage);
+    }
     connect(tabs, &QTabWidget::currentChanged, this, &InstanceManagementPage::fetchWhenVisible);
 }
 void InstanceManagementPage::fetchManifests() {
@@ -487,6 +518,7 @@ void InstanceManagementPage::loadDirectory() {
     const auto path = directories->currentData().toString();
     if (!path.isEmpty() && QDir(path).exists()) minecraft = DotMinecraft::open(QDir(path), context);
     rebuildTree();
+    refreshMmcVersions({});
     refreshVersions();
     syncWatchers();
     if (minecraft && !minecraft->selectedInstance.isEmpty()) editInstance(minecraft->selectedInstance);
@@ -543,6 +575,8 @@ void InstanceManagementPage::refreshInstances(const DotMinecraft &root, const QS
     if (!minecraft || minecraft->dotMinecraftDirectory != root.dotMinecraftDirectory) return;
     minecraft->instances = root.instances;
     minecraft->versions = root.versions;
+    refreshMmcVersions(mmcVersion->currentData().toString());
+    updateMmcSelection();
     minecraft->instanceNodes = root.instanceNodes;
     minecraft->modHashIndex = root.modHashIndex;
     if (tree) tree->refresh();
@@ -561,6 +595,7 @@ void InstanceManagementPage::resetNewInstance() {
     mods->clearInstance();
     for (auto *page : resourcePages) page->clearInstance();
     editingSpec = {};
+    refreshMmcVersions({});
     editingIdentity.reset();
     heading->setText(tr("新建实例"));
     heading->setToolTip({});
@@ -570,7 +605,7 @@ void InstanceManagementPage::resetNewInstance() {
     apply->setText(tr("创建并安装"));
     refreshLoaders(true);
     setBusy(false);
-    status->setText(minecraft ? tr("原版无需加载器。更换 Minecraft 版本后，请重新选择加载器。") : tr("请先在左侧选择或新建游戏目录。"));
+    status->setText(minecraft ? tr("原版无需加载器。更换 Minecraft 版本后，请重新选择加载器。") : tr("请先在右侧选择或新建游戏目录。"));
     emit selectedInstanceChanged({});
 }
 void InstanceManagementPage::editInstance(const QString &name) {
@@ -596,6 +631,7 @@ void InstanceManagementPage::editInstance(const QString &name) {
         instanceName->setText(name); instanceName->setReadOnly(true);
         asVersion->setChecked(instance.versionAsInstance); asVersion->hide();
         apply->setText(tr("保存并安装"));
+        refreshMmcVersions(editingSpec.mmcPatchHash);
         refreshVersions();
         { QSignalBlocker block(minecraftVersion); minecraftVersion->setCurrentIndex(minecraftVersion->findData(editingSpec.minecraftVersion)); }
         for (size_t i = 0; i < fields.size(); ++i) { QSignalBlocker block(loaders[i]); loaders[i]->clear(); loaders[i]->addItem(tr("无"), editingSpec.*fields[i]); }
@@ -608,6 +644,59 @@ void InstanceManagementPage::editInstance(const QString &name) {
         return;
     }
 }
+void InstanceManagementPage::refreshMmcVersions(const QString &hash) {
+    const QSignalBlocker block(mmcVersion);
+    mmcVersion->clear();
+    mmcVersion->addItem(tr("普通版本"), QString{});
+    QHash<QString, QList<int>> variants;
+    if (minecraft) for (const auto &version : std::as_const(minecraft->versions)) {
+        const auto &spec = version.spec;
+        if (!version.canUseForIndependentInstance() || spec.mmcPatchHash.isEmpty() ||
+            mmcVersion->findData(spec.mmcPatchHash) >= 0) continue;
+        QStringList parts{spec.minecraftVersion};
+        for (size_t i = 0; i < fields.size(); ++i)
+            if (!(spec.*fields[i]).isEmpty()) parts << QString::fromLatin1(names[i]) + ' ' + spec.*fields[i];
+        const auto label = parts.join(" · ");
+        variants[label].append(mmcVersion->count());
+        mmcVersion->addItem(label, spec.mmcPatchHash);
+    }
+    for (const auto &indices : std::as_const(variants)) {
+        if (indices.size() < 2) continue;
+        for (int i : indices)
+            mmcVersion->setItemText(i, mmcVersion->itemData(i).toString().left(8) + " · " + mmcVersion->itemText(i));
+    }
+    if (!hash.isEmpty() && mmcVersion->findData(hash) < 0)
+        mmcVersion->addItem(tr("缺失或损坏 · %1").arg(hash.left(12)), hash);
+    mmcVersion->setCurrentIndex(mmcVersion->findData(hash));
+    mmcVersion->view()->setMinimumWidth(mmcVersion->view()->sizeHintForColumn(0) + 36);
+}
+
+void InstanceManagementPage::updateMmcSelection() {
+    const bool custom = mmcVersion->currentIndex() > 0;
+    const bool editable = creating || !asVersion->isChecked();
+    if (custom && creating) asVersion->setChecked(false);
+    asVersion->setEnabled(!custom);
+    mmcVersion->setEnabled(editable && mmcVersion->count() > 1);
+    mmcVersion->setToolTip(mmcVersion->count() == 1 ? tr("普通版本（暂无自定义 MMC 版本）")
+                                                     : Qt::convertFromPlainText(mmcVersion->currentText()));
+    static_cast<InstanceSettingCard *>(mmcVersion->parentWidget())->setSummary(
+        custom ? mmcVersion->currentData().toString().left(12) : QString{}, custom);
+    minecraftVersion->setEnabled(editable && !custom);
+    const auto spec = selectedSpec();
+    const bool missing = custom && spec.minecraftVersion.isEmpty();
+    apply->setEnabled(!busy && minecraft.has_value() && editable && !missing);
+    if (custom) {
+        QSignalBlocker block(minecraftVersion);
+        minecraftVersion->setCurrentIndex(minecraftVersion->findData(spec.minecraftVersion));
+        refreshLoaders(true);
+        for (size_t i = 0; i < fields.size(); ++i) {
+            QSignalBlocker lock(loaders[i]);
+            loaders[i]->setCurrentIndex(loaders[i]->findData(spec.*fields[i]));
+        }
+        updateSettingCards();
+    } else refreshLoaders(false);
+}
+
 void InstanceManagementPage::refreshVersions() {
     const auto selected = minecraftVersion->currentData().toString();
     QSignalBlocker block(minecraftVersion);
@@ -638,14 +727,14 @@ void InstanceManagementPage::refreshLoaders(bool reset) {
         for (const auto &loader : available) loaders[i]->addItem(loader, loader);
         const auto index = loaders[i]->findData(selected);
         if (index >= 0) loaders[i]->setCurrentIndex(index);
-        loaders[i]->setEnabled(!busy && (creating || !asVersion->isChecked()) && !available.isEmpty());
+        loaders[i]->setEnabled(!busy && mmcVersion->currentIndex() <= 0 && (creating || !asVersion->isChecked()) && !available.isEmpty());
     }
     if (reset || installer.optifineInstaller.isEmpty()) resetOptiFineInstaller();
     updateSettingCards();
 }
 void InstanceManagementPage::updateSettingCards() {
-    const bool readOnly = !creating && asVersion->isChecked();
-    loaderHint->setText(readOnly ? tr("只读") : tr("最多选一个，原版可不选"));
+    const bool readOnly = mmcVersion->currentIndex() > 0 || (!creating && asVersion->isChecked());
+    loaderHint->setVisible(readOnly);
     minecraftVersion->setToolTip(minecraftVersion->currentText().isEmpty() ? QString{} :
                                  Qt::convertFromPlainText(minecraftVersion->currentText()));
     for (size_t i = 0; i < loaders.size(); ++i) {
@@ -670,6 +759,15 @@ void InstanceManagementPage::resetOptiFineInstaller() {
     chooseOptiFine->setToolTip({});
 }
 VersionSpec InstanceManagementPage::selectedSpec() const {
+    if (mmcVersion->currentIndex() > 0) {
+        if (minecraft) for (const auto &version : std::as_const(minecraft->versions))
+            if (version.canUseForIndependentInstance() && version.spec.mmcPatchHash == mmcVersion->currentData().toString()) {
+                auto spec = version.spec;
+                spec.managed = false;
+                return spec;
+            }
+        return {};
+    }
     VersionSpec spec;
     spec.minecraftVersion = minecraftVersion->currentData().toString();
     for (size_t i = 0; i < fields.size(); ++i) spec.*fields[i] = loaders[i]->currentData().toString();
@@ -694,9 +792,13 @@ void InstanceManagementPage::setBusy(bool value, QWidget *activeTool) {
     // 任务中保留操作页，方便查看进度或取消迁移。
     tabs->setTabEnabled(tabs->indexOf(lifecyclePage), activeTool == lifecyclePage || (!busy && minecraft));
     tabs->setTabEnabled(tabs->indexOf(migrationPage), activeTool == migrationPage || (selected && !asVersion->isChecked()));
-    tabs->setTabEnabled(tabs->indexOf(mods), selected);
-    for (auto *page : resourcePages) tabs->setTabEnabled(tabs->indexOf(page), selected);
-    if (!busy) refreshLoaders(false);
+    if (resourceTabs != tabs) {
+        resourceTabs->setEnabled(selected);
+    } else {
+        tabs->setTabEnabled(tabs->indexOf(mods), selected);
+        for (auto *page : resourcePages) tabs->setTabEnabled(tabs->indexOf(page), selected);
+    }
+    if (!busy) updateMmcSelection();
     if (changed) {
         fetchWhenVisible();
         emit busyChanged();
@@ -742,6 +844,7 @@ void InstanceManagementPage::prefillVersion(const QDir &game, const VersionSpec 
             item.versionAsInstance) continue;
         // 仅用户从手动同步界面请求时预填，安装和保存仍须另行确认。
         editingSpec = spec;
+        refreshMmcVersions(spec.mmcPatchHash);
         resetOptiFineInstaller();
         refreshVersions();
         const QSignalBlocker block(minecraftVersion);
@@ -852,7 +955,23 @@ void InstanceManagementPage::importModpack(const QString &path, const QString &r
     if (busy || !minecraft) return;
     tabs->setCurrentWidget(settings);
     setBusy(true);
-    readModpack(path, requestedName);
+    status->setText(tr("正在识别整合包格式…"));
+    (void)QtConcurrent::run([path] { return zml::lifecycle::isInstanceImport(path); })
+        .then(this, [this, path, requestedName](zml::lifecycle::Result<bool> instance) {
+            if (instance && !*instance) {
+                readModpack(path, requestedName);
+                return;
+            }
+            setBusy(false);
+            if (!instance) { fail(instance.error()); return; }
+            status->clear();
+            const QFileInfo file(path);
+            const auto source = file.isFile() && file.fileName() == "mmc-pack.json" ? file.absolutePath() : path;
+            tabs->setCurrentWidget(lifecyclePage);
+            if (!lifecyclePage->widget()) setupLifecyclePage();
+            auto *panel = qobject_cast<InstanceLifecycleDialog *>(lifecyclePage->widget());
+            panel->importInstance(source, requestedName);
+        });
 }
 
 void InstanceManagementPage::readModpack(const QString &path, const QString &requestedName,
@@ -979,6 +1098,9 @@ void InstanceManagementPage::applyChanges() {
     if (!creating && asVersion->isChecked()) return;
     const auto name = instanceName->text().trimmed();
     const auto spec = selectedSpec();
+    if (mmcVersion->currentIndex() > 0 && spec.mmcPatchHash.isEmpty()) {
+        fail(tr("自定义 MMC 版本缺失或损坏，请重新导入原包。")); return;
+    }
     if (!safeName(name) || spec.minecraftVersion.isEmpty()) { fail(tr("请填写有效名称并选择 Minecraft 版本。")); return; }
     if (creating && !availableName(name)) {
         fail(tr("名称已被实例、版本或分组使用，请换个名称。")); return;

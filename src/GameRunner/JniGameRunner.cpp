@@ -497,6 +497,13 @@ void JniRuntime::launch() {
     emit workerStarted();
 }
 
+std::optional<int> JniRuntime::requestedExitCode() const {
+    if (!state) return {};
+    const auto code = state->requestedExit.load();
+    if (code == JniGameRunnerState::noExitRequest) return {};
+    return static_cast<int>(code);
+}
+
 void JniRuntime::requestThreadSnapshot() {
     if (state && monitor) state->snapshotRequested = true;
 }

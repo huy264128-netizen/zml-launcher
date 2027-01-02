@@ -30,6 +30,7 @@ Tree parseManifest(const QByteArray &bytes, bool snapshot) {
           QCoreApplication::translate("GameInstance", "无法识别 ZML 备份格式。"));
   if (tree.world.isEmpty()) {
     tree.versions = spec(json["versions"].toObject());
+    tree.caseSensitiveConfig = tree.versions.contains("mmcPatchHash");
     require(tree.versions == json["versions"].toObject(), QCoreApplication::translate("GameInstance", "备份包含未知版本字段。"));
   }
   static const QRegularExpression sha256(QStringLiteral(R"(\A[0-9a-f]{64}\z)"));
@@ -113,7 +114,7 @@ Reader openZip(const QString &path) {
 }
 
 // ZML 清单位于根目录，Prism 可在根目录或一个外层文件夹中。拒绝混装多个实例。
-QString findManifest(const QString &path) {
+QString findManifest(const QString &path, bool includeModpacks = false) {
   auto reader = openZip(path);
   archive_entry *header = nullptr;
   QString result;
@@ -122,14 +123,17 @@ QString findManifest(const QString &path) {
   while ((code = archive_read_next_header(reader.get(), &header)) == ARCHIVE_OK) {
     require(++count <= maxEntries + 2, QCoreApplication::translate("GameInstance", "ZIP 条目过多。"));
     const auto name = QString::fromUtf8(archive_entry_pathname_utf8(header));
-    if (name == manifestName || name == "mmc-pack.json" ||
+    if ((includeModpacks && (name == "manifest.json" || name == "modrinth.index.json")) ||
+        name == manifestName || name == "mmc-pack.json" ||
         (name.count('/') == 1 && name.endsWith("/mmc-pack.json"))) {
-      require(result.isEmpty(), QCoreApplication::translate("GameInstance", "ZIP 包含多个实例清单。"));
+      require(result.isEmpty(), QCoreApplication::translate("GameInstance", "ZIP 包含多个导入清单，无法确定格式。"));
       result = name;
     }
   }
-  require(code == ARCHIVE_EOF && !result.isEmpty(),
-          QCoreApplication::translate("GameInstance", "未找到 ZML 或 Prism / MultiMC 实例清单。"));
+  require(code == ARCHIVE_EOF, QCoreApplication::translate("GameInstance", "无法读取 ZIP 目录。"));
+  require(!result.isEmpty(), includeModpacks
+      ? QCoreApplication::translate("GameInstance", "未找到 Prism、MultiMC、Modrinth、CurseForge 或 ZML 清单。")
+      : QCoreApplication::translate("GameInstance", "未找到 ZML 或 Prism / MultiMC 实例清单。"));
   return result;
 }
 
@@ -185,7 +189,75 @@ Tree unpackWorld(const Tree &raw) {
   result.kind = "world-zip";
   return result;
 }
+
+struct JarReader {
+  const QString error = QCoreApplication::translate("GameInstance", "客户端或 JAR 模组损坏、含不安全条目或超过合并限制。");
+  QSet<QString> written;
+  qsizetype count = 0;
+  qint64 remaining = 1024LL * 1024 * 1024;
+  QByteArray buffer = QByteArray(chunkSize, Qt::Uninitialized);
+  void process(const QString &path, archive *writer = nullptr, bool original = false) {
+    auto reader = openZip(path);
+    QSet<QString> seen;
+    archive_entry *header = nullptr;
+    int code;
+    bool hasFiles = false;
+    while ((code = archive_read_next_header(reader.get(), &header)) == ARCHIVE_OK) {
+      auto name = QString::fromUtf8(archive_entry_pathname_utf8(header));
+      const bool dir = archive_entry_filetype(header) == AE_IFDIR;
+      if (dir && name.endsWith('/'))
+        name.chop(1);
+      const auto size = archive_entry_size(header);
+      require(++count <= maxEntries && safeRelative(name) && included(name, true) && !seen.contains(name) &&
+                  !archive_entry_hardlink(header) && !archive_entry_symlink(header) &&
+                  archive_entry_is_encrypted(header) == 0 && archive_entry_size_is_set(header) &&
+                  size >= 0 && size <= remaining && (dir ? size == 0 : archive_entry_filetype(header) == AE_IFREG),
+              error);
+      seen.insert(name);
+      if (dir)
+        continue;
+      hasFiles = true;
+      remaining -= size;
+      const bool keep = writer && !written.contains(name) && !(original && name.contains("META-INF"));
+      if (keep) {
+        written.insert(name);
+        writeHeader(writer, name, size);
+      }
+      qint64 total = 0;
+      while (const auto n = archive_read_data(reader.get(), buffer.data(), buffer.size())) {
+        require(n > 0 && n <= size - total, error);
+        total += n;
+        if (keep)
+          append(writer, QByteArrayView(buffer.constData(), n));
+      }
+      require(total == size && (!keep || archive_write_finish_entry(writer) == ARCHIVE_OK), error);
+    }
+    require(hasFiles && code == ARCHIVE_EOF && archive_read_close(reader.get()) == ARCHIVE_OK, error);
+  }
+};
 } // namespace
+
+void validatePrismJar(const QString &path) {
+  JarReader reader;
+  reader.process(path);
+}
+
+// Prism 按组件逆序取首次出现的条目，最后补入原客户端并去掉其 META-INF。
+// 只向新归档写数据，不把内部路径解压到磁盘。被覆盖的条目同样读完并校验。
+void mergePrismJar(const QString &base, const QStringList &mods, const QString &output) {
+  QFile file(output);
+  Writer writer(archive_write_new(), archive_write_free);
+  JarReader reader;
+  const auto &error = reader.error;
+  require(file.open(QIODevice::NewOnly | QIODevice::WriteOnly) &&
+              archive_write_set_format_zip(writer.get()) == ARCHIVE_OK &&
+              archive_write_set_bytes_per_block(writer.get(), 0) == ARCHIVE_OK &&
+              archive_write_open(writer.get(), &file, nullptr, writeData, nullptr) == ARCHIVE_OK, error);
+  for (auto it = mods.crbegin(); it != mods.crend(); ++it)
+    reader.process(*it, writer.get());
+  reader.process(base, writer.get(), true);
+  require(!reader.written.isEmpty() && archive_write_close(writer.get()) == ARCHIVE_OK && file.flush(), error);
+}
 
 QJsonObject manifest(const Tree &tree) {
   QJsonArray files;
@@ -282,8 +354,9 @@ Tree readZip(const QString &path, const QDir &output, bool world) {
   const auto prefix = index.left(index.lastIndexOf('/') + 1);
   QString prismRoot;
   auto reader = openZip(path);
-  QByteArray document;
+  QByteArray document, settings;
   Tree raw;
+  raw.caseSensitiveConfig = !world && caseSensitiveDirectory(output);
   archive_entry *header = nullptr;
   QSet<QString> seen;
   int code = 0;
@@ -292,7 +365,9 @@ Tree readZip(const QString &path, const QDir &output, bool world) {
     const bool dir = archive_entry_filetype(header) == AE_IFDIR;
     if (dir && name.endsWith('/'))
       name.chop(1);
-    const auto key = name.normalized(QString::NormalizationForm_C).toCaseFolded();
+    const auto normalized = name.normalized(QString::NormalizationForm_C);
+    const auto key = raw.caseSensitiveConfig && (name.startsWith("game/config/") || name.startsWith(prefix + "minecraft/config/") ||
+        name.startsWith(prefix + ".minecraft/config/")) ? normalized : normalized.toCaseFolded();
     require(!archive_entry_symlink(header) && !archive_entry_hardlink(header) &&
                 archive_entry_is_encrypted(header) == 0 &&
                 (dir || archive_entry_filetype(header) == AE_IFREG) && safeRelative(name) &&
@@ -305,21 +380,26 @@ Tree readZip(const QString &path, const QDir &output, bool world) {
     // 不把会话文件或已知私密文件解压到本机，也不据此判断游戏是否在运行。
     if (world && !included(name, true))
       continue;
-    const bool metadata = !world && name == index;
+    const bool config = prism && name == prefix + "instance.cfg";
+    const bool metadata = config || (!world && name == index);
     if (prism && !metadata) {
       if (!name.startsWith(prefix))
         continue;
       name.remove(0, prefix.size());
       const auto top = name.section('/', 0, 0);
-      require(top != "patches" && top != "jarmods", QCoreApplication::translate("GameInstance", "不支持含自定义补丁的 Prism 实例。"));
-      if (top != "minecraft" && top != ".minecraft")
+      if (top == "minecraft" || top == ".minecraft") {
+        require(prismRoot.isEmpty() || prismRoot == top, QCoreApplication::translate("GameInstance", "Prism 游戏目录不唯一。"));
+        prismRoot = top;
+        name = name.section('/', 1);
+        if (name.startsWith("zml/") || !included(name, false))
+          continue;
+        name = prismPath(name);
+      } else if (prismComponentFile(name)) {
+        require(name.count('/') == 1 && included(name, true),
+                QCoreApplication::translate("GameInstance", "自定义组件目录仅支持非私密的直接子文件。"));
+      } else {
         continue;
-      require(prismRoot.isEmpty() || prismRoot == top, QCoreApplication::translate("GameInstance", "Prism 游戏目录不唯一。"));
-      prismRoot = top;
-      name = name.section('/', 1);
-      if (name.startsWith("zml/") || !included(name, false))
-        continue;
-      name = prismPath(name);
+      }
     } else if (!world && !metadata) {
       require(name.startsWith("game/"), QCoreApplication::translate("GameInstance", "ZIP 不符合 ZML 备份格式。"));
       name.remove(0, 5);
@@ -332,7 +412,7 @@ Tree readZip(const QString &path, const QDir &output, bool world) {
             QCoreApplication::translate("GameInstance", "ZIP 声明的文件大小超出限制。"));
     // 解压时始终使用内部编号，不把 ZIP 中的路径交给文件系统。
     const auto item = extract(reader.get(), remaining, output.filePath(QString::number(seen.size())),
-                              metadata ? &document : nullptr);
+                              config ? &settings : metadata ? &document : nullptr);
     require(!archive_entry_size_is_set(header) || declared == item.size,
             QCoreApplication::translate("GameInstance", "ZIP 文件长度不符。"));
     if (!metadata)
@@ -344,7 +424,8 @@ Tree readZip(const QString &path, const QDir &output, bool world) {
     return unpackWorld(raw);
   if (prism) {
     raw.kind = "prism";
-    raw.versions = prismVersions(parseObject(document));
+    parsePrism(raw, parseObject(document));
+    parsePrismSettings(raw, settings);
     return raw;
   }
   auto tree = parseManifest(document, false);
@@ -384,3 +465,17 @@ QList<Snapshot> readHistory(const Location &loc) {
   return result;
 }
 } // namespace zml::lifecycle::detail
+
+namespace zml::lifecycle {
+Result<bool> isInstanceImport(const QString &path) {
+  return detail::run([&] {
+    const QFileInfo file(path);
+    if (file.isDir() || file.fileName() == "mmc-pack.json")
+      return true;
+    if (file.suffix().compare("json", Qt::CaseInsensitive) == 0)
+      return false;
+    const auto manifest = detail::findManifest(path, true);
+    return manifest != "manifest.json" && manifest != "modrinth.index.json";
+  });
+}
+} // namespace zml::lifecycle

@@ -11,6 +11,7 @@
 #include <optional>
 #include <functional>
 
+class JvmArgumentsPage;
 class QCheckBox;
 class QComboBox;
 class QLabel;
@@ -39,8 +40,9 @@ class HomePage final : public QWidget {
     Q_OBJECT
 public:
     HomePage(AppContext &context, DownloadManager &downloads, QWidget *parent = nullptr,
-             GameInstaller *managementInstaller = nullptr);
+             GameInstaller *managementInstaller = nullptr, TabManager *navigation = nullptr);
     [[nodiscard]] InstanceManagementPage *instancePanel() const { return management; }
+    void setPlayerSkin(QUuid player, const QImage &skin);
     ~HomePage() override;
     [[nodiscard]] RunSessionManager &runSessions() const { return *sessions; }
     [[nodiscard]] LauncherUpdater *launcherUpdater() const { return updater; }
@@ -128,6 +130,14 @@ private:
     AppContext &context;
     DownloadManager &downloads;
     InstanceManagementPage *management;
+    TabManager *workspace = nullptr;
+    void registerWorkspace(TabManager &tabs, QWidget *panel);
+    QHash<QUuid, QIcon> avatars;
+    QHash<QUuid, SkinService *> avatarRequests;
+    void fetchAvatar(QUuid player, const QJsonValue &skins);
+    void updateAvatar();
+    QLabel *heroTitle = nullptr;
+    QLabel *heroDetails = nullptr;
     // 实例树和启动设置始终使用同一个目录，切换目录由实例面板负责。
     std::optional<DotMinecraft> &minecraft;
     RunSessionManager *sessions;
@@ -174,6 +184,7 @@ private:
     QString serverTargetPath;
     QString serverAccountId;
     LaunchDiagnosticsDialog *diagnosticsPage = nullptr;
+    JvmArgumentsPage *jvmPage = nullptr;
     QPushButton *editArguments;
     QPushButton *exportCommand;
     QPushButton *saveSettings;
@@ -186,6 +197,7 @@ private:
     QComboBox *java;
     QLabel *javaAutoHint;
     QCheckBox *graalVM;
+    QCheckBox *sandboxMode;
 #ifdef Q_OS_LINUX
     QCheckBox *primeRun;
 #endif

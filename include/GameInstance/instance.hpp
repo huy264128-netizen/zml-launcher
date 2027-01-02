@@ -18,8 +18,11 @@ class Instance{
     std::reference_wrapper<AppContext> appContext;
     QString selectedJvm; // 手动指定的 Java 路径，空字符串表示自动匹配。
     bool useGraalVM = false; // 为当前实例启用 Native Image。
+    bool useSandbox = false;
     bool usePrimeRun = false; // 仅 Linux 游戏宿主使用。
     QString quickPlayMultiplayer; // 仅本次启动快照使用，不写入实例配置。
+    qint64 lastOpenedMs = 0; // 游戏进程启动的 Unix 毫秒时间，0 表示没有记录。
+    void recordOpened(qint64 timestampMs);
     void readConfig();
     void writeConfig();
     [[nodiscard]] std::expected<void, QString> saveConfig(ConfigWriteBatch *batch = nullptr);

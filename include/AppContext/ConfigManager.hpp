@@ -116,6 +116,7 @@ private:
 
   std::map<QString, int T::*> intConfigs;
   std::map<QString, QString T::*> stringConfigs;
+  QSet<QString> omitEmptyStrings;
   std::map<QString, bool T::*> boolConfigs;
   std::map<QString, QUuid T::*> uuidConfigs;
   std::map<QString, QDir T::*> dirConfigs;
@@ -269,7 +270,8 @@ private:
       for (const auto &[key, member] : intConfigs)
         object.insert(key, item.*member);
       for (const auto &[key, member] : stringConfigs)
-        object.insert(key, item.*member);
+        if (!(item.*member).isEmpty() || !omitEmptyStrings.contains(key))
+          object.insert(key, item.*member);
       for (const auto &[key, member] : boolConfigs)
         object.insert(key, item.*member);
       for (const auto &[key, member] : dirConfigs)
@@ -449,6 +451,10 @@ public:
   void bind(QString key, int T::*pointer) { intConfigs.emplace(key, pointer); }
   void bind(QString key, QString T::*pointer) {
     stringConfigs.emplace(key, pointer);
+  }
+  void bindOptionalString(QString key, QString T::*pointer) {
+    bind(key, pointer);
+    omitEmptyStrings.insert(key);
   }
   void bind(QString key, bool T::*pointer) {
     boolConfigs.emplace(key, pointer);

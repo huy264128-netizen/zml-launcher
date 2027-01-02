@@ -8,20 +8,20 @@
 
 ## 安装
 
-以下文件名用 `0.3.1` 举例。以实际下载的版本为准。Linux 发行包使用各自发行版的系统库。请按系统与版本选择 x86_64 包，Linux ZIP 仅面向 Ubuntu 26.04 LTS。
+以下文件名用 `1.0.0` 举例。以实际下载的版本为准。Linux 发行包使用各自发行版的系统库。请按系统与版本选择 x86_64 包，Linux ZIP 仅面向 Ubuntu 26.04 LTS。
 
 | 文件 | 用途 |
 | --- | --- |
-| `zml_0.3.1_amd64.deb` | 在下载目录执行 `sudo apt install ./zml_0.3.1_amd64.deb`，通过桌面菜单或 `zml` 启动。升级时用 apt 安装新版 deb。 |
-| `zml-0.3.1-1-x86_64.pkg.tar.zst` | Arch Linux 更新系统后执行 `sudo pacman -U ./zml-0.3.1-1-x86_64.pkg.tar.zst`。 |
-| `zml-0.3.1-1.fc44.x86_64.rpm` | Fedora 44 执行 `sudo dnf install ./zml-0.3.1-1.fc44.x86_64.rpm`。 |
-| `zml-0.3.1-1.el10.x86_64.rpm` | Rocky Linux 10 启用 CRB 和 EPEL 10 后执行 `sudo dnf install ./zml-0.3.1-1.el10.x86_64.rpm`。 |
+| `zml_1.0.0_amd64.deb` | 在下载目录执行 `sudo apt install ./zml_1.0.0_amd64.deb`，通过桌面菜单或 `zml` 启动。升级时用 apt 安装新版 deb。 |
+| `zml-1.0.0-1-x86_64.pkg.tar.zst` | Arch Linux 更新系统后执行 `sudo pacman -U ./zml-1.0.0-1-x86_64.pkg.tar.zst`。 |
+| `zml-1.0.0-1.fc44.x86_64.rpm` | Fedora 44 执行 `sudo dnf install ./zml-1.0.0-1.fc44.x86_64.rpm`。 |
+| `zml-1.0.0-1.el10.x86_64.rpm` | Rocky Linux 10 启用 CRB 和 EPEL 10 后执行 `sudo dnf install ./zml-1.0.0-1.el10.x86_64.rpm`。 |
 | `zml-linux-x64.zip` | 解压到自己拥有且其他用户不可写的目录，按 `INSTALL.txt` 安装动态库，执行 `./zml-linux-x64/zml`。 |
 | `zml-windows-x64.zip` | 解压整个目录后运行 `zml-windows-x64\zml.exe`。Qt、QtKeychain、LibArchive 和 MinGW 运行库静态链接。 |
 | `LICENSE` | GPLv3 文本。两个二进制 ZIP 包含第三方许可及 `SOURCE.txt`，不内嵌源码、静态依赖源码包或 JNI 头。 |
 | `manifest.json`、`SHA256SUMS` | 版本、提交 SHA、平台及各载荷的大小和 SHA-256。校验清单还覆盖 manifest 本身。 |
 
-Linux 单文件版启动图形界面时，若找不到已有的 `zml.desktop`，会在 `$XDG_DATA_HOME/applications`（默认 `~/.local/share/applications`）自动创建同名桌面入口，供桌面 Portal 注册。入口不显示在应用菜单中，`Exec` 记录当前程序的绝对路径。移动程序后再次运行即可更新路径。卸载单文件版时可删除带有 `X-ZML-Portable=true` 标记的入口。
+Linux 便携版启动图形界面时，若找不到已有的 `zml.desktop`，会在 `$XDG_DATA_HOME/applications`（默认 `~/.local/share/applications`）自动创建同名桌面入口，供桌面 Portal 注册。入口不显示在应用菜单中，`Exec` 记录当前程序的绝对路径。移动程序后再次运行即可更新路径。卸载单文件版时可删除带有 `X-ZML-Portable=true` 标记的入口。
 
 Rocky Linux 10 上可先执行 `sudo dnf install dnf-plugins-core epel-release` 和 `sudo dnf config-manager --set-enabled crb`。[QtKeychain 开发包](https://packages.fedoraproject.org/pkgs/qtkeychain/qtkeychain-qt6-devel/)来自 EPEL。EL10 包的 CI 目标为 Rocky Linux 10，RHEL、AlmaLinux 和 CentOS Stream 尚未单独验证。Fedora 和 EL 的 RPM 分开构建，不能混用。
 
@@ -31,7 +31,9 @@ Ubuntu 需要启用 Universe。安装包声明了 Qt 图形插件、OpenSSL、CA
 
 下载全部附件到同一目录后，Linux 可执行 `sha256sum --check SHA256SUMS`。Windows 可用 `Get-FileHash .\zml-windows-x64.zip -Algorithm SHA256` 对照清单。摘要用于核对字节，发布者身份仍依赖 GitHub 和仓库权限。
 
-[自更新器](PlayerServices.md#发行包约定)按固定 ZIP 名称、标签下载地址和 GitHub 的 `digest` 查找更新。ZIP 版本保存在标签、程序和包内的 `zml-version.txt` 中，不能给 ZIP 文件名追加版本。自更新只替换当前可执行文件。依赖变化时请重新安装完整包。
+[自更新器](PlayerServices.md#发行包约定)按固定 ZIP 名称、标签下载地址和 GitHub 的 `digest` 查找更新。ZIP 版本保存在标签、程序和包内的 `zml-version.txt` 中，不能给 ZIP 文件名追加版本。自更新只替换当前可执行文件。Linux 从 0.3.1 升级到 1.0.0 时请安装完整包。实验性沙盒需要与启动器匹配的 `SandboxAgent.jar`，单独替换程序无法补齐或更新它。
+
+Linux 构建会校验 Maven 下载、按 Cargo.lock 编译沙盒并在 Ubuntu 运行 Rust 单元测试。Linux 安装包与 ZIP 均保留程序旁的 `SandboxAgent.jar` 和第三方许可证。沙盒运行需 Bubblewrap 和 xdg-dbus-proxy。真实桌面上的隔离检查见[沙盒测试](Sandbox.md#构建和核对)。Windows 构建不启用沙盒。
 
 ## 如何允许正式发行
 
@@ -40,9 +42,9 @@ Ubuntu 需要启用 Universe。安装包声明了 Qt 图形插件、OpenSSL、CA
 1. 先在默认分支完成一次 ZML CI，检查各目标的运行日志、源码和许可文件。确认应用注册、AppID、登录行为与发行内容均符合预期。AppID 的人工确认由维护者负责，CI 不使用真实账号。
 2. 在原仓库为 `v*` 标签设置[生效的规则集](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-rulesets/available-rules-for-rulesets)，限制创建、更新和删除。仅允许仓库所有者创建发行标签。保护默认分支及工作流文件，并在 [release 环境](https://docs.github.com/en/actions/how-tos/deploy/configure-and-manage-deployments/manage-environments)中限制可用标签，条件允许时启用人工审批。
 3. 确认后再设置仓库级 Actions 变量 `ZML_RELEASE_ENABLED=true`。不要在普通 CI 中配置发布令牌。若要暂停后续发行，删除此变量或改为 `false`。
-4. 由 `huy264128-netizen` 在原仓库创建并推送一个新的受保护标签。例如，从 `v0.3.0` 升级到 `v0.3.1`，后续修订可以使用 `v0.3.2`。三段十进制数各最多 9 位，无多余前导零。`v0.0.0` 保留给开发构建。版本按数字比较，必须高于已公开的所有正式数字版本。
+4. 由 `huy264128-netizen` 在原仓库创建并推送一个新的受保护标签。例如，从 `v0.3.1` 升级到 `v1.0.0`，后续修订可以使用 `v1.0.1`。三段十进制数各最多 9 位，无多余前导零。`v0.0.0` 保留给开发构建。版本按数字比较，必须高于已公开的所有正式数字版本。
 
-标签可直接指向提交，也可使用一层附注标签。提交必须已在默认分支历史中。工作流同时检查触发人和重跑人。移动、删除标签、普通提交、手动运行 CI、未受保护标签和 fork 都没有正式发布入口。GitHub 的非预发布通道用于兼容现有更新器，`0.x` 仍可快速迭代。
+标签可直接指向提交，也可使用一层附注标签。提交必须已在默认分支历史中。工作流同时检查触发人和重跑人。移动、删除标签、普通提交、手动运行 CI、未受保护标签和 fork 都没有正式发布入口。GitHub 的非预发布通道用于兼容现有更新器。
 
 只读任务先检查标签和版本，再对该提交重新运行完整 CI。所有目标的构建和运行检查都成功后，只有通过门禁的 `publish` 任务获得 `contents: write`。它按本次运行返回的制品 ID 下载汇总包，重新核对提交、版本、文件集合及摘要，调用 [gh release create](https://cli.github.com/manual/gh_release_create) 的 `--verify-tag --draft`，再核对标签和 [GitHub 返回的附件状态、大小及摘要](https://docs.github.com/en/rest/releases/assets)。核对通过才公开并设为 latest。草稿上传或校验失败时请检查已有草稿，流程不会覆盖或删除同名发行。若公开后的 URL 核对失败，需维护者检查已公开的 Release。
 

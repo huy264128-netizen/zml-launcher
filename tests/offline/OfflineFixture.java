@@ -46,6 +46,7 @@ public final class OfflineFixture {
         System.out.println("cwd=" + System.getProperty("user.dir"));
         System.out.println("image=" + System.getProperty("org.graalvm.nativeimage.imagecode", "jvm"));
         System.out.println("probe=" + System.getProperty("zml.probe", ""));
+        System.out.println("forceEgl=" + System.getenv("SDL_VIDEO_FORCE_EGL"));
         System.out.println("prime=" + System.getenv("__NV_PRIME_RENDER_OFFLOAD") + ","
             + System.getenv("__VK_LAYER_NV_optimus") + "," + System.getenv("__GLX_VENDOR_LIBRARY_NAME"));
         System.out.println("natives=" + System.getProperty("java.library.path"));

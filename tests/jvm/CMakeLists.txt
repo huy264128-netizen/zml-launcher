@@ -9,6 +9,7 @@ find_package(LibArchive REQUIRED)
 enable_testing()
 add_executable(jvm_args_test JvmArgsTest.cpp
     ../../src/JvmArgManager/JvmArgs.cpp
+    ../../src/JvmArgManager/JvmProbe.cpp
     ../../src/JvmArgManager/JvmArgParser.cpp
     ../../src/JvmArgManager/JvmArgConfig.cpp
     ../../src/AppContext/ConfigManager.cpp

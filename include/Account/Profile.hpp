@@ -6,6 +6,7 @@
 #include "qdatetime.h"
 #include "qhashfunctions.h"
 #include <QStringList>
+#include <QJsonValue>
 #include <qkeysequence.h>
 #include <quuid.h>
 template <typename T> class ArrayConfigManager;
@@ -45,6 +46,7 @@ class MicrosoftOnlineProfile : public Profile {
     QString username;
     QUuid uuid;
     QString xuid;
+    QJsonValue skins; // 登录返回的皮肤列表，仅驻留内存。
     QString refreshToken;
     AccessToken xboxLiveToken;
     AccessToken xstsToken;

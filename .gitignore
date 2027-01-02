@@ -1,11 +1,43 @@
 # CMake build output
 /build/
 /build-*/
+/cmake-build-*/
+/zml
+/zml.exe
+/zml_autogen/
+/Testing/
 CMakeFiles/
 CMakeCache.txt
 cmake_install.cmake
 Makefile
 compile_commands.json
+
+# Local release packages (keep the theme ZIPs under docs/)
+/dist/
+zml-linux-*.zip
+zml-windows-*.zip
+zml_*.deb
+zml-*.rpm
+zml-*.pkg.tar.zst
+zml-source.tar.gz
+
+# Local credentials and generated Google desktop OAuth resources
+/.aws/
+google-client.json
+google-desktop.json
+client_secret_*.json
+qrc_google_oauth.cpp
+
+# Local game data, account metadata and diagnostic logs
+.minecraft/
+onlineProfiles.json
+offlineProfiles.json
+assistant-sessions.json
+*.log
+*.log.gz
+
+# Python build tools
+__pycache__/
 
 # Qt and Qt Creator generated/user files
 .qt/

@@ -16,6 +16,7 @@ from source import verify_source
 ROOT = Path(__file__).resolve().parents[2]
 VERSION = r"(?:0|[1-9][0-9]{0,8})(?:\.(?:0|[1-9][0-9]{0,8})){2}"
 PLATFORMS = {"zml-linux-x64": "zml", "zml-windows-x64": "zml.exe"}
+SANDBOX_NOTICES = ("LICENSE-MIT", "LICENSE-APACHE", "ASM-LICENSE", "Gson-LICENSE")
 LINUX_LIBRARIES = ("libqt6core6t64", "libqt6networkauth6", "libqt6keychain1", "libarchive13t64")
 
 
@@ -59,7 +60,13 @@ def ubuntu_package(version, workspace):
     deb = workspace / "debian/zml"
     (deb / "usr/bin").mkdir(parents=True)
     (deb / "DEBIAN").mkdir()
-    shutil.copyfile(binary, deb / "usr/bin/zml")
+    # Stage the same agent and license files as the native CMake packages.
+    subprocess.run(["cmake", "--install", build, "--prefix", "/usr"],
+                   env={**os.environ, "DESTDIR": str(deb.resolve())}, check=True)
+    notices = deb / "usr/share/zml/modrinth-sandbox"
+    agent = deb / "usr/bin/SandboxAgent.jar"
+    check(agent.read_bytes() == (build / "SandboxAgent.jar").read_bytes() and agent.stat().st_size,
+          "Missing or mismatched sandbox agent")
     (deb / "usr/bin/zml").chmod(0o755)
     control = f"""Package: zml
 Version: {version}
@@ -76,7 +83,7 @@ Description: Unofficial launcher for Minecraft Java Edition
     check(shlibs.startswith("shlibs:Depends=") and "libqt6keychain" in shlibs, "Missing runtime dependencies")
     # Qt loads the platform/TLS plugins and QtKeychain can load libsecret at runtime.
     depends = (shlibs.split("=", 1)[1]
-               + ", qt6-qpa-plugins, libssl3t64, libsecret-1-0, ca-certificates, fonts-dejavu-core")
+               + ", qt6-qpa-plugins, libssl3t64, libsecret-1-0, ca-certificates, fonts-dejavu-core, bubblewrap, xdg-dbus-proxy")
     (deb / "DEBIAN/control").write_text(control + f"Depends: {depends}\nRecommends: aria2, qt6-wayland\n")
     docs = deb / "usr/share/doc/zml"
     docs.mkdir(parents=True)
@@ -86,9 +93,6 @@ Description: Unofficial launcher for Minecraft Java Edition
     desktop = deb / "usr/share/applications/zml.desktop"
     desktop.parent.mkdir(parents=True)
     shutil.copyfile(ROOT / "packaging/zml.desktop", desktop)
-    icon = deb / "usr/share/icons/hicolor/256x256/apps/zml.png"
-    icon.parent.mkdir(parents=True)
-    shutil.copyfile(ROOT / "assets/zml.png", icon)
 
     subprocess.run(["dpkg-deb", "--build", "--root-owner-group", deb,
                     out / f"zml_{version}_amd64.deb"], check=True)
@@ -97,6 +101,9 @@ Description: Unofficial launcher for Minecraft Java Edition
     with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED, strict_timestamps=False) as package:
         prefix = "zml-linux-x64/"
         package.write(binary, prefix + "zml")
+        package.write(agent, prefix + "SandboxAgent.jar")
+        for name in SANDBOX_NOTICES:
+            package.write(notices / name, prefix + "licenses/modrinth-sandbox/" + name)
         package.write(build / "zml-version.txt", prefix + "zml-version.txt")
         package.write(ROOT / "LICENSE", prefix + "LICENSE")
         package.write(docs / "MaoTL-LICENSE", prefix + "licenses/MaoTL-LICENSE")
@@ -125,7 +132,8 @@ def check_inventory(archive, platform):
     files = {name.removeprefix(prefix) for name in archive.namelist()}
     expected = {PLATFORMS[platform], "zml-version.txt", "LICENSE", "Privacy.md", "SOURCE.txt"}
     if platform == "zml-linux-x64":
-        expected.update({"INSTALL.txt", "licenses/MaoTL-LICENSE"})
+        expected.update({"INSTALL.txt", "licenses/MaoTL-LICENSE", "SandboxAgent.jar"})
+        expected.update("licenses/modrinth-sandbox/" + name for name in SANDBOX_NOTICES)
         expected.update(f"licenses/{name}.txt" for name in LINUX_LIBRARIES)
     else:
         expected.update({"build-info.json", "windows-dependencies.json", "THIRD-PARTY-NOTICES.txt",
