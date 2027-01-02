@@ -73,11 +73,11 @@ def verify_assets(directory, assets):
               and asset.get("digest") == "sha256:" + sha256(path), f"Invalid GitHub asset: {path.name}")
 
 
-def publish(tag, commit, directory, *, source_archive):
-    version = tag[1:]
-    seal(directory, version, commit, verify=True, source_archive=source_archive)
-    preflight(tag, commit)
-    notes = ("Ubuntu 26.04 LTS x64 可安装 .deb，或按 ZIP 内的 INSTALL.txt 安装依赖。"
+def release_notes(tag, commit):
+    path = Path(__file__).resolve().parents[2] / "docs" / "releases" / f"{tag}.md"
+    changes = path.read_text(encoding="utf-8").strip() if path.is_file() else ""
+    heading = f"{changes}\n\n## 安装与校验\n\n" if changes else ""
+    return heading + ("Ubuntu 26.04 LTS x64 可安装 .deb，或按 ZIP 内的 INSTALL.txt 安装依赖。"
              "Arch Linux x86_64 使用 pacman -U 安装 .pkg.tar.zst。"
              "Fedora 44 选 fc44 RPM，Rocky Linux 10 启用 CRB 和 EPEL 后选 el10 RPM，用 dnf 安装。"
              "Windows x64 请解压 ZIP 后运行 zml.exe。系统安装请使用包管理器更新。"
@@ -85,6 +85,13 @@ def publish(tag, commit, directory, *, source_archive):
              f"对应源码及构建脚本（GPLv3）：https://github.com/{REPOSITORY}/tree/{commit}\n"
              f"Windows 静态依赖的准确源码 URL 和 SHA-256："
              f"https://github.com/{REPOSITORY}/blob/{commit}/cmake/windows-dependencies.json")
+
+
+def publish(tag, commit, directory, *, source_archive):
+    version = tag[1:]
+    seal(directory, version, commit, verify=True, source_archive=source_archive)
+    preflight(tag, commit)
+    notes = release_notes(tag, commit)
     subprocess.run(["gh", "release", "create", tag, "--repo", REPOSITORY, "--verify-tag", "--draft",
                     "--title", f"ZML {tag}", "--notes", notes, *sorted(directory.iterdir())], check=True)
     draft = preflight(tag, commit, expect_draft=True)

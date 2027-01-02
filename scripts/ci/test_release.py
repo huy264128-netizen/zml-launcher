@@ -25,6 +25,19 @@ EVENT = dict(created=True, deleted=False, forced=False)
 
 
 class Rules(unittest.TestCase):
+    def test_release_notes_match_the_tag_and_keep_installation_details(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            notes = root / "docs/releases/v1.0.1.md"
+            notes.parent.mkdir(parents=True)
+            notes.write_text("## 本次修复\n\n保留对话。\n", encoding="utf-8")
+            with patch.object(release, "__file__", str(root / "scripts/ci/release.py")):
+                body = release.release_notes("v1.0.1", COMMIT)
+                self.assertTrue(body.startswith("## 本次修复\n\n保留对话。\n\n## 安装与校验"))
+                self.assertIn("SHA256SUMS", body)
+                self.assertIn(COMMIT, body)
+                self.assertNotIn("本次修复", release.release_notes("v1.0.2", COMMIT))
+
     def test_only_owner_new_protected_tag(self):
         self.assertEqual(release.release_identity(ENV, EVENT), (TAG, COMMIT))
         for key, value in dict(GITHUB_ACTOR="other", GITHUB_TRIGGERING_ACTOR="other",
