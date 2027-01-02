@@ -53,7 +53,6 @@ static void assistantWorkflow(Scenario &app, bool english) {
   models->setCurrentIndex(models->findText("jade"));
   QVERIFY(save->isEnabled());
   save->click();
-  QVERIFY(confirmProfile(settings, true));
   QTRY_VERIFY(!service.busy() && service.configured());
   const auto first = service.activeProfileId();
   QVERIFY(!first.isNull());

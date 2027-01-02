@@ -98,7 +98,6 @@ private slots:
     models->setCurrentIndex(models->findText("transfer-fixture"));
     QVERIFY(save->isEnabled());
     save->click();
-    QVERIFY(confirmProfile(settings, true));
     QTRY_COMPARE(ui.choose->text(), "transfer-fixture  ▾");
     open();
     QTRY_VERIFY(page->isVisible());

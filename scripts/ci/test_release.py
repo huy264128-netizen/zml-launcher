@@ -283,7 +283,10 @@ class Bundle(unittest.TestCase):
             current = json.loads(json.dumps(draft))
             if tamper:
                 current["assets"][0]["digest"] = None
-            with patch("builtins.print"), patch.object(release, "preflight", side_effect=[None, current]), \
+            title = f"ZML {TAG} · Bug Fix"
+            body = f"# {title}\n\n{TAG}" if not tamper else TAG
+            with patch.object(release, "release_notes", return_value=body), \
+                 patch("builtins.print"), patch.object(release, "preflight", side_effect=[None, current]), \
                  patch.object(release.subprocess, "run") as create, \
                  patch.object(release, "api", return_value=dict(draft, draft=False)) as publish:
                 if tamper:
@@ -294,5 +297,8 @@ class Bundle(unittest.TestCase):
                     release.publish(TAG, COMMIT, self.directory, source_archive=self.snapshot)
                     publish.assert_called_once()
                     self.assertIn("draft=false", publish.call_args.args)
+                args = create.call_args.args[0]
+                self.assertEqual(args[args.index("--title") + 1], f"ZML {TAG}" if tamper else title)
+                self.assertEqual(args[args.index("--notes") + 1], TAG)
                 self.assertIn("--verify-tag", create.call_args.args[0])
                 self.assertIn("--draft", create.call_args.args[0])

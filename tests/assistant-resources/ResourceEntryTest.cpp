@@ -78,7 +78,6 @@ private slots:
     models->setCurrentIndex(models->findText("palette-model"));
     QVERIFY(save->isEnabled());
     save->click();
-    QVERIFY(confirmProfile(settings, true));
     QTRY_COMPARE(ui.choose->text(), "palette-model  ▾");
     openChat();
     QTRY_VERIFY(page->isVisible());

@@ -208,8 +208,8 @@ void ChatGptAuth::handleConnection() {
                 return;
               }
               writeHttpResponse(socket, "200 OK",
-                                page(tr("登录已完成"),
-                                     tr("可以关闭此标签页，返回 ZML 启动器。")));
+                                page(tr("已收到授权码"),
+                                     tr("请返回 ZML 查看登录结果。登录成功后会自动保存凭据。")));
               if (server) {
                 server->close();
                 server->deleteLater();
@@ -240,6 +240,12 @@ void ChatGptAuth::exchangeCode(const QString &code,
   });
 }
 
+QString ChatGptRefreshPool::rejection(const QByteArray &refreshToken) const {
+  if (refreshToken.isEmpty())
+    return {};
+  return rejected.value(QCryptographicHash::hash(refreshToken, QCryptographicHash::Sha256));
+}
+
 void ChatGptRefreshPool::subscribe(ChatGptAuth *client,
                                    const QByteArray &refreshToken) {
   auto &waiting = pending[refreshToken];
@@ -247,12 +253,24 @@ void ChatGptRefreshPool::subscribe(ChatGptAuth *client,
   if (waiting.size() > 1)
     return;
 
+  // 只记住服务端明确判定失效的令牌指纹，不缓存通用 401 或网络错误。
+  if (const auto error = rejection(refreshToken); !error.isEmpty()) {
+    QTimer::singleShot(0, this, [this, refreshToken, error] {
+      finish(refreshToken, {}, error);
+    });
+    return;
+  }
+
   // 即使全部订阅者取消，服务器也可能已使旧令牌失效，仍须完成保存。
   auto *job = new ChatGptAuth(this);
   job->setEndpoints(endpoints);
   connect(job, &ChatGptAuth::failed, this,
           [this, job, refreshToken](const QString &err) {
             job->deleteLater();
+            if (job->terminalRejection) {
+              rejected.insert(QCryptographicHash::hash(refreshToken, QCryptographicHash::Sha256), err);
+              emit signInRequired();
+            }
             finish(refreshToken, {}, err);
           });
   connect(job, &ChatGptAuth::authenticated, this,
@@ -330,6 +348,10 @@ void ChatGptAuth::handleTokenReply(QNetworkReply *tokenReply,
     const auto error = doc.object().value("error");
     const auto err = error.isObject() ? error.toObject().value("code").toString()
                                       : error.toString(doc.object().value("code").toString());
+    terminalRejection = !fallbackRefresh.isEmpty() &&
+                        (status == 400 || status == 401) &&
+                        (err == "refresh_token_reused" || err == "refresh_token_expired" ||
+                         err == "refresh_token_revoked" || err == "invalid_grant");
     if (err == "refresh_token_reused")
       fail(tr("ChatGPT 刷新令牌已被使用，请重新登录。"));
     else if (err == "refresh_token_expired")

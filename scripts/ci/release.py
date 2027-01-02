@@ -92,8 +92,13 @@ def publish(tag, commit, directory, *, source_archive):
     seal(directory, version, commit, verify=True, source_archive=source_archive)
     preflight(tag, commit)
     notes = release_notes(tag, commit)
+    title = f"ZML {tag}"
+    heading, _, rest = notes.partition("\n")
+    if heading.startswith(f"# {title} "):
+        title = heading.removeprefix("# ").strip()
+        notes = rest.lstrip()
     subprocess.run(["gh", "release", "create", tag, "--repo", REPOSITORY, "--verify-tag", "--draft",
-                    "--title", f"ZML {tag}", "--notes", notes, *sorted(directory.iterdir())], check=True)
+                    "--title", title, "--notes", notes, *sorted(directory.iterdir())], check=True)
     draft = preflight(tag, commit, expect_draft=True)
     verify_assets(directory, draft["assets"])
     result = api(f"releases/{draft['id']}", "--method", "PATCH", "-F", "draft=false", "-f", "make_latest=true")

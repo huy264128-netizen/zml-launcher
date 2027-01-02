@@ -208,7 +208,6 @@ private slots:
     QCOMPARE(f.page.currentPageKey(), "assistant");
     QVERIFY(ui.key->text() == "secret-in-draft");
     QCOMPARE(ui.name->text(), "draft");
-    QVERIFY(decide(ui.save, false));
     QVERIFY(decide(ui.once, false));
     QCOMPARE(writes.count(), 0);
     ui.protocol->setCurrentIndex(1);
@@ -252,7 +251,9 @@ private slots:
     ui.timeout->setValue(23);
     QSignalSpy changes(&f.service, &AssistantSettings::modelChanged);
     QSignalSpy commits(&f.service, &AssistantSettings::saveFinished);
-    QVERIFY(decide(ui.save));
+    QVERIFY(ui.save->isEnabled());
+    ui.save->click();
+    QVERIFY(!ui.section->findChild<QMessageBox *>());
     QVERIFY(ui.section->state().busy && ui.section->state().dirty);
     QVERIFY(!ui.key->isEnabled() && !ui.discard->isEnabled());
     QVERIFY(!f.page.close());
@@ -286,7 +287,8 @@ private slots:
     ui.timeout->setValue(48);
     ui.url->setText(ui.url->text() + "/");
     QVERIFY(ui.key->placeholderText().contains("沿用"));
-    QVERIFY(decide(ui.save));
+    QVERIFY(ui.save->isEnabled());
+    ui.save->click();
     QCOMPARE(commits.count(), 2); // 同步保存，未触碰钥匙串。
     QCOMPARE(fixture.writes, 1);
     QCOMPARE(changes.count(), 1);
@@ -376,14 +378,16 @@ private slots:
     auto ui = f.open();
     ui.fill(
         {Protocol::Responses, QUrl("http://127.0.0.1:8501/v1"), "local", {}});
-    QVERIFY(decide(ui.save));
+    QVERIFY(ui.save->isEnabled());
+    ui.save->click();
     QVERIFY(!ui.section->state().busy && !ui.section->state().dirty);
     const auto initial = readFile(f.path);
     QVERIFY(!initial.isEmpty());
 
     fixture.failWrite = true;
     ui.key->setText("replacement-private");
-    QVERIFY(decide(ui.save));
+    QVERIFY(ui.save->isEnabled());
+    ui.save->click();
     QTRY_COMPARE(ui.section->state().error, Error::Save);
     QVERIFY(ui.section->state().dirty && ui.section->canWrite());
     QVERIFY(ui.key->text() == "replacement-private");
@@ -392,7 +396,8 @@ private slots:
     verifyPrivate(f.page, "replacement-private");
     verifyPrivate(f.page, "fixture-denied-sensitive");
     fixture.failWrite = false;
-    QVERIFY(decide(ui.save));
+    QVERIFY(ui.save->isEnabled());
+    ui.save->click();
     QTRY_VERIFY(!ui.section->state().busy);
     QVERIFY(f.service.current().model.apiKey == "replacement-private");
     QVERIFY(fixture.entries.size() == 1 && ui.key->text().isEmpty());
@@ -400,7 +405,8 @@ private slots:
     // 旧凭据清理出错时，新的配置已发布，不应提示重复提交。
     fixture.failDelete = true;
     ui.key->setText("another-private");
-    QVERIFY(decide(ui.save));
+    QVERIFY(ui.save->isEnabled());
+    ui.save->click();
     QTRY_COMPARE(ui.section->state().error, Error::Operation);
     QVERIFY(!ui.section->state().dirty && !ui.section->state().busy);
     QVERIFY(!ui.save->isEnabled() && !ui.discard->isEnabled());
@@ -441,7 +447,8 @@ private slots:
     QVERIFY(ui.section->canWrite());
     ui.fill({Protocol::Responses, QUrl("http://[::1]:8751/v1"), "private-model",
              "fixture-key"});
-    QVERIFY(decide(ui.save));
+    QVERIFY(ui.save->isEnabled());
+    ui.save->click();
     QTRY_VERIFY(!f.service.busy());
     const auto original = readFile(f.path);
     fixture.failRead = true;
@@ -460,7 +467,8 @@ private slots:
     QCOMPARE(readFile(f.path), original);
     ui.noKey->click();
     QVERIFY(!ui.key->isEnabled() && ui.save->isEnabled());
-    QVERIFY(decide(ui.save));
+    QVERIFY(ui.save->isEnabled());
+    ui.save->click();
     QTRY_VERIFY(!f.service.busy());
     QVERIFY(!f.service.missingKey() && f.service.configured());
     QVERIFY(ui.noKey->isHidden() && ui.key->isEnabled());
@@ -477,7 +485,8 @@ private slots:
     auto ui = f.open();
     ui.fill({Protocol::Responses, QUrl("http://127.0.0.1:8190/v1"), "first",
              "fixture-private"});
-    QVERIFY(decide(ui.save));
+    QVERIFY(ui.save->isEnabled());
+    ui.save->click();
     QTRY_VERIFY(!f.service.busy());
     auto metadata =
         QJsonDocument::fromJson(readFile(f.path)).array().first().toObject();
@@ -543,12 +552,9 @@ private slots:
     QCOMPARE(ui.name->text(), "original");
     QVERIFY(ui.key->text().isEmpty());
     ui.name->setText("draft");
-    auto *box = question(ui.save);
-    QVERIFY(box);
+    QVERIFY(ui.save->isEnabled());
     f.authorized = false;
-    for (auto *option : box->buttons())
-      if (box->buttonRole(option) == QMessageBox::AcceptRole)
-        option->click();
+    ui.save->click();
     QVERIFY(!QFile::exists(f.path));
     QVERIFY(!ui.section->canWrite() && ui.section->state().dirty);
     QVERIFY(ui.discard->isEnabled());
@@ -562,7 +568,7 @@ private slots:
 
     ui.name->setText("draft");
     ui.key->setText("draft-private");
-    box = question(ui.once);
+    auto *box = question(ui.once);
     QVERIFY(box);
     auto other = initial;
     other.timeoutSeconds = 31;
@@ -613,7 +619,8 @@ private slots:
                                 true));
       }
     });
-    QVERIFY(decide(ui.save));
+    QVERIFY(ui.save->isEnabled());
+    ui.save->click();
     QVERIFY(forwarded && ui.section->state().dirty);
     QCOMPARE(ui.name->text(), "draft");
     QCOMPARE(f.service.current().model.name, "external");
@@ -624,20 +631,23 @@ private slots:
 
     ui.name->setText("updated");
     QVERIFY(QDir().mkdir(f.path));
-    QVERIFY(decide(ui.save));
+    QVERIFY(ui.save->isEnabled());
+    ui.save->click();
     QCOMPARE(ui.section->state().error, Error::Save);
     QVERIFY(ui.section->state().dirty && ui.save->isEnabled());
     QCOMPARE(ui.name->text(), "updated");
     QCOMPARE(f.service.current().model.name, "external");
     QVERIFY(QDir().rmdir(f.path));
-    QVERIFY(decide(ui.save));
+    QVERIFY(ui.save->isEnabled());
+    ui.save->click();
     QVERIFY(!ui.section->state().dirty && !f.service.temporary());
     QCOMPARE(f.service.current().model.name, "updated");
     const auto original = readFile(f.path);
 
     // 钥匙串写入受理后阻止 JSON 发布，校验回滚及表单重试。
     ui.key->setText("rollback-private");
-    QVERIFY(decide(ui.save));
+    QVERIFY(ui.save->isEnabled());
+    ui.save->click();
     QVERIFY(ui.section->state().busy);
     QVERIFY(QFile::rename(f.path, f.path + ".before"));
     QVERIFY(QDir().mkdir(f.path));
@@ -648,7 +658,8 @@ private slots:
     QVERIFY(QDir().rmdir(f.path));
     QVERIFY(QFile::rename(f.path + ".before", f.path));
     QCOMPARE(readFile(f.path), original);
-    QVERIFY(decide(ui.save));
+    QVERIFY(ui.save->isEnabled());
+    ui.save->click();
     QTRY_VERIFY(!ui.section->state().busy);
     QVERIFY(!ui.section->state().dirty && ui.key->text().isEmpty());
     QCOMPARE(fixture.entries.size(), 1);
@@ -1082,7 +1093,7 @@ private slots:
     QCOMPARE(f.service.current().model.refreshToken, "new-refresh");
     QCOMPARE(ui.timeout->value(), original + 1);
     QVERIFY(ui.save->isEnabled());
-    QVERIFY(decide(ui.save));
+    ui.save->click();
     QTRY_VERIFY(!f.service.busy());
     QCOMPARE(f.service.current().timeoutSeconds, original + 1);
     QCOMPARE(f.service.current().model.refreshToken, "new-refresh");
@@ -1147,12 +1158,20 @@ private slots:
     fetcher.setRefreshPool(f.service.refreshPool());
     QSignalSpy failures(&fetcher, &ModelFetcher::failed);
     for (auto message : {"已被使用", "已过期", "撤销", "401"}) {
+      model.refreshToken = QByteArray("private-") + QByteArray::number(auth.headers.size());
       QVERIFY(fetcher.fetch(model));
       QTRY_COMPARE(failures.size(), 1);
       const auto error = failures.takeFirst().first().toString();
       QVERIFY(error.contains(message));
       QVERIFY(error.contains("重新登录"));
       QVERIFY(!error.contains("private"));
+      if (!error.contains("401")) {
+        QVERIFY(fetcher.fetch(model));
+        QTRY_COMPARE(failures.size(), 1);
+        QCOMPARE(failures.takeFirst().first().toString(), error);
+      } else {
+        QVERIFY(f.service.refreshPool().rejection(model.refreshToken).isEmpty());
+      }
     }
     QCOMPARE(auth.headers.size(), 4);
     QCOMPARE(fixture.writes, 0);
@@ -1212,6 +1231,41 @@ private slots:
              QStringList({"fallback"}));
   }
 
+  void independentChatGptLoginDoesNotReplaceApiProfile() {
+    Server server;
+    QVERIFY(server.listen(QHostAddress::LocalHost));
+    Fixture f;
+    f.service.ensureLoaded();
+    auto api = server.model();
+    api.apiKey = "original-api-key";
+    QVERIFY(f.service.apply({api}));
+    QTRY_VERIFY(!f.service.busy());
+    const auto profile = f.service.activeProfileId();
+    const auto address = server.model(Protocol::ChatGpt).baseUrl;
+    const ChatGptTokens login{"chat-access", "chat-refresh", "user", 4102444800LL, {}};
+    QSignalSpy writes(&f.service, &AssistantSettings::loginSaved);
+    QVERIFY(f.service.saveChatGptLogin(address, login));
+    QTRY_COMPARE(writes.size(), 1);
+    QVERIFY(writes.first().first().toBool());
+    QCOMPARE(f.service.current().model, api);
+    QCOMPARE(f.service.activeProfileId(), profile);
+    QCOMPARE(f.service.profiles().size(), 1);
+    QVERIFY(!f.service.removeCurrentProfile());
+    QCOMPARE(fixture.entries.size(), 2);
+    f.service.reload();
+    QTRY_COMPARE(f.service.state(), Phase::Ready);
+    QCOMPARE(f.service.current().model, api);
+    const auto pending = f.service.savedLogin(address);
+    QVERIFY(pending);
+    QCOMPARE(pending->refreshToken, login.refreshToken);
+    QVERIFY(!f.service.savedLogin(address.resolved(QUrl("/other"))));
+    QVERIFY(f.service.clear());
+    QTRY_COMPARE(f.service.state(), Phase::Ready);
+    QVERIFY(fixture.entries.isEmpty());
+    QVERIFY(!f.service.hasStoredData());
+    QVERIFY(!f.service.savedLogin(address));
+  }
+
   void chatGptOAuthLoginAndPersistence() {
     // 构造包含 https://api.openai.com/auth -> chatgpt_account_id 和 email 的测试 JWT
     const auto makeJwt = [](const QJsonObject &payload) {
@@ -1235,6 +1289,7 @@ private slots:
 
     // 本地模拟 OAuth token 服务 + ChatGPT Codex 后端
     QTcpServer backend;
+    int refreshAttempts = 0;
     QByteArray lastResponsesHeader;
     QJsonObject lastResponsesBody;
     QByteArray lastModelsHeader;
@@ -1260,6 +1315,14 @@ private slots:
                 const auto path =
                     parts.size() >= 2 ? QString::fromLatin1(parts[1]) : QString{};
                 if (path == "/oauth/token") {
+                  if (buf.mid(pos + 4).contains("grant_type=refresh_token")) {
+                    ++refreshAttempts;
+                    socket->write("HTTP/1.1 401 Unauthorized\r\nConnection: close\r\n"
+                                  "Content-Type: application/json\r\n\r\n"
+                                  R"({"error":{"code":"refresh_token_reused"}})");
+                    socket->disconnectFromHost();
+                    return;
+                  }
                   const QJsonObject tokenResp{
                       {"id_token", QString::fromLatin1(makeJwt({{"exp", 1}}))},
                       {"access_token", QString::fromLatin1(accessJwt)},
@@ -1363,13 +1426,29 @@ private slots:
     verifyPrivate(f.page, QString::fromLatin1(accessJwt));
     verifyPrivate(f.page, QString::fromLatin1(refreshTok));
 
+    // 尚未保存模型时，登录已入钥匙串，不应应用其他表单字段。
+    QCOMPARE(fixture.writes, 1);
+    QVERIFY(!f.service.configured());
+    QVERIFY(f.service.profiles().isEmpty());
+    AssistantSettings loginOnly(isolated(f.dir));
+    loginOnly.ensureLoaded();
+    QTRY_COMPARE(loginOnly.state(), Phase::Ready);
+    QVERIFY(!loginOnly.configured());
+    const auto storedLogin = loginOnly.savedLogin(QUrl(ui.url->text()));
+    QVERIFY(storedLogin);
+    QCOMPARE(storedLogin->refreshToken, refreshTok);
+    QVERIFY(!loginOnly.savedLogin(QUrl("https://other.example.com")));
+    QVERIFY(!readFile(f.path).contains(refreshTok));
+    QVERIFY(!readFile(f.path).contains(accessJwt));
     // 保存配置，验证 assistant.json 不含明文凭据
     QVERIFY(ui.save->isEnabled());
-    QVERIFY(decide(ui.save));
+    ui.save->click();
     QTRY_VERIFY(!ui.section->state().busy && !ui.section->state().dirty);
     const auto json = readFile(f.path);
     QVERIFY(!json.contains(accessJwt));
     QVERIFY(!json.contains(refreshTok));
+    QCOMPARE(fixture.writes, 1);
+    QCOMPARE(f.service.profiles().size(), 1);
     QVERIFY(json.contains("\"chatgpt\""));
 
     // 重新加载配置并测试连接（验证 SSE + instructions + ChatGPT-Account-ID）
@@ -1389,15 +1468,65 @@ private slots:
     QCOMPARE(lastResponsesBody["store"].toBool(), false);
     QVERIFY(!lastResponsesBody["instructions"].toString().isEmpty());
 
-    // 主动重新登录即使没有改动其他字段，也需要用户确认保存或放弃。
+    // 重新登录自动应用凭据，不能顺带保存超时或丢弃未保存输入。
+    const auto originalTimeout = f.service.current().timeoutSeconds;
+    ui.timeout->setValue(originalTimeout + 1);
+    QSignalSpy loginWrites(&f.service, &AssistantSettings::loginSaved);
+    QSignalSpy settingsWrites(&f.service, &AssistantSettings::saveFinished);
     loginBtn->click();
-    QTRY_VERIFY(!ui.section->state().busy && ui.section->state().dirty);
-    control<ModelFetcher>(ui.section)->tokenRefreshed(reloaded.current().model);
-    ui.stream->toggle();
-    ui.stream->toggle();
+    QTRY_COMPARE(loginWrites.size(), 1);
+    QVERIFY(loginWrites.first().first().toBool());
+    QCOMPARE(settingsWrites.size(), 0);
+    QCOMPARE(f.service.current().timeoutSeconds, originalTimeout);
+    QCOMPARE(ui.timeout->value(), originalTimeout + 1);
     QVERIFY(ui.save->isEnabled() && ui.discard->isEnabled());
     ui.discard->click();
     QVERIFY(f.page.pendingPageKeys().isEmpty());
+
+    // 已保存的旧登录被拒绝。重新授权后无需点击保存，立即发消息并从钥匙串读回。
+    auto expired = f.service.current();
+    expired.model.apiKey = "expired-access";
+    expired.model.refreshToken = "spent-refresh";
+    expired.model.tokenExpiresAt = 1;
+    QVERIFY(f.service.apply(expired));
+    QTRY_VERIFY(!f.service.busy());
+    const auto beforeRecovery = readFile(f.path);
+    ChatPage chat(f.service);
+    chat.show();
+    auto *input = control<QPlainTextEdit>(&chat);
+    auto *output = control<AssistantTranscript>(&chat);
+    auto *send = control<QPushButton>(&chat, "send");
+    input->setPlainText("retry-me");
+    send->click();
+    QTRY_VERIFY(output->toPlainText().contains("已被使用"));
+    QTRY_VERIFY(accountLabel->text().contains("失效"));
+    QVERIFY(!ui.test->isEnabled());
+    loginBtn->click();
+    QTRY_COMPARE(loginWrites.size(), 2);
+    QVERIFY(!ui.section->state().dirty);
+    QVERIFY(!ui.save->isEnabled());
+    QVERIFY(!ui.section->findChild<QMessageBox *>());
+    QTRY_COMPARE(f.service.current().model.refreshToken, refreshTok);
+    QVERIFY(readFile(f.path) != beforeRecovery);
+    QCOMPARE(accountLabel->text(), f.service.current().model.accountLabel);
+    lastResponsesHeader.clear();
+    input->setPlainText("retry-me");
+    send->click();
+    QTRY_VERIFY(output->toPlainText().contains("OK"));
+    QVERIFY(lastResponsesHeader.contains("authorization: bearer " + accessJwt.toLower()));
+    QCOMPARE(refreshAttempts, 1);
+    fixture.failWrite = true;
+    const auto savedJson = readFile(f.path);
+    loginBtn->click();
+    QTRY_COMPARE(loginWrites.size(), 3);
+    QVERIFY(!loginWrites.last().first().toBool());
+    QVERIFY(ui.status->text().contains("未保存"));
+    QCOMPARE(readFile(f.path), savedJson);
+    QCOMPARE(f.service.current().model.refreshToken, refreshTok);
+    fixture.failWrite = false;
+    reloaded.reload();
+    QTRY_COMPARE(reloaded.state(), Phase::Ready);
+    QCOMPARE(reloaded.current().model.refreshToken, refreshTok);
   }
 };
 

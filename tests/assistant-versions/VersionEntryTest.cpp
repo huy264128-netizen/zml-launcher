@@ -81,7 +81,6 @@ private slots:
     models->setCurrentIndex(models->findText("version-model"));
     QVERIFY(save->isEnabled());
     save->click();
-    QVERIFY(confirmProfile(settings, true));
     QTRY_COMPARE(ui.choose->text(), "version-model  ▾");
     open();
     QTRY_VERIFY(page->isVisible());

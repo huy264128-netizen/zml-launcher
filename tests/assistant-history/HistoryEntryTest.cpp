@@ -181,7 +181,6 @@ private slots:
     models->setCurrentIndex(models->findText("history-model"));
     QVERIFY(save->isEnabled());
     save->click();
-    QVERIFY(confirmProfile(settings, true));
     QTRY_COMPARE(ui.choose->text(), "history-model  ▾");
     open();
     QTRY_VERIFY(page->isVisible());

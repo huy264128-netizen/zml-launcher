@@ -248,7 +248,7 @@ void ProviderUiTest::switchThroughSettingsAndChat() {
   control<QSpinBox>(page, "assistantContextWindow")->setValue(8096);
   control<QSpinBox>(page, "assistantOutputReserve")->setValue(256);
   control<QSpinBox>(page, "assistantMaxToolRounds")->setValue(2);
-  QVERIFY(click(page, "saveAssistantSettings"));
+  control<QPushButton>(page, "saveAssistantSettings")->click();
   QTRY_VERIFY(!settings.busy());
   QCOMPARE(settings.current().model, a);
   QCOMPARE(settings.current().reasoningEffort, "medium");

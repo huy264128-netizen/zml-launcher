@@ -107,7 +107,6 @@ void ConfigEntryTest::assistant() {
     models->setCurrentIndex(models->findText("config-model"));
     QVERIFY(save->isEnabled());
     save->click();
-    QVERIFY(confirmProfile(settings, true));
     QTRY_COMPARE(ui.choose->text(), "config-model  ▾");
     visit();
     QTRY_VERIFY(page->isVisible());

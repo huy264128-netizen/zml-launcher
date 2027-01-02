@@ -175,7 +175,6 @@ private slots:
       }
       window->resize(1280, 820);
       save->click();
-      QVERIFY(confirmProfile(settings, true));
       QTRY_COMPARE(ui.choose->text(), "test-model  ▾");
       visit();
       QTRY_VERIFY(page->isVisible());

@@ -92,10 +92,8 @@ private:
   zml::agent::ModelFetcher *modelFetcher = nullptr;
   QTimer *fetchDebounce = nullptr;
   QByteArray lastFetchSignature;
-  struct {
-    std::optional<zml::agent::ChatGptTokens> tokens;
-    bool explicitLogin = false;
-  } draftChatGpt;
+  bool savingLogin = false;
+  bool suggestAfterLogin = false;
 
   QFormLayout *form = nullptr;
   QComboBox *protocol = nullptr, *modelBox = nullptr;

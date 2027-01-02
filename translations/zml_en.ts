@@ -3091,10 +3091,6 @@ Could not restore the original configuration. Check </translation>
         <translation>Test connection…</translation>
     </message>
     <message>
-        <source>保存…</source>
-        <translation>Save…</translation>
-    </message>
-    <message>
         <source>仅本次使用…</source>
         <translation>Use for this session…</translation>
     </message>
@@ -3107,8 +3103,8 @@ Could not restore the original configuration. Check </translation>
         <translation>Clear assistant settings…</translation>
     </message>
     <message>
-        <source>ChatGPT 登录成功，正在自动获取可用模型…</source>
-        <translation>Signed in to ChatGPT. Retrieving available models…</translation>
+        <source>登录已失效，请重新登录</source>
+        <translation>Sign-in expired. Sign in again.</translation>
     </message>
     <message>
         <source>已取消 ChatGPT 登录。</source>
@@ -3147,18 +3143,6 @@ Could not restore the original configuration. Check </translation>
         <translation>Complete ChatGPT sign-in in your browser…</translation>
     </message>
     <message>
-        <source>已登录 ChatGPT</source>
-        <translation>Signed in to ChatGPT</translation>
-    </message>
-    <message>
-        <source>已登录：%1</source>
-        <translation>Signed in: %1</translation>
-    </message>
-    <message>
-        <source>使用 ChatGPT 账号登录并自动获取可用模型</source>
-        <translation>Sign in with a ChatGPT account and retrieve available models automatically</translation>
-    </message>
-    <message>
         <source>请先保存或取消更改。</source>
         <translation>Save or cancel changes first.</translation>
     </message>
@@ -3193,10 +3177,6 @@ Could not restore the original configuration. Check </translation>
     <message>
         <source>助手设置已在其他位置更改。你的输入已保留。点击「取消更改」查看最新设置。</source>
         <translation>Assistant settings changed elsewhere. Your edits were kept. Select “Cancel changes” to see the latest settings.</translation>
-    </message>
-    <message>
-        <source>消息和工具查询结果会发送给所选模型服务。保存设置时，密钥存入系统钥匙串。选择「仅本次使用」不会保存密钥。</source>
-        <translation>Messages and tool results go to the selected model provider. Saving stores your key in the system keychain. “Use for this session” doesn’t save your key.</translation>
     </message>
     <message>
         <source>选择或输入模型 ID</source>
@@ -3249,18 +3229,6 @@ Could not restore the original configuration. Check </translation>
     <message>
         <source>正在使用临时设置，关闭启动器后失效。</source>
         <translation>Using temporary settings until the launcher closes.</translation>
-    </message>
-    <message>
-        <source>正在使用已保存配置。</source>
-        <translation>Using saved configuration.</translation>
-    </message>
-    <message>
-        <source>保存助手设置</source>
-        <translation>Save assistant settings</translation>
-    </message>
-    <message>
-        <source>保存并立即应用这些模型设置。密钥只存入系统钥匙串，不再使用的旧密钥会被删除。</source>
-        <translation>Save and apply these model settings now. Keys are stored only in the system keychain. Old keys that are no longer needed will be deleted.</translation>
     </message>
     <message>
         <source>保存</source>
@@ -3460,12 +3428,6 @@ This will stop the reply and clear the current chat.</translation>
     </message>
     <message>
         <source>
-将替换已保存的配置 %1。</source>
-        <translation>
-This will replace the saved profile %1.</translation>
-    </message>
-    <message>
-        <source>
 将清除全部 %1 份已保存的模型配置。</source>
         <translation>
 This will clear all %1 saved profiles.</translation>
@@ -3481,6 +3443,26 @@ This will clear all %1 saved profiles.</translation>
     <message>
         <source>模型与连接设置</source>
         <translation>Model and connection settings</translation>
+    </message>
+    <message>
+        <source>消息和工具查询结果会发送给所选模型服务。ChatGPT 登录后自动保存凭据。手动输入的 API 密钥仅在保存配置时写入系统钥匙串。</source>
+        <translation>Messages and tool results go to the selected provider. ChatGPT credentials are saved automatically at sign-in. Manually entered API keys are stored in the system keychain only when you save the configuration.</translation>
+    </message>
+    <message>
+        <source>ChatGPT 登录未保存，请检查服务地址和设置状态后重新登录。</source>
+        <translation>ChatGPT sign-in was not saved. Check the service URL and settings, then sign in again.</translation>
+    </message>
+    <message>
+        <source>正在保存登录凭据…</source>
+        <translation>Saving credentials…</translation>
+    </message>
+    <message>
+        <source>登录后自动将凭据保存到系统钥匙串</source>
+        <translation>Credentials are saved to the system keychain when you sign in.</translation>
+    </message>
+    <message>
+        <source>模型设置仅本次生效。已保存的 ChatGPT 登录凭据会保留。</source>
+        <translation>Model settings apply to this session only. Saved ChatGPT credentials will be kept.</translation>
     </message>
 </context>
 <context>
@@ -21415,6 +21397,10 @@ SHA-256  %4</translation>
         <source>配置已更新，但未能删除旧密钥。请检查系统钥匙串。</source>
         <translation>Settings updated, but the old key could not be deleted. Check the system keychain.</translation>
     </message>
+    <message>
+        <source>ChatGPT 登录未保存，请检查系统钥匙串和配置目录权限后重新登录。</source>
+        <translation>ChatGPT sign-in was not saved. Check the system keychain and configuration directory permissions, then sign in again.</translation>
+    </message>
 </context>
 <context>
     <name>zml::agent::ChatGptAuth</name>
@@ -21483,8 +21469,8 @@ SHA-256  %4</translation>
         <translation>ChatGPT sign-in callback verification failed. Please try again.</translation>
     </message>
     <message>
-        <source>登录已完成</source>
-        <translation>Sign-in complete</translation>
+        <source>已收到授权码</source>
+        <translation>Authorization code received</translation>
     </message>
     <message>
         <source>缺少 ChatGPT 刷新令牌，请重新登录。</source>
@@ -21505,6 +21491,10 @@ SHA-256  %4</translation>
     <message>
         <source>ChatGPT 登录响应缺少访问令牌。</source>
         <translation>The ChatGPT sign-in response lacks an access token.</translation>
+    </message>
+    <message>
+        <source>请返回 ZML 查看登录结果。登录成功后会自动保存凭据。</source>
+        <translation>Return to ZML to check the result. Credentials are saved automatically on successful sign-in.</translation>
     </message>
 </context>
 <context>

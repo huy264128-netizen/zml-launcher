@@ -112,7 +112,7 @@ AssistantSettingsSection::AssistantSettingsSection(AppContext &context,
   column->setContentsMargins(0, 0, 4, 0);
   column->setSpacing(12);
   column->addWidget(
-      hint(tr("消息和工具查询结果会发送给所选模型服务。保存设置时，密钥存入系统钥匙串。选择「仅本次使用」不会保存密钥。"),
+      hint(tr("消息和工具查询结果会发送给所选模型服务。ChatGPT 登录后自动保存凭据。手动输入的 API 密钥仅在保存配置时写入系统钥匙串。"),
            this));
   notice = hint({}, this);
   notice->setObjectName("assistantLoadError");
@@ -256,7 +256,7 @@ AssistantSettingsSection::AssistantSettingsSection(AppContext &context,
   actions->setHorizontalSpacing(0);
   auto *draftActions = new QHBoxLayout;
   draftActions->setSpacing(gap);
-  save = button(tr("保存…"), "saveAssistantSettings", this);
+  save = button(tr("保存"), "saveAssistantSettings", this);
   save->setProperty("primary", true);
   useOnce = button(tr("仅本次使用…"), "useAssistantOnce", this);
   useOnce->setToolTip(tr("立即应用。关闭启动器后失效，下次启动使用原先保存的设置。"));
@@ -296,11 +296,11 @@ AssistantSettingsSection::AssistantSettingsSection(AppContext &context,
             setModelSuggestions(models);
             if (Protocol(protocol->currentData().toInt()) ==
                     Protocol::ChatGpt &&
-                draftChatGpt.explicitLogin && name->text().trimmed().isEmpty() &&
+                suggestAfterLogin && name->text().trimmed().isEmpty() &&
                 !models.isEmpty()) {
               const QSignalBlocker blockName(name);
               name->setText(models.first());
-              updateControls();
+              edited();
             }
             modelFetchHint->setText(
                 models.isEmpty() ? tr("已获取模型列表，但未列出兼容模型。仍可手"
@@ -310,18 +310,8 @@ AssistantSettingsSection::AssistantSettingsSection(AppContext &context,
             modelFetchHint->setVisible(true);
             form->setRowVisible(modelFetchHint, true);
           });
-  // 未保存的浏览器登录只更新原草稿，不能覆盖用户随后登录的其他账号。
-  connect(&settings.refreshPool(), &ChatGptRefreshPool::rotated, this,
-          [this](const QByteArray &previous, const ChatGptTokens &tokens) {
-            auto &draft = draftChatGpt.tokens;
-            if (!draft || draft->refreshToken != previous)
-              return;
-            auto model = candidate().model;
-            tokens.applyTo(model);
-            draft = ChatGptTokens{model.apiKey, model.refreshToken, model.accountId,
-                                  model.tokenExpiresAt, model.accountLabel};
-            updateControls();
-          });
+  connect(&settings.refreshPool(), &ChatGptRefreshPool::signInRequired, this,
+          &AssistantSettingsSection::updateControls);
   connect(modelFetcher, &ModelFetcher::tokenRefreshed, this,
           [this](const Model &updated) {
             if (Protocol(protocol->currentData().toInt()) != Protocol::ChatGpt)
@@ -338,11 +328,34 @@ AssistantSettingsSection::AssistantSettingsSection(AppContext &context,
           });
   connect(chatgptAuth, &ChatGptAuth::authenticated, this,
           [this](const ChatGptTokens &tokens) {
-            draftChatGpt = {.tokens = tokens, .explicitLogin = true};
-            feedback = tr("ChatGPT 登录成功，正在自动获取可用模型…");
-            failure = Error::None;
-            edited();
-            scheduleModelFetch(true);
+            const auto model = candidate().model;
+            if (allowed() && baseline == snapshot() &&
+                model.protocol == Protocol::ChatGpt &&
+                settings.refreshPool().rejection(tokens.refreshToken).isEmpty()) {
+              savingLogin = true;
+              if (settings.saveChatGptLogin(model.baseUrl, tokens))
+                return;
+              savingLogin = false;
+            }
+            failure = Error::Save;
+            feedback = tr("ChatGPT 登录未保存，请检查服务地址和设置状态后重新登录。");
+            updateControls();
+          });
+  connect(&settings, &AssistantSettings::loginSaved, this,
+          [this](bool committed, const QString &warning) {
+            if (!std::exchange(savingLogin, false))
+              return;
+            if (committed) {
+              // 登录只更换凭据，其他编辑仍以原配置为基线。
+              baseline = snapshot();
+              suggestAfterLogin = true;
+              edited();
+              scheduleModelFetch(true);
+            }
+            failure = !committed ? Error::Save
+                     : warning.isEmpty() ? Error::None : Error::Operation;
+            feedback = warning;
+            updateControls();
           });
   connect(chatgptAuth, &ChatGptAuth::failed, this,
           [this](const QString &reason) {
@@ -386,7 +399,7 @@ AssistantSettingsSection::AssistantSettingsSection(AppContext &context,
           [this, resetAddress] {
             if (chatgptAuth->busy())
               chatgptAuth->cancel();
-            draftChatGpt = {};
+            suggestAfterLogin = false;
             const QSignalBlocker blockUrl(url), blockModel(modelBox),
                 blockName(name), blockKey(key), blockChoice(noKey);
             resetAddress();
@@ -406,7 +419,7 @@ AssistantSettingsSection::AssistantSettingsSection(AppContext &context,
   connect(name, &QLineEdit::textChanged, this, refreshEffort);
   connect(url, &QLineEdit::textChanged, this, [this, refreshEffort] {
     // setText 同时重置撤销历史，不能带着草稿密钥切换地址。
-    draftChatGpt = {};
+    suggestAfterLogin = false;
     const QSignalBlocker blockKey(key), blockChoice(noKey);
     key->setText({});
     noKey->setChecked(false);
@@ -429,7 +442,7 @@ AssistantSettingsSection::AssistantSettingsSection(AppContext &context,
   connect(timeout, &QSpinBox::valueChanged, this,
           &AssistantSettingsSection::edited);
   connect(stream, &QCheckBox::toggled, this, &AssistantSettingsSection::edited);
-  connect(save, &QPushButton::clicked, this, [this] { confirm(Action::Save); });
+  connect(save, &QPushButton::clicked, this, [this] { run(Action::Save); });
   connect(saveAs, &QPushButton::clicked, this,
           [this] { confirm(Action::SaveAs); });
   connect(removeProfile, &QPushButton::clicked, this,
@@ -499,7 +512,7 @@ void AssistantSettingsSection::setChatGptAuthEndpoints(
 void AssistantSettingsSection::populate() {
   if (chatgptAuth->busy())
     chatgptAuth->cancel();
-  draftChatGpt = {};
+  suggestAfterLogin = false;
   cancelModelFetch(true);
   const auto &current = settings.current();
   const QSignalBlocker blockProtocol(protocol), blockUrl(url),
@@ -544,14 +557,16 @@ AssistantConfig AssistantSettingsSection::candidate() const {
   model.baseUrl = model.normalizedBaseUrl();
   const auto &old = settings.current().model;
   if (proto == Protocol::ChatGpt) {
-    if (const auto &tokens = draftChatGpt.tokens) {
-      tokens->applyTo(model);
-    } else if (sameService(model, old) && baseline == snapshot()) {
-      model.apiKey = old.apiKey;
-      model.refreshToken = old.refreshToken;
-      model.accountId = old.accountId;
-      model.tokenExpiresAt = old.tokenExpiresAt;
-      model.accountLabel = old.accountLabel;
+    if (baseline == snapshot()) {
+      const auto login = sameService(model, old)
+          ? std::optional<Model>(old) : settings.savedLogin(model.baseUrl);
+      if (login) {
+        model.apiKey = login->apiKey;
+        model.refreshToken = login->refreshToken;
+        model.accountId = login->accountId;
+        model.tokenExpiresAt = login->tokenExpiresAt;
+        model.accountLabel = login->accountLabel;
+      }
     }
   } else if (model.apiKey.isEmpty() && !noKey->isChecked() &&
              sameService(model, old) && baseline == snapshot()) {
@@ -570,7 +585,7 @@ void AssistantSettingsSection::edited() {
           protocol->currentData().toInt() != int(model.protocol) ||
           url->text() != model.baseUrl.toString(QUrl::FullyEncoded) ||
           name->text() != model.name || !key->text().isEmpty() ||
-          noKey->isChecked() || draftChatGpt.explicitLogin ||
+          noKey->isChecked() ||
           stream->isChecked() != baseline.stream ||
           timeout->value() != baseline.timeout ||
           advanced->limits() != baseline.limits ||
@@ -644,7 +659,11 @@ void AssistantSettingsSection::updateControls() {
       sameService(draft.model, settings.current().model) && !conflict;
   const bool reuse = same && !settings.current().model.apiKey.isEmpty();
   const bool missing = same && settings.missingKey();
+  const auto rejection = isChatGpt
+      ? settings.refreshPool().rejection(draft.model.refreshToken) : QString{};
   auto valid = draft.validate();
+  if (!rejection.isEmpty())
+    valid = std::unexpected(rejection);
   if (valid && missing && draft.model.apiKey.isEmpty() && !noKey->isChecked())
     valid = std::unexpected(tr("请填写 API 密钥。若此服务无需密钥，请勾选「不使用密钥」。"));
 
@@ -688,14 +707,15 @@ void AssistantSettingsSection::updateControls() {
   chatgptLogin->setText(loggingIn         ? tr("取消登录")
                         : chatGptSignedIn ? tr("重新登录 ChatGPT…")
                                           : tr("登录 ChatGPT…"));
-  chatgptLogin->setEnabled(loggingIn || editable);
+  chatgptLogin->setEnabled(
+      loggingIn || (editable && loaded && draft.model.validateService()));
   chatgptAccount->setText(
       loggingIn ? tr("请在浏览器中完成 ChatGPT 登录…")
-      : chatGptSignedIn
-          ? (draft.model.accountLabel.isEmpty()
-                 ? tr("已登录 ChatGPT")
-                 : tr("已登录：%1").arg(draft.model.accountLabel))
-          : tr("使用 ChatGPT 账号登录并自动获取可用模型"));
+      : savingLogin ? tr("正在保存登录凭据…")
+      : failure == Error::Save && !feedback.isEmpty() ? feedback
+      : !rejection.isEmpty() ? tr("登录已失效，请重新登录")
+      : chatGptSignedIn ? draft.model.accountLabel
+                        : tr("登录后自动将凭据保存到系统钥匙串"));
 
   save->setEnabled(editable && loaded && valid && (dirty || temporary));
   saveAs->setVisible(settings.hasSavedConfig());
@@ -706,9 +726,9 @@ void AssistantSettingsSection::updateControls() {
   clear->setText(multiple ? tr("清除全部配置…") : tr("清除助手设置…"));
   useOnce->setEnabled(editable && dirty && valid);
   cancel->setEnabled(dirty && !busy && !confirmation);
-  clearRow->setVisible(settings.hasSavedConfig() || temporary);
+  clearRow->setVisible(settings.hasStoredData() || temporary);
   clearScope->setText(dirty ? tr("请先保存或取消更改。")
-                      : settings.hasSavedConfig()
+                      : settings.hasStoredData()
                           ? tr("清除后，本机保存的助手设置和对应密钥也会移除。")
                           : tr("只清除本次启动器运行期间使用的临时设置。"));
   clear->setEnabled(editable && !dirty);
@@ -741,6 +761,8 @@ void AssistantSettingsSection::updateControls() {
                            : tr(" 可点击「重新读取设置」，或选择「填写临时设置」。"));
     if (!sessionOnly)
       error = Error::Load;
+  } else if (!rejection.isEmpty()) {
+    warning = rejection;
   } else if (settings.missingKey()) {
     warning = settings.loadError();
   }
@@ -752,6 +774,8 @@ void AssistantSettingsSection::updateControls() {
     message = tr("正在读取助手配置和系统钥匙串…");
   else if (loggingIn)
     message = tr("正在等待浏览器完成 ChatGPT 登录…");
+  else if (savingLogin)
+    message = tr("正在保存登录凭据…");
   else if (submitting == Action::Clear)
     message = tr("正在清除助手配置…");
   else if (submitting != Action::None || phase == Phase::Saving)
@@ -764,10 +788,10 @@ void AssistantSettingsSection::updateControls() {
     message = valid.error();
     if (dirty || settings.missingKey())
       error = Error::Validation;
-  } else if (writable)
-    message = dirty       ? tr("测试连接可能产生费用。测试不会保存更改。")
-              : temporary ? tr("正在使用临时设置，关闭启动器后失效。")
-                          : tr("正在使用已保存配置。");
+  } else if (writable && dirty)
+    message = tr("测试连接可能产生费用。测试不会保存更改。");
+  else if (writable && temporary)
+    message = tr("正在使用临时设置，关闭启动器后失效。");
   status->setText(message);
   setState(
       {.writable = writable, .dirty = dirty, .busy = busy, .error = error});
@@ -780,13 +804,6 @@ void AssistantSettingsSection::confirm(Action action) {
   }
   QString title, message, acceptText;
   switch (action) {
-  case Action::Save:
-    title = tr("保存助手设置");
-    message = tr("保存并立即应用这些模型设置。密钥只存入系统钥匙串，不再使用的旧密钥会被删除。");
-    if (settings.hasSavedConfig())
-      message += tr("\n将替换已保存的配置 %1。").arg(profiles->itemText(0));
-    acceptText = tr("保存");
-    break;
   case Action::SaveAs:
     title = tr("另存为新配置");
     message = tr("保留原配置并切换到新配置。密钥将单独保存在系统钥匙串中。");
@@ -806,12 +823,14 @@ void AssistantSettingsSection::confirm(Action action) {
     break;
   case Action::Once:
     title = tr("仅本次使用");
-    message = tr("立即使用这份配置和密钥，退出启动器后不再保留本次输入。已保存的设置和密钥保持不变。");
+    message = candidate().model.protocol == Protocol::ChatGpt
+                  ? tr("模型设置仅本次生效。已保存的 ChatGPT 登录凭据会保留。")
+                  : tr("立即使用这份配置和密钥，退出启动器后不再保留本次输入。已保存的设置和密钥保持不变。");
     acceptText = tr("仅本次使用");
     break;
   case Action::Clear:
     title = tr("清除助手设置");
-    message = settings.hasSavedConfig()
+    message = settings.hasStoredData()
                   ? tr("将清空当前对话，移除临时设置和已保存的模型设置，并尝试从系统钥匙串中删除相应密钥。")
                   : tr("将清空当前对话并移除临时设置，已保存的设置保持不变。");
     if (profiles->count() > 1)
@@ -834,14 +853,14 @@ void AssistantSettingsSection::confirm(Action action) {
     acceptText = tr("发送测试请求");
     break;
   }
+  case Action::Save:
   case Action::None:
     return;
   }
   if (action == Action::Switch || action == Action::SaveAs ||
       action == Action::Remove)
     message += tr("\n将停止回复并清空当前对话。");
-  if (action == Action::Save || action == Action::Once ||
-      action == Action::Restore)
+  if (action == Action::Once || action == Action::Restore)
     message += tr("\n更换服务、模型或密钥会停止正在生成的回复，并清空当前对话。");
 
   auto *box = new QMessageBox(QMessageBox::Question, title, {},
@@ -887,7 +906,7 @@ void AssistantSettingsSection::run(Action action) {
       (action == Action::Test && !check->isEnabled()) ||
       (action == Action::Clear &&
        (!clear->isEnabled() ||
-        (!settings.hasSavedConfig() && !settings.temporary()))))
+        (!settings.hasStoredData() && !settings.temporary()))))
     return;
   feedback.clear();
   failure = Error::None;
@@ -943,7 +962,7 @@ void AssistantSettingsSection::saved(const QString &error) {
     if (!error.isEmpty()) {
       failure = Error::Operation;
       feedback = error;
-    } else {
+    } else if (action != Action::Save) {
       feedback = action == Action::Clear ? tr("助手配置已清除。")
                  : action == Action::Once
                      ? tr("已应用临时设置，关闭启动器后失效。")
@@ -1019,7 +1038,8 @@ void AssistantSettingsSection::scheduleModelFetch(bool immediate) {
            ? (!draft.model.apiKey.isEmpty() ||
               !draft.model.refreshToken.isEmpty())
            : (!draft.requiresKey() || !draft.model.apiKey.isEmpty()));
-  if (!canFetch) {
+  if (!canFetch || (draft.model.protocol == Protocol::ChatGpt &&
+                    !settings.refreshPool().rejection(draft.model.refreshToken).isEmpty())) {
     cancelModelFetch(true);
     return;
   }

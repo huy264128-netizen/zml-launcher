@@ -54,6 +54,10 @@ public:
           }, this);
     return *renewals;
   }
+  // 登录先按服务地址保存，首次选择模型时再把凭据关联到配置。
+  bool saveChatGptLogin(const QUrl &service, const ChatGptTokens &tokens);
+  [[nodiscard]] std::optional<Model> savedLogin(const QUrl &service) const;
+  [[nodiscard]] bool hasStoredData() const;
   void ensureLoaded();
   void reload();
   // 接受操作后通过 saveFinished 报告结果，无需访问钥匙串时可能同步完成。
@@ -66,6 +70,7 @@ public:
 signals:
   void stateChanged();
   void credentialWriteChanged();
+  void loginSaved(bool committed, const QString &warning);
   void modelChanged();
   void saveFinished(const QString &error);
 

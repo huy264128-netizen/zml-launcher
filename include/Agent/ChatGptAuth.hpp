@@ -55,7 +55,10 @@ public:
       : QObject(parent), persist(std::move(persist)) {}
   void setEndpoints(ChatGptAuthEndpoints value) { endpoints = std::move(value); }
 
+  [[nodiscard]] QString rejection(const QByteArray &refreshToken) const;
+
 signals:
+  void signInRequired();
   void rotated(const QByteArray &previous, const zml::agent::ChatGptTokens &tokens);
 
 private:
@@ -65,6 +68,7 @@ private:
               const QString &error);
   ChatGptAuthEndpoints endpoints;
   Persist persist;
+  QHash<QByteArray, QString> rejected;
   QHash<QByteArray, QList<QPointer<ChatGptAuth>>> pending;
 };
 
@@ -109,6 +113,7 @@ private:
   QString activeRedirectUri;
   QPointer<ChatGptRefreshPool> subscription;
   QByteArray pendingToken;
+  bool terminalRejection = false;
   bool active = false;
 };
 

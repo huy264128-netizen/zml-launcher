@@ -2268,13 +2268,7 @@ private slots:
             QVERIFY(dialog->grab().save(path));
         }
         save->click();
-        auto *box = window.findChild<QMessageBox *>();
-        QVERIFY(box);
-        for (auto *button : box->buttons())
-            if (box->buttonRole(button) == QMessageBox::AcceptRole) {
-                button->click();
-                break;
-            }
+        QVERIFY(!dialog->findChild<QMessageBox *>());
         QTRY_VERIFY(assistant.configured());
         QCOMPARE(name->text(), "test-model");
         name->setText("unsaved");

@@ -44,6 +44,7 @@ static QString encodedKey(const Model &model) {
 struct AssistantSettings::Record : ProviderOptions {
   QUuid uuid;
   QString protocol, baseUrl, modelId, keyRef, apiKey;
+  bool loginOnly = false;
   bool stream = true;
   int timeoutSeconds = 60;
   int toolMode = int(ToolMode::Named);
@@ -56,6 +57,7 @@ struct AssistantSettings::Record : ProviderOptions {
     config.bind("protocol", &Record::protocol);
     config.bind("baseUrl", &Record::baseUrl);
     config.bind("modelId", &Record::modelId);
+    config.bind("loginOnly", &Record::loginOnly);
     config.bind("stream", &Record::stream);
     config.bind("timeoutSeconds", &Record::timeoutSeconds);
     config.bind("contextWindow", &Record::window);
@@ -99,7 +101,11 @@ struct AssistantSettings::Record : ProviderOptions {
     } else {
       model.apiKey = apiKey.toUtf8();
     }
-    if (!model.validate() || !model.validateReasoningEffort(reasoningEffort) ||
+    if (loginOnly) {
+      if (proto != Protocol::ChatGpt || !modelId.isEmpty() ||
+          !model.validateService() || keyRef == "none")
+        return {};
+    } else if (!model.validate() || !model.validateReasoningEffort(reasoningEffort) ||
         timeoutSeconds < 1 ||
         timeoutSeconds > AssistantConfig::maxTimeoutSeconds)
       return {};
@@ -115,12 +121,27 @@ AssistantSettings::AssistantSettings(const QDir &directory, QObject *parent)
 
 AssistantSettings::~AssistantSettings() = default;
 
-bool AssistantSettings::hasSavedConfig() const { return !stored.isEmpty(); }
+bool AssistantSettings::hasStoredData() const { return !stored.isEmpty(); }
+
+bool AssistantSettings::hasSavedConfig() const {
+  return !stored.isEmpty() && !stored.first().loginOnly;
+}
+
+std::optional<Model> AssistantSettings::savedLogin(const QUrl &service) const {
+  for (const auto &record : stored) {
+    if (!record.loginOnly || record.baseUrl != service.toString(QUrl::FullyEncoded))
+      continue;
+    if (auto login = record.decode(); login && !login->model.apiKey.isEmpty())
+      return login->model;
+  }
+  return {};
+}
 
 QList<AssistantSettings::Profile> AssistantSettings::profiles() const {
   QList<Profile> out;
   for (const auto &item : stored)
-    out.append({item.uuid, item.protocol, item.modelId, item.baseUrl});
+    if (!item.loginOnly)
+      out.append({item.uuid, item.protocol, item.modelId, item.baseUrl});
   return out;
 }
 
@@ -141,7 +162,7 @@ void AssistantSettings::setState(State next) {
 }
 
 void AssistantSettings::activate(AssistantConfig config, bool temporary) {
-  const auto id = temporary || stored.isEmpty() ? QUuid{} : stored.first().uuid;
+  const auto id = temporary || !hasSavedConfig() ? QUuid{} : stored.first().uuid;
   // 会话绑定包含配置 ID。转为临时配置时 ID 也发生变化，即使模型和密钥相同。
   const bool changed = active.model != config.model || profileId != id;
   profileId = id;
@@ -169,13 +190,15 @@ void AssistantSettings::reload() {
           "无法读取助手配置。请检查 assistant.json 和系统钥匙串，然后重试。");
     } else {
       // 首项为当前配置。旧版单条数组直接兼容。损坏条目不静默丢弃。
+      bool reachedLogins = false;
       for (const auto &item : std::as_const(staging)) {
         auto decoded = item.decode();
-        if (!decoded) {
+        if (!decoded || (reachedLogins && !item.loginOnly)) {
           error = tr("assistant.json 中的模型配置无效，请修正文件后重试。");
           break;
         }
-        if (!loaded)
+        reachedLogins = item.loginOnly;
+        if (!loaded && !item.loginOnly)
           loaded = std::move(decoded);
       }
     }
@@ -200,7 +223,7 @@ bool AssistantSettings::selectProfile(const QUuid &id) {
   if (phase != State::Ready || id.isNull() || profileId == id)
     return false;
   for (qsizetype i = 0; i < stored.size(); ++i) {
-    if (stored.at(i).uuid != id)
+    if (stored.at(i).loginOnly || stored.at(i).uuid != id)
       continue;
     auto next = stored.at(i).decode();
     if (!next)
@@ -214,7 +237,8 @@ bool AssistantSettings::selectProfile(const QUuid &id) {
 }
 
 bool AssistantSettings::removeCurrentProfile() {
-  if (phase != State::Ready || sessionOnly || stored.size() < 2)
+  if (phase != State::Ready || sessionOnly || stored.size() < 2 ||
+      stored.at(1).loginOnly)
     return false;
   auto next = stored.at(1).decode();
   if (!next)
@@ -248,12 +272,26 @@ bool AssistantSettings::save(AssistantConfig candidate, bool onlyThisSession,
     emit saveFinished({});
     return true;
   }
-  Record item = asNew ? Record{} : stored.value(0);
-  if (item.uuid.isNull())
-    item.uuid = QUuid::createUuid();
   const auto key = encodedKey(model);
   const auto protocol = protocolId(model.protocol);
   const auto baseUrl = model.baseUrl.toString(QUrl::FullyEncoded);
+  staging = stored;
+  Record item = asNew || !hasSavedConfig() ? Record{} : stored.first();
+  // 首次保存模型可直接接管已入钥匙串的登录条目。替换配置时保留配置 ID。
+  if (model.protocol == Protocol::ChatGpt) {
+    for (qsizetype i = 0; i < staging.size(); ++i) {
+      const auto &login = staging.at(i);
+      if (login.loginOnly && login.baseUrl == baseUrl && login.apiKey == key) {
+        const auto saved = staging.takeAt(i);
+        if (item.uuid.isNull())
+          item = saved;
+        break;
+      }
+    }
+  }
+  item.loginOnly = false;
+  if (item.uuid.isNull())
+    item.uuid = QUuid::createUuid();
   // 换密钥时使用新条目，避免 JSON 提交失败时覆盖原有密钥。
   if (key.isEmpty())
     item.keyRef = "none";
@@ -269,8 +307,7 @@ bool AssistantSettings::save(AssistantConfig candidate, bool onlyThisSession,
   static_cast<ProviderOptions &>(item) = candidate.limits;
   item.toolMode = int(model.toolMode);
   item.reasoningEffort = candidate.reasoningEffort;
-  staging = stored;
-  if (asNew || staging.isEmpty())
+  if (asNew || !hasSavedConfig())
     staging.prepend(std::move(item));
   else
     staging.first() = std::move(item);
@@ -279,7 +316,7 @@ bool AssistantSettings::save(AssistantConfig candidate, bool onlyThisSession,
 }
 
 bool AssistantSettings::clear() {
-  if (sessionOnly && !hasSavedConfig() && !busy()) {
+  if (sessionOnly && !hasStoredData() && !busy()) {
     activate({}, false);
     emit stateChanged();
     emit saveFinished({});
@@ -289,6 +326,62 @@ bool AssistantSettings::clear() {
     return false;
   staging.clear();
   commit({});
+  return true;
+}
+
+bool AssistantSettings::saveChatGptLogin(const QUrl &service,
+                                          const ChatGptTokens &tokens) {
+  Model login{Protocol::ChatGpt, service, {}, {}};
+  tokens.applyTo(login);
+  login.baseUrl = login.normalizedBaseUrl();
+  if (phase != State::Ready || login.apiKey.isEmpty() || !login.validateService())
+    return false;
+
+  const bool current = active.model.protocol == Protocol::ChatGpt &&
+                       active.model.baseUrl == login.baseUrl;
+  const bool replace = current && !sessionOnly && hasSavedConfig();
+  const auto url = login.baseUrl.toString(QUrl::FullyEncoded);
+  staging = stored;
+  if (!replace) {
+    staging.removeIf([&](const Record &item) {
+      return item.loginOnly && item.baseUrl == url;
+    });
+    Record record;
+    record.uuid = QUuid::createUuid();
+    record.protocol = protocolId(Protocol::ChatGpt);
+    record.baseUrl = url;
+    record.loginOnly = true;
+    staging.append(std::move(record));
+  }
+  auto &target = replace ? staging.first() : staging.last();
+  target.keyRef = QUuid::createUuid().toString(QUuid::WithoutBraces);
+  target.apiKey = encodedKey(login);
+  phase = State::Saving;
+  emit credentialWriteChanged();
+  manager->writeAsync([this, current, login](bool ok, const QString &) {
+    const bool committed = ok || manager->lastWriteCommitted();
+    if (committed) {
+      stored = std::move(staging);
+      if (current) {
+        auto next = active;
+        const auto name = next.model.name;
+        const auto mode = next.model.toolMode;
+        next.model = login;
+        next.model.name = name;
+        next.model.toolMode = mode;
+        error.clear();
+        activate(std::move(next), sessionOnly);
+      }
+    } else {
+      staging.clear();
+    }
+    phase = State::Ready;
+    emit credentialWriteChanged();
+    emit loginSaved(committed, ok ? QString{} : committed
+        ? tr("配置已更新，但未能删除旧密钥。请检查系统钥匙串。")
+        : tr("ChatGPT 登录未保存，请检查系统钥匙串和配置目录权限后重新登录。"));
+    emit writeAvailable();
+  }, stored);
   return true;
 }
 
