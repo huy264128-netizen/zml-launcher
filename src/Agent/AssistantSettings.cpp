@@ -29,6 +29,18 @@ std::expected<void, QString> AssistantConfig::validate() const {
   return limits.validate();
 }
 
+static QString encodedKey(const Model &model) {
+  if (model.protocol != Protocol::ChatGpt || model.apiKey.isEmpty())
+    return QString::fromUtf8(model.apiKey);
+  const QJsonObject secret{
+      {"access_token", QString::fromUtf8(model.apiKey)},
+      {"refresh_token", QString::fromUtf8(model.refreshToken)},
+      {"account_id", model.accountId},
+      {"expires_at", model.tokenExpiresAt},
+      {"email", model.accountLabel}};
+  return QString::fromUtf8(QJsonDocument(secret).toJson(QJsonDocument::Compact));
+}
+
 struct AssistantSettings::Record : ProviderOptions {
   QUuid uuid;
   QString protocol, baseUrl, modelId, keyRef, apiKey;
@@ -124,6 +136,8 @@ bool AssistantSettings::configured() const {
 void AssistantSettings::setState(State next) {
   phase = next;
   emit stateChanged();
+  if (!busy())
+    emit writeAvailable();
 }
 
 void AssistantSettings::activate(AssistantConfig config, bool temporary) {
@@ -237,21 +251,7 @@ bool AssistantSettings::save(AssistantConfig candidate, bool onlyThisSession,
   Record item = asNew ? Record{} : stored.value(0);
   if (item.uuid.isNull())
     item.uuid = QUuid::createUuid();
-  QString key;
-  if (model.protocol == Protocol::ChatGpt) {
-    if (!model.apiKey.isEmpty()) {
-      QJsonObject secret{
-          {"access_token", QString::fromUtf8(model.apiKey)},
-          {"refresh_token", QString::fromUtf8(model.refreshToken)},
-          {"account_id", model.accountId},
-          {"expires_at", model.tokenExpiresAt},
-          {"email", model.accountLabel}};
-      key = QString::fromUtf8(
-          QJsonDocument(secret).toJson(QJsonDocument::Compact));
-    }
-  } else {
-    key = QString::fromUtf8(model.apiKey);
-  }
+  const auto key = encodedKey(model);
   const auto protocol = protocolId(model.protocol);
   const auto baseUrl = model.baseUrl.toString(QUrl::FullyEncoded);
   // 换密钥时使用新条目，避免 JSON 提交失败时覆盖原有密钥。
@@ -290,6 +290,60 @@ bool AssistantSettings::clear() {
   staging.clear();
   commit({});
   return true;
+}
+
+void AssistantSettings::renew(const QByteArray &previous,
+                              const ChatGptTokens &tokens,
+                              ChatGptRefreshPool::Completion done) {
+  if (busy()) {
+    connect(this, &AssistantSettings::writeAvailable, this,
+            [this, previous, tokens, done = std::move(done)] {
+              renew(previous, tokens, done);
+            }, Qt::SingleShotConnection);
+    return;
+  }
+  // 只更新仍使用本次旧令牌的配置。另存为的副本可能共享同一登录。
+  const auto matches = [&](const Model &model) {
+    return model.protocol == Protocol::ChatGpt && model.refreshToken == previous;
+  };
+  const bool currentMatches = matches(active.model);
+  staging = stored;
+  bool changed = false;
+  for (auto &record : staging) {
+    auto config = record.decode();
+    if (!config || !matches(config->model))
+      continue;
+    tokens.applyTo(config->model);
+    record.apiKey = encodedKey(config->model);
+    record.keyRef = QUuid::createUuid().toString(QUuid::WithoutBraces);
+    changed = true;
+  }
+  if (!changed) {
+    staging.clear();
+    if (currentMatches)
+      tokens.applyTo(active.model);
+    done({});
+    return;
+  }
+  // 续期不改变模型或会话身份，不能触发 modelChanged 或普通表单保存回调。
+  phase = State::Saving;
+  emit credentialWriteChanged();
+  manager->writeAsync([this, currentMatches, tokens, done = std::move(done)](
+                          bool ok, const QString &) {
+    // 旧令牌可能已经失效。即使落盘失败，也保留轮换结果供本进程重试。
+    stored = std::move(staging);
+    if (currentMatches)
+      tokens.applyTo(active.model);
+    QString warning;
+    if (!ok)
+      warning = manager->lastWriteCommitted()
+                    ? tr("ChatGPT 令牌已更新，但未能删除旧密钥，请检查系统钥匙串。")
+                    : tr("ChatGPT 令牌仅在本次运行中更新，请检查系统钥匙串和配置目录权限后重新保存。");
+    phase = State::Ready;
+    emit credentialWriteChanged();
+    done(warning);
+    emit writeAvailable();
+  }, stored);
 }
 
 void AssistantSettings::commit(AssistantConfig next) {

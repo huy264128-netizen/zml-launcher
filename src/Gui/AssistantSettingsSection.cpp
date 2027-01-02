@@ -284,6 +284,9 @@ AssistantSettingsSection::AssistantSettingsSection(AppContext &context,
 
   chatgptAuth = new ChatGptAuth(this);
   modelFetcher = new ModelFetcher(this);
+  modelFetcher->setRefreshPool(settings.refreshPool());
+  connect(&settings, &AssistantSettings::credentialWriteChanged, this,
+          &AssistantSettingsSection::updateControls);
   fetchDebounce = new QTimer(this);
   fetchDebounce->setSingleShot(true);
   connect(fetchDebounce, &QTimer::timeout, this,
@@ -307,14 +310,22 @@ AssistantSettingsSection::AssistantSettingsSection(AppContext &context,
             modelFetchHint->setVisible(true);
             form->setRowVisible(modelFetchHint, true);
           });
+  // 未保存的浏览器登录只更新原草稿，不能覆盖用户随后登录的其他账号。
+  connect(&settings.refreshPool(), &ChatGptRefreshPool::rotated, this,
+          [this](const QByteArray &previous, const ChatGptTokens &tokens) {
+            auto &draft = draftChatGpt.tokens;
+            if (!draft || draft->refreshToken != previous)
+              return;
+            auto model = candidate().model;
+            tokens.applyTo(model);
+            draft = ChatGptTokens{model.apiKey, model.refreshToken, model.accountId,
+                                  model.tokenExpiresAt, model.accountLabel};
+            updateControls();
+          });
   connect(modelFetcher, &ModelFetcher::tokenRefreshed, this,
           [this](const Model &updated) {
             if (Protocol(protocol->currentData().toInt()) != Protocol::ChatGpt)
               return;
-            // 后台续期只更新凭据，保留已有的手动登录和表单编辑状态。
-            draftChatGpt.tokens = ChatGptTokens{
-                updated.apiKey, updated.refreshToken, updated.accountId,
-                updated.tokenExpiresAt, updated.accountLabel};
             lastFetchSignature = fetchSignature(updated);
             updateControls();
           });
@@ -481,6 +492,7 @@ AssistantSettingsSection::Baseline AssistantSettingsSection::snapshot() const {
 
 void AssistantSettingsSection::setChatGptAuthEndpoints(
     ChatGptAuthEndpoints endpoints) {
+  settings.refreshPool().setEndpoints(endpoints);
   chatgptAuth->setEndpoints(std::move(endpoints));
 }
 
@@ -533,11 +545,7 @@ AssistantConfig AssistantSettingsSection::candidate() const {
   const auto &old = settings.current().model;
   if (proto == Protocol::ChatGpt) {
     if (const auto &tokens = draftChatGpt.tokens) {
-      model.apiKey = tokens->accessToken;
-      model.refreshToken = tokens->refreshToken;
-      model.accountId = tokens->accountId;
-      model.tokenExpiresAt = tokens->expiresAt;
-      model.accountLabel = tokens->email;
+      tokens->applyTo(model);
     } else if (sameService(model, old) && baseline == snapshot()) {
       model.apiKey = old.apiKey;
       model.refreshToken = old.refreshToken;
@@ -962,6 +970,7 @@ void AssistantSettingsSection::testConnection(AssistantConfig draft) {
     return allowed() && !settings.busy() && baseline == snapshot();
   };
   probe = new Agent(std::move(draft.model), this);
+  probe->setRefreshPool(settings.refreshPool());
   connect(probe, &Agent::finished, this,
           [this] { testFinished(tr("连接成功，模型已回复。")); });
   connect(probe, &Agent::failed, this, [this](const QString &error) {

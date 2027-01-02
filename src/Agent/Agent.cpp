@@ -74,6 +74,18 @@ Agent::Agent(Model model, QObject *parent)
           [this] { fail(QCoreApplication::translate("Agent", "模型或工具执行超时")); });
 }
 
+void Agent::setRefreshPool(ChatGptRefreshPool &pool) {
+  if (refreshPool)
+    disconnect(refreshPool, &ChatGptRefreshPool::rotated, this, nullptr);
+  refreshPool = &pool;
+  // 执行工具期间，设置页也可能已完成续期。下一次生成不能再用旧快照。
+  connect(&pool, &ChatGptRefreshPool::rotated, this,
+          [this](const QByteArray &previous, const ChatGptTokens &tokens) {
+            if (model.protocol == Protocol::ChatGpt && model.refreshToken == previous)
+              tokens.applyTo(model);
+          });
+}
+
 Agent::~Agent() {
   const QSignalBlocker blocker(this);
   stop();
@@ -251,15 +263,7 @@ void Agent::generate() {
               authRefresher = nullptr;
               if (phase != State::Generating)
                 return;
-              model.apiKey = tokens.accessToken;
-              if (!tokens.refreshToken.isEmpty())
-                model.refreshToken = tokens.refreshToken;
-              if (!tokens.accountId.isEmpty())
-                model.accountId = tokens.accountId;
-              if (tokens.expiresAt > 0)
-                model.tokenExpiresAt = tokens.expiresAt;
-              if (!tokens.email.isEmpty())
-                model.accountLabel = tokens.email;
+              tokens.applyTo(model);
               sendGenerateRequest();
             });
     connect(authRefresher, &ChatGptAuth::failed, this,
@@ -272,7 +276,7 @@ void Agent::generate() {
               fail(err);
             });
     timer.start(options.timeoutMs);
-    authRefresher->refresh(model.refreshToken);
+    authRefresher->refresh(model.refreshToken, refreshPool);
     return;
   }
   sendGenerateRequest();

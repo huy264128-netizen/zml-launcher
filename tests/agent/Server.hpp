@@ -8,7 +8,8 @@ namespace {
 using namespace zml::agent;
 class Server : public QTcpServer {
 public:
-  QList<QByteArray> replies, headers;
+  QList<QByteArray> replies, headers, bodies;
+  QByteArray status = "200 OK";
   QList<QJsonObject> requests;
 
   Server() {
@@ -28,13 +29,14 @@ public:
                 if (data.size() < pos + 4 + length)
                   return;
                 headers.append(header);
+                bodies.append(data.mid(pos + 4, length));
                 requests.append(
                     QJsonDocument::fromJson(data.mid(pos + 4)).object());
                 if (replies.isEmpty())
                   return;
                 auto body = replies.takeFirst();
                 socket->write(
-                    "HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Type: "
+                    "HTTP/1.1 " + status + "\r\nConnection: close\r\nContent-Type: "
                     "application/json\r\nContent-Length: " +
                     QByteArray::number(body.size()) + "\r\n\r\n" + body);
                 socket->disconnectFromHost();

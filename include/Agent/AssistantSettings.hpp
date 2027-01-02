@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Agent/ProviderOptions.hpp"
+#include "Agent/ChatGptAuth.hpp"
 #include <memory>
 
 class QDir;
@@ -45,6 +46,14 @@ public:
   [[nodiscard]] bool missingKey() const;
   [[nodiscard]] bool configured() const;
   [[nodiscard]] QString loadError() const { return error; }
+  ChatGptRefreshPool &refreshPool() {
+    if (!renewals)
+      renewals = new ChatGptRefreshPool(
+          [this](const auto &previous, const auto &tokens, auto done) {
+            renew(previous, tokens, std::move(done));
+          }, this);
+    return *renewals;
+  }
   void ensureLoaded();
   void reload();
   // 接受操作后通过 saveFinished 报告结果，无需访问钥匙串时可能同步完成。
@@ -56,11 +65,16 @@ public:
 
 signals:
   void stateChanged();
+  void credentialWriteChanged();
   void modelChanged();
   void saveFinished(const QString &error);
 
 private:
+  Q_SIGNAL void writeAvailable();
   struct Record;
+  void renew(const QByteArray &previous, const ChatGptTokens &tokens,
+             ChatGptRefreshPool::Completion done);
+  ChatGptRefreshPool *renewals = nullptr;
   bool save(AssistantConfig candidate, bool onlyThisSession, bool asNew);
   void setState(State next);
   void activate(AssistantConfig config, bool temporary);

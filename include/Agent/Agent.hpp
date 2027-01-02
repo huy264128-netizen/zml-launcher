@@ -13,6 +13,7 @@
 namespace zml::agent {
 
 class ChatGptAuth;
+class ChatGptRefreshPool;
 
 // 工具在 Qt 线程池并发运行，须自行校验参数、权限并响应停止请求。
 using Tool = std::function<QString(const QJsonObject &, std::stop_token)>;
@@ -65,6 +66,7 @@ public:
 
   explicit Agent(Model model, QObject *parent = nullptr);
   ~Agent() override;
+  void setRefreshPool(ChatGptRefreshPool &pool);
   [[nodiscard]] bool addTool(ToolDefinition definition, Tool handler,
                              ToolGate gate = {});
   [[nodiscard]] bool addAsyncTool(ToolDefinition definition, AsyncTool handler,
@@ -135,6 +137,7 @@ private:
   Model model;
   QNetworkAccessManager network;
   QPointer<QNetworkReply> reply;
+  QPointer<ChatGptRefreshPool> refreshPool;
   QPointer<ChatGptAuth> authRefresher;
   QTimer timer;
   QList<ToolDefinition> definitions;

@@ -31,6 +31,8 @@ QString fetchError(int status, QNetworkReply::NetworkError error) {
 
 ModelFetcher::ModelFetcher(QObject *parent) : QObject(parent) {}
 
+void ModelFetcher::setRefreshPool(ChatGptRefreshPool &pool) { refreshPool = &pool; }
+
 ModelFetcher::~ModelFetcher() { stopInternal(); }
 
 namespace {
@@ -183,15 +185,7 @@ bool ModelFetcher::fetch(Model model) {
               refresher = nullptr;
               if (!running)
                 return;
-              current.apiKey = tokens.accessToken;
-              if (!tokens.refreshToken.isEmpty())
-                current.refreshToken = tokens.refreshToken;
-              if (!tokens.accountId.isEmpty())
-                current.accountId = tokens.accountId;
-              if (tokens.expiresAt > 0)
-                current.tokenExpiresAt = tokens.expiresAt;
-              if (!tokens.email.isEmpty())
-                current.accountLabel = tokens.email;
+              tokens.applyTo(current);
               // 槽可同步取消或切到另一份配置，不得再用旧刷新流程发请求。
               const auto refreshed = current;
               const QPointer<ModelFetcher> guard(this);
@@ -205,14 +199,10 @@ bool ModelFetcher::fetch(Model model) {
       refresher = nullptr;
       if (!running)
         return;
-      if (!current.apiKey.isEmpty()) {
-        sendRequest();
-        return;
-      }
       stopInternal();
       emit failed(err);
     });
-    refresher->refresh(current.refreshToken);
+    refresher->refresh(current.refreshToken, refreshPool);
     return true;
   }
 

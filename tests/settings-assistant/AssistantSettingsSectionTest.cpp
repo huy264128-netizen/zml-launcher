@@ -930,6 +930,234 @@ private slots:
     verifyPrivate(f.page, "gm-secret-key");
   }
 
+  void chatGptRotatesOnceAcrossChatCatalogAndRestart() {
+    Server auth, catalog, backend;
+    QVERIFY(auth.listen(QHostAddress::LocalHost));
+    QVERIFY(catalog.listen(QHostAddress::LocalHost));
+    QVERIFY(backend.listen(QHostAddress::LocalHost));
+    auth.replies = {
+        R"({"access_token":"new-access","refresh_token":"new-refresh","expires_in":3600})"};
+    catalog.replies = {R"({"models":[{"slug":"test"}]})"};
+    const auto sse =
+        "data: {\"type\":\"response.completed\",\"response\":" + reply +
+        "}\n\n";
+    backend.replies = {sse, sse, sse};
+    Fixture f;
+    f.service.ensureLoaded();
+    f.service.refreshPool().setEndpoints({.tokenUrl = auth.model().baseUrl});
+    auto model = backend.model(Protocol::ChatGpt);
+    model.refreshToken = "old-refresh";
+    model.accountId = "original-account";
+    model.tokenExpiresAt = 1;
+    QVERIFY(f.service.apply({model}));
+    QTRY_VERIFY(!f.service.busy());
+    const auto id = f.service.activeProfileId();
+    QSignalSpy changes(&f.service, &AssistantSettings::modelChanged);
+    QSignalSpy saves(&f.service, &AssistantSettings::saveFinished);
+    ChatPage chat(f.service);
+    chat.show();
+    auto *input = control<QPlainTextEdit>(&chat);
+    auto *output = control<AssistantTranscript>(&chat);
+    auto *send = control<QPushButton>(&chat, "send");
+    input->setPlainText("first-turn");
+    send->click();
+    ModelFetcher fetcher;
+    fetcher.setRefreshPool(f.service.refreshPool());
+    QSignalSpy fetched(&fetcher, &ModelFetcher::fetched);
+    model.baseUrl = catalog.model().baseUrl;
+    QVERIFY(fetcher.fetch(model));
+    QTRY_COMPARE(fetched.size(), 1);
+    QTRY_VERIFY(output->toPlainText().contains("done"));
+    QCOMPARE(auth.headers.size(), 1);
+    QVERIFY(auth.bodies.first().contains("refresh_token=old-refresh"));
+    QVERIFY(
+        catalog.headers.first().contains("authorization: bearer new-access"));
+    QCOMPARE(f.service.current().model.refreshToken, "new-refresh");
+    QCOMPARE(f.service.current().model.accountId, "original-account");
+    QCOMPARE(f.service.activeProfileId(), id);
+    QCOMPARE(changes.size(), 0);
+    QCOMPARE(saves.size(), 0);
+    QCOMPARE(fixture.entries.size(), 1);
+    QCOMPARE(fixture.writes, 2);
+    QVERIFY(!readFile(f.path).contains("new-access"));
+    QVERIFY(!readFile(f.path).contains("new-refresh"));
+
+    input->setPlainText("second-turn");
+    send->click();
+    QTRY_COMPARE(output->toPlainText().count("done"), 2);
+    QCOMPARE(backend.requests.size(), 2);
+    QVERIFY(backend.bodies.last().contains("first-turn"));
+
+    AssistantSettings reload(isolated(f.dir));
+    reload.refreshPool().setEndpoints({.tokenUrl = auth.model().baseUrl});
+    reload.ensureLoaded();
+    QTRY_COMPARE(reload.state(), Phase::Ready);
+    QCOMPARE(reload.current().model, f.service.current().model);
+    ChatPage reopened(reload);
+    reopened.show();
+    control<QPlainTextEdit>(&reopened)->setPlainText("after-restart");
+    control<QPushButton>(&reopened, "send")->click();
+    QTRY_COMPARE(backend.headers.size(), 3);
+    for (const auto &header : backend.headers)
+      QVERIFY(header.contains("authorization: bearer new-access"));
+    QCOMPARE(auth.headers.size(), 1);
+  }
+
+  void chatGptCancelStillSavesSharedProfiles() {
+    Server auth;
+    QVERIFY(auth.listen(QHostAddress::LocalHost));
+    auth.replies = {
+        R"({"access_token":"renewed","refresh_token":"rotated","expires_in":3600})"};
+    Fixture f;
+    f.service.ensureLoaded();
+    f.service.refreshPool().setEndpoints({.tokenUrl = auth.model().baseUrl});
+    auto model = auth.model(Protocol::ChatGpt);
+    model.refreshToken = "original";
+    QVERIFY(f.service.apply({model}));
+    QTRY_VERIFY(!f.service.busy());
+    const auto first = f.service.activeProfileId();
+    model.name = "second";
+    QVERIFY(f.service.addProfile({model}));
+    QTRY_VERIFY(!f.service.busy());
+    ChatGptAuth client;
+    QSignalSpy success(&client, &ChatGptAuth::authenticated);
+    client.refresh(model.refreshToken, &f.service.refreshPool());
+    client.cancel();
+    QTRY_COMPARE(f.service.current().model.refreshToken, "rotated");
+    QCOMPARE(success.size(), 0);
+    QVERIFY(f.service.selectProfile(first));
+    QTRY_VERIFY(!f.service.busy());
+    QCOMPARE(f.service.current().model.refreshToken, "rotated");
+    QCOMPARE(f.service.current().model.name, "test");
+  }
+
+  void chatGptLateRefreshDoesNotOverwriteNewLogin() {
+    Server auth;
+    QVERIFY(auth.listen(QHostAddress::LocalHost));
+    auth.replies = {
+        R"({"access_token":"late","refresh_token":"late-refresh","expires_in":3600})"};
+    Fixture f;
+    f.service.ensureLoaded();
+    f.service.refreshPool().setEndpoints({.tokenUrl = auth.model().baseUrl});
+    auto model = auth.model(Protocol::ChatGpt);
+    model.refreshToken = "old-login";
+    QVERIFY(f.service.apply({model}));
+    QTRY_VERIFY(!f.service.busy());
+    ChatGptAuth client;
+    QSignalSpy success(&client, &ChatGptAuth::authenticated);
+    client.refresh(model.refreshToken, &f.service.refreshPool());
+    model.refreshToken = "new-login";
+    model.apiKey = "different-user";
+    QVERIFY(f.service.apply({model}));
+    QTRY_COMPARE(success.size(), 1);
+    QCOMPARE(f.service.current().model, model);
+    QCOMPARE(fixture.writes, 2);
+    f.service.reload();
+    QTRY_VERIFY(!f.service.busy());
+    QCOMPARE(f.service.current().model, model);
+  }
+
+  void chatGptCatalogRefreshPreservesEdits() {
+    Server auth, catalog;
+    QVERIFY(auth.listen(QHostAddress::LocalHost));
+    QVERIFY(catalog.listen(QHostAddress::LocalHost));
+    auth.replies = {
+        R"({"access_token":"new-access","refresh_token":"new-refresh","expires_in":3600})"};
+    catalog.replies = {R"({"models":[{"slug":"test"}]})"};
+    Fixture f;
+    f.service.ensureLoaded();
+    auto model = catalog.model(Protocol::ChatGpt);
+    model.tokenExpiresAt = 1;
+    model.refreshToken = "old-refresh";
+    QVERIFY(f.service.apply({model}));
+    QTRY_VERIFY(!f.service.busy());
+    const auto ui = f.open();
+    ui.section->setChatGptAuthEndpoints({.tokenUrl = auth.model().baseUrl});
+    const auto original = ui.timeout->value();
+    ui.timeout->setValue(original + 1);
+    QTRY_COMPARE(catalog.headers.size(), 1);
+    QVERIFY(
+        catalog.headers.first().contains("authorization: bearer new-access"));
+    QCOMPARE(f.service.current().timeoutSeconds, original);
+    QCOMPARE(f.service.current().model.refreshToken, "new-refresh");
+    QCOMPARE(ui.timeout->value(), original + 1);
+    QVERIFY(ui.save->isEnabled());
+    QVERIFY(decide(ui.save));
+    QTRY_VERIFY(!f.service.busy());
+    QCOMPARE(f.service.current().timeoutSeconds, original + 1);
+    QCOMPARE(f.service.current().model.refreshToken, "new-refresh");
+    QCOMPARE(fixture.writes, 2);
+  }
+
+  void chatGptTemporaryAndFailedWrite() {
+    Server auth;
+    QVERIFY(auth.listen(QHostAddress::LocalHost));
+    auth.replies = {
+        R"({"access_token":"temp","expires_in":3600})",
+        R"({"access_token":"persist","refresh_token":"rotated","expires_in":3600})"};
+    Fixture f;
+    f.service.ensureLoaded();
+    f.service.refreshPool().setEndpoints({.tokenUrl = auth.model().baseUrl});
+    auto model = auth.model(Protocol::ChatGpt);
+    model.refreshToken = "original";
+    QVERIFY(f.service.apply({model}, true));
+    ChatGptAuth client;
+    client.refresh(model.refreshToken, &f.service.refreshPool());
+    QTRY_COMPARE(f.service.current().model.apiKey, "temp");
+    QCOMPARE(f.service.current().model.refreshToken, "original");
+    QVERIFY(f.service.temporary());
+    QCOMPARE(fixture.writes, 0);
+    QVERIFY(!QFile::exists(f.path));
+
+    QVERIFY(f.service.apply({model}));
+    QTRY_VERIFY(!f.service.busy());
+    const auto before = readFile(f.path);
+    fixture.failWrite = true;
+    QSignalSpy failure(&client, &ChatGptAuth::failed);
+    client.refresh(model.refreshToken, &f.service.refreshPool());
+    QTRY_COMPARE(failure.size(), 1);
+    QVERIFY(failure.first().first().toString().contains("钥匙串"));
+    QCOMPARE(f.service.current().model.refreshToken, "rotated");
+    QCOMPARE(readFile(f.path), before);
+    fixture.failWrite = false;
+    QVERIFY(f.service.apply(f.service.current()));
+    QTRY_VERIFY(!f.service.busy());
+    AssistantSettings reload(isolated(f.dir));
+    reload.ensureLoaded();
+    QTRY_COMPARE(reload.state(), Phase::Ready);
+    QCOMPARE(reload.current().model.refreshToken, "rotated");
+  }
+
+  void chatGptRefreshErrors() {
+    Server auth;
+    QVERIFY(auth.listen(QHostAddress::LocalHost));
+    auth.status = "401 Unauthorized";
+    auth.replies = {
+        R"({"error":{"code":"refresh_token_reused","message":"private"}})",
+        R"({"error":"refresh_token_expired"})",
+        R"({"error":{"code":"refresh_token_revoked"}})",
+        R"({"error":"private"})"};
+    Fixture f;
+    f.service.ensureLoaded();
+    f.service.refreshPool().setEndpoints({.tokenUrl = auth.model().baseUrl});
+    auto model = auth.model(Protocol::ChatGpt);
+    model.refreshToken = "private";
+    model.tokenExpiresAt = 1;
+    ModelFetcher fetcher;
+    fetcher.setRefreshPool(f.service.refreshPool());
+    QSignalSpy failures(&fetcher, &ModelFetcher::failed);
+    for (auto message : {"已被使用", "已过期", "撤销", "401"}) {
+      QVERIFY(fetcher.fetch(model));
+      QTRY_COMPARE(failures.size(), 1);
+      const auto error = failures.takeFirst().first().toString();
+      QVERIFY(error.contains(message));
+      QVERIFY(error.contains("重新登录"));
+      QVERIFY(!error.contains("private"));
+    }
+    QCOMPARE(auth.headers.size(), 4);
+    QCOMPARE(fixture.writes, 0);
+  }
+
   void automaticChatGptRefreshDoesNotBlockClose() {
     Server server;
     QVERIFY(server.listen(QHostAddress::LocalHost));
@@ -1033,6 +1261,7 @@ private slots:
                     parts.size() >= 2 ? QString::fromLatin1(parts[1]) : QString{};
                 if (path == "/oauth/token") {
                   const QJsonObject tokenResp{
+                      {"id_token", QString::fromLatin1(makeJwt({{"exp", 1}}))},
                       {"access_token", QString::fromLatin1(accessJwt)},
                       {"refresh_token", QString::fromLatin1(refreshTok)},
                       {"expires_in", 3600}};
@@ -1151,6 +1380,7 @@ private slots:
     QCOMPARE(reloaded.current().model.name, "gpt-5.3-codex");
     QCOMPARE(reloaded.current().model.accountId, "acct-chatgpt-42");
     QCOMPARE(reloaded.current().model.refreshToken, refreshTok);
+    QCOMPARE(reloaded.current().model.tokenExpiresAt, 4102444800LL);
 
     QVERIFY(decide(ui.test));
     QTRY_VERIFY_WITH_TIMEOUT(ui.status->text().contains("连接成功"), 4000);

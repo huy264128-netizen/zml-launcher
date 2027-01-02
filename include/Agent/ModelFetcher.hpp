@@ -11,12 +11,14 @@ class QNetworkReply;
 namespace zml::agent {
 
 class ChatGptAuth;
+class ChatGptRefreshPool;
 
 class ModelFetcher final : public QObject {
   Q_OBJECT
 public:
   explicit ModelFetcher(QObject *parent = nullptr);
   ~ModelFetcher() override;
+  void setRefreshPool(ChatGptRefreshPool &pool);
 
   [[nodiscard]] bool busy() const { return running; }
   // 自动获取该服务商当前可用的模型列表；条件不足时返回 false。
@@ -38,6 +40,7 @@ private:
 
   QNetworkAccessManager network;
   QPointer<QNetworkReply> reply;
+  QPointer<ChatGptRefreshPool> refreshPool;
   QPointer<ChatGptAuth> refresher;
   Model current;
   QStringList collected;

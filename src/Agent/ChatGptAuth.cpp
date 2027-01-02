@@ -240,7 +240,51 @@ void ChatGptAuth::exchangeCode(const QString &code,
   });
 }
 
-void ChatGptAuth::refresh(const QByteArray &refreshToken) {
+void ChatGptRefreshPool::subscribe(ChatGptAuth *client,
+                                   const QByteArray &refreshToken) {
+  auto &waiting = pending[refreshToken];
+  waiting.append(client);
+  if (waiting.size() > 1)
+    return;
+
+  // 即使全部订阅者取消，服务器也可能已使旧令牌失效，仍须完成保存。
+  auto *job = new ChatGptAuth(this);
+  job->setEndpoints(endpoints);
+  connect(job, &ChatGptAuth::failed, this,
+          [this, job, refreshToken](const QString &err) {
+            job->deleteLater();
+            finish(refreshToken, {}, err);
+          });
+  connect(job, &ChatGptAuth::authenticated, this,
+          [this, job, refreshToken](const ChatGptTokens &tokens) {
+            job->deleteLater();
+            persist(refreshToken, tokens, [this, refreshToken, tokens](QString err) {
+              finish(refreshToken, tokens, err);
+            });
+          });
+  job->refresh(refreshToken);
+}
+
+void ChatGptRefreshPool::finish(const QByteArray &previous,
+                                const ChatGptTokens &tokens,
+                                const QString &error) {
+  const auto subscribers = pending.take(previous);
+  if (!tokens.accessToken.isEmpty())
+    emit rotated(previous, tokens);
+  for (const auto &client : subscribers) {
+    if (!client || client->subscription != this || client->pendingToken != previous)
+      continue;
+    if (!error.isEmpty()) {
+      client->fail(error);
+    } else {
+      client->stopInternal();
+      emit client->authenticated(tokens);
+    }
+  }
+}
+
+void ChatGptAuth::refresh(const QByteArray &refreshToken,
+                          ChatGptRefreshPool *pool) {
   if (active)
     return;
   if (refreshToken.isEmpty()) {
@@ -248,6 +292,12 @@ void ChatGptAuth::refresh(const QByteArray &refreshToken) {
     return;
   }
   active = true;
+  if (pool) {
+    subscription = pool;
+    pendingToken = refreshToken;
+    pool->subscribe(this, refreshToken);
+    return;
+  }
   QUrlQuery form;
   form.addQueryItem(QStringLiteral("grant_type"),
                     QStringLiteral("refresh_token"));
@@ -276,9 +326,20 @@ void ChatGptAuth::handleTokenReply(QNetworkReply *tokenReply,
   const auto doc = QJsonDocument::fromJson(body);
   if (tokenReply->error() != QNetworkReply::NoError || status < 200 ||
       status >= 300 || !doc.isObject()) {
-    const auto err = doc.object()[QStringLiteral("error")].toString();
-    if (err == QStringLiteral("invalid_grant"))
+    // 只映射已知错误，避免服务端回显凭据或其他敏感信息。
+    const auto error = doc.object().value("error");
+    const auto err = error.isObject() ? error.toObject().value("code").toString()
+                                      : error.toString(doc.object().value("code").toString());
+    if (err == "refresh_token_reused")
+      fail(tr("ChatGPT 刷新令牌已被使用，请重新登录。"));
+    else if (err == "refresh_token_expired")
+      fail(tr("ChatGPT 刷新令牌已过期，请重新登录。"));
+    else if (err == "refresh_token_revoked")
+      fail(tr("ChatGPT 登录已被撤销，请重新登录。"));
+    else if (err == "invalid_grant")
       fail(tr("ChatGPT 登录已过期或被撤销，请重新登录。"));
+    else if (status == 401 && !fallbackRefresh.isEmpty())
+      fail(tr("ChatGPT 令牌刷新被拒绝 (HTTP 401)，请重新登录。"));
     else if (status > 0)
       fail(tr("获取 ChatGPT 令牌失败 (HTTP %1)。").arg(status));
     else
@@ -297,9 +358,10 @@ void ChatGptAuth::handleTokenReply(QNetworkReply *tokenReply,
   const auto idToken = obj[QStringLiteral("id_token")].toString().toUtf8();
   const auto expiresIn = obj[QStringLiteral("expires_in")].toInteger(0);
 
-  if (!idToken.isEmpty())
-    extractJwtMetadata(idToken, tokens.accountId, tokens.email,
-                       tokens.expiresAt);
+  if (!idToken.isEmpty()) {
+    qint64 idExpiry = 0;
+    extractJwtMetadata(idToken, tokens.accountId, tokens.email, idExpiry);
+  }
   if (!tokens.accessToken.isEmpty())
     extractJwtMetadata(tokens.accessToken, tokens.accountId, tokens.email,
                        tokens.expiresAt);
@@ -323,6 +385,8 @@ void ChatGptAuth::cancel() {
 
 void ChatGptAuth::stopInternal() {
   active = false;
+  subscription = nullptr;
+  pendingToken.clear();
   timeout.stop();
   codeVerifier.clear();
   expectedState.clear();

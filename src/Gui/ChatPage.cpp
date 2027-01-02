@@ -326,6 +326,8 @@ ChatPage::ChatPage(AssistantSettings &settings, QWidget *parent)
   column->addWidget(composer);
   column->addStretch();
   connect(choose, &QPushButton::clicked, this, &ChatPage::configure);
+  connect(&settings, &AssistantSettings::credentialWriteChanged, this,
+          &ChatPage::updateControls);
   connect(&settings, &AssistantSettings::stateChanged, this,
           &ChatPage::updateModel);
   connect(&settings, &AssistantSettings::modelChanged, this, [this] {
@@ -1276,6 +1278,7 @@ void ChatPage::send() {
   if (question.isEmpty() || !next.append({Role::User, question}))
     return;
   active = new Agent(settings.current().model, this);
+  active->setRefreshPool(settings.refreshPool());
   auto feed = std::make_shared<AssistantToolFeed>(*messages,
                                                   history.messages().size());
   feed->canNavigate = bool(navigation);

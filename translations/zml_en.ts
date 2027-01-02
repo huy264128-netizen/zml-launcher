@@ -21388,6 +21388,14 @@ SHA-256  %4</translation>
 <context>
     <name>zml::agent::AssistantSettings</name>
     <message>
+        <source>ChatGPT 令牌已更新，但未能删除旧密钥，请检查系统钥匙串。</source>
+        <translation>ChatGPT tokens were updated, but the old credentials could not be deleted. Check the system keychain.</translation>
+    </message>
+    <message>
+        <source>ChatGPT 令牌仅在本次运行中更新，请检查系统钥匙串和配置目录权限后重新保存。</source>
+        <translation>ChatGPT tokens were updated for this session only. Check the system keychain and configuration directory permissions, then save again.</translation>
+    </message>
+    <message>
         <source>无法读取助手配置。请检查 assistant.json 和系统钥匙串，然后重试。</source>
         <translation>Unable to read assistant settings. Check assistant.json and the system keychain, then retry.</translation>
     </message>
@@ -21410,6 +21418,22 @@ SHA-256  %4</translation>
 </context>
 <context>
     <name>zml::agent::ChatGptAuth</name>
+    <message>
+        <source>ChatGPT 刷新令牌已被使用，请重新登录。</source>
+        <translation>The ChatGPT refresh token has already been used. Sign in again.</translation>
+    </message>
+    <message>
+        <source>ChatGPT 刷新令牌已过期，请重新登录。</source>
+        <translation>The ChatGPT refresh token has expired. Sign in again.</translation>
+    </message>
+    <message>
+        <source>ChatGPT 登录已被撤销，请重新登录。</source>
+        <translation>ChatGPT access has been revoked. Sign in again.</translation>
+    </message>
+    <message>
+        <source>ChatGPT 令牌刷新被拒绝 (HTTP 401)，请重新登录。</source>
+        <translation>ChatGPT token refresh was denied (HTTP 401). Sign in again.</translation>
+    </message>
     <message>
         <source>等待 ChatGPT 浏览器登录超时，请重试。</source>
         <translation>Timed out waiting for ChatGPT browser sign-in. Please try again.</translation>
