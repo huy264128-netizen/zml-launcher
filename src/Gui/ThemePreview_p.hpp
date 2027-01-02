@@ -177,7 +177,7 @@ public:
   }
 
   void setIconTheme(const ThemeColors *colors) {
-    const auto icon = LauncherIcon::preview(LauncherIcon::Instance, colors, this);
+    const auto icon = LauncherIcon::preview(LauncherIcon::Vanilla, colors, this);
     for (int row = 0; row < instances->count(); ++row)
       instances->item(row)->setIcon(icon);
     // 候选样式的行距、图标尺寸和平台字体都会影响列表的实际高度。
