@@ -250,6 +250,7 @@ ChatPage::ChatPage(AssistantSettings &settings, QWidget *parent)
   column->addStretch();
   welcome = new QLabel(tr("今天想聊点什么？"), body);
   welcome->setObjectName("chatWelcome");
+  welcome->setWordWrap(true);
   welcome->setAlignment(Qt::AlignCenter);
   column->addWidget(welcome);
   messages = new AssistantTranscript(body);
